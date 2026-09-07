@@ -1,0 +1,15 @@
+{
+  "id": "task:shop-images",
+  "title": "Neue Produktbilder sind im Testshop",
+  "project": "Field Notes",
+  "kind": "Execution",
+  "status": "In Progress",
+  "outcome": "Die Bildserie ist fertig. Gerade prüfen wir die Darstellung auf kleinen Bildschirmen.",
+  "next": "Mobile Ansicht prüfen und Ergebnisse zeigen.",
+  "needs_owner": false,
+  "choices": [],
+  "visibility": "team",
+  "team_safe": true,
+  "verified_at": "2026-09-08T00:00:00Z",
+  "evidence": "Frei erfundene Beispieldaten. Keine realen Kunden, Konten oder Aufgaben."
+}

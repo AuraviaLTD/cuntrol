@@ -1,0 +1,15 @@
+{
+  "id": "task:supplier",
+  "title": "Der Lieferant prüft den Versandtermin",
+  "project": "Luma Studio",
+  "kind": "Execution",
+  "status": "Waiting",
+  "outcome": "Die Anfrage mit Stückzahl und Zieladresse liegt beim Lieferanten. Eine verbindliche Zusage fehlt noch.",
+  "next": "Nach Eingang der Bestätigung den Zeitplan aktualisieren.",
+  "needs_owner": false,
+  "choices": [],
+  "visibility": "team",
+  "team_safe": true,
+  "verified_at": "2026-09-08T00:00:00Z",
+  "evidence": "Frei erfundene Beispieldaten. Keine realen Kunden, Konten oder Aufgaben."
+}

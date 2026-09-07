@@ -1,0 +1,18 @@
+{
+  "id": "task:studio-color",
+  "title": "Welche Farbe soll die neue Verpackung haben?",
+  "project": "Luma Studio",
+  "kind": "Execution",
+  "status": "BLOCKER",
+  "outcome": "Die Muster sind geprüft. Beide Varianten lassen sich zum gleichen Preis produzieren.",
+  "next": "Wähle eine Farbe für das nächste Muster.",
+  "needs_owner": true,
+  "choices": [
+    "Salbeigrün",
+    "Warmes Weiß"
+  ],
+  "visibility": "team",
+  "team_safe": true,
+  "verified_at": "2026-09-08T00:00:00Z",
+  "evidence": "Frei erfundene Beispieldaten. Keine realen Kunden, Konten oder Aufgaben."
+}

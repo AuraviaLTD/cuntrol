@@ -1,0 +1,15 @@
+{
+  "id": "task:checkout",
+  "title": "Der Warenkorb merkt sich jetzt deine Auswahl",
+  "project": "Field Notes",
+  "kind": "Execution",
+  "status": "Done",
+  "outcome": "Der Fehler ist im Testshop behoben. Ein vollständiger Testkauf hat funktioniert.",
+  "next": "Änderung zur Veröffentlichung vorbereiten.",
+  "needs_owner": false,
+  "choices": [],
+  "visibility": "team",
+  "team_safe": true,
+  "verified_at": "2026-09-08T00:00:00Z",
+  "evidence": "Frei erfundene Beispieldaten. Keine realen Kunden, Konten oder Aufgaben."
+}

@@ -1,0 +1,105 @@
+import hashlib
+import json
+import sqlite3
+import time
+from contextlib import contextmanager
+
+
+def revision(record):
+    return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+class Store:
+    def __init__(self, path):
+        self.path = str(path)
+        with self.db() as db:
+            db.executescript('''
+              CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY, revision TEXT, body TEXT, updated REAL);
+              CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, card TEXT, revision TEXT, body TEXT, at REAL);
+              CREATE TABLE IF NOT EXISTS seen(viewer TEXT, card TEXT, revision TEXT, seq INTEGER, PRIMARY KEY(viewer,card));
+              CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, body TEXT, state TEXT, receipt TEXT, at REAL);
+            ''')
+            # A crash after dispatch is ambiguous. Never resend automatically.
+            db.execute("UPDATE replies SET state='unknown',receipt=? WHERE state='sending'", ('Verbindung unterbrochen. Vor erneutem Senden die Aufgabe prüfen.',))
+
+    @contextmanager
+    def db(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        try:
+            yield db
+            db.commit()
+        finally:
+            db.close()
+
+    def import_cards(self, cards):
+        changed = False
+        with self.db() as db:
+            for card in cards:
+                rev = revision(card)
+                old = db.execute('SELECT revision FROM cards WHERE id=?', (card['id'],)).fetchone()
+                if old and old['revision'] == rev:
+                    continue
+                now = time.time()
+                body = json.dumps(card, ensure_ascii=False)
+                db.execute('INSERT OR REPLACE INTO cards VALUES(?,?,?,?)', (card['id'], rev, body, now))
+                db.execute('INSERT INTO changes(card,revision,body,at) VALUES(?,?,?,?)', (card['id'], rev, body, now))
+                changed = True
+            ids = {c['id'] for c in cards}
+            for row in db.execute('SELECT id FROM cards').fetchall():
+                if row['id'] not in ids:
+                    db.execute('DELETE FROM cards WHERE id=?', (row['id'],))
+                    changed = True
+        return changed
+
+    def snapshot(self, viewer='owner'):
+        with self.db() as db:
+            rows = db.execute('''SELECT c.*,s.revision AS seen_revision,s.seq AS seen_seq FROM cards c
+                LEFT JOIN seen s ON s.card=c.id AND s.viewer=?''', (viewer,)).fetchall()
+            cards = []
+            for row in rows:
+                card = json.loads(row['body'])
+                card.update(revision=row['revision'], unread=row['revision'] != row['seen_revision'])
+                changes = db.execute('SELECT body,at FROM changes WHERE card=? AND seq>? ORDER BY seq DESC LIMIT 8',
+                                     (card['id'], row['seen_seq'] or 0)).fetchall()
+                card['changes'] = [dict(summary=json.loads(c['body']).get('outcome', ''), at=c['at']) for c in changes]
+                card['replies'] = [dict(r) for r in db.execute('SELECT id,body,state,receipt,at FROM replies WHERE card=? ORDER BY at DESC LIMIT 5', (card['id'],))]
+                cards.append(card)
+            return cards
+
+    def get(self, card_id):
+        with self.db() as db:
+            r = db.execute('SELECT * FROM cards WHERE id=?', (card_id,)).fetchone()
+            if not r:
+                raise ValueError('Diese Karte existiert nicht mehr.')
+            return json.loads(r['body']), r['revision']
+
+    def mark_seen(self, card_id, expected, viewer='owner'):
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            r = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
+            if not r or r['revision'] != expected:
+                raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+            seq = db.execute('SELECT MAX(seq) FROM changes WHERE card=?', (card_id,)).fetchone()[0]
+            db.execute('INSERT OR REPLACE INTO seen VALUES(?,?,?,?)', (viewer, card_id, expected, seq))
+
+    def begin_reply(self, reply_id, card_id, expected, text):
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            existing = db.execute('SELECT * FROM replies WHERE id=?', (reply_id,)).fetchone()
+            if existing:
+                if (existing['card'], existing['revision'], existing['body']) != (card_id, expected, text):
+                    raise ValueError('Diese Antwort-ID wurde schon für einen anderen Inhalt verwendet.')
+                return dict(existing), False
+            duplicate = db.execute("SELECT id FROM replies WHERE card=? AND revision=? AND body=? AND state IN ('sending','unknown','delivered')", (card_id, expected, text)).fetchone()
+            if duplicate:
+                raise ValueError('Diese Antwort wurde bereits gesendet oder die Zustellung ist noch unklar. Bitte zuerst die Aufgabe prüfen.')
+            card = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
+            if not card or card['revision'] != expected:
+                raise ValueError('Die Karte hat sich geändert. Bitte vor dem Antworten neu prüfen.')
+            db.execute('INSERT INTO replies VALUES(?,?,?,?,?,?,?)', (reply_id, card_id, expected, text, 'sending', '', time.time()))
+            return None, True
+
+    def finish_reply(self, reply_id, state, receipt):
+        with self.db() as db:
+            db.execute('UPDATE replies SET state=?,receipt=? WHERE id=?', (state, receipt, reply_id))

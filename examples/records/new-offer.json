@@ -1,0 +1,15 @@
+{
+  "id": "task:new-offer",
+  "title": "Das neue Angebot vorbereiten",
+  "project": "North Workshop",
+  "kind": "Execution",
+  "status": "To-Do",
+  "outcome": "Kundenfeedback und Kostenübersicht sind zusammengestellt.",
+  "next": "Eine erste Angebotsseite entwerfen.",
+  "needs_owner": false,
+  "choices": [],
+  "visibility": "team",
+  "team_safe": true,
+  "verified_at": "2026-09-08T00:00:00Z",
+  "evidence": "Frei erfundene Beispieldaten. Keine realen Kunden, Konten oder Aufgaben."
+}
