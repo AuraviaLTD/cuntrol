@@ -1,4 +1,4 @@
-# Worksignal
+# Cuntrol
 
 A quiet, actionable overview of work already happening in your agent tools.
 See the latest outcome, what changed since your last check, and what needs your
@@ -37,6 +37,11 @@ never reach an agent. Use a private persistent directory for real work.
 - Source updates streamed to the browser without another model invocation.
 - Optimistic revision checks, idempotent sends, no retry after ambiguous delivery.
 - Light/dark themes, keyboard controls, responsive layout and reduced motion.
+- The selected view and private scope are kept in the URL, including reload and
+  browser Back/Forward. `?view=graph` opens the network directly.
+- Work indicators follow reduced motion by default. The work-animation switch
+  under More views can explicitly turn these small spinners on or off per browser;
+  `?view=inbox&motion=on` enables them and keeps that preference locally.
 - Optional experimental adapter to the **existing Codex Desktop task owner**.
   It does not spawn a CLI or resume/steal a task from another process.
 
@@ -94,6 +99,11 @@ Keep fixtures fictional and machine-specific configuration outside Git. See
 [reuse decisions](docs/reuse.md) and [architecture](docs/architecture.md).
 MIT licensed; working product name, not a trademark clearance.
 
+The product is named Cuntrol; existing `worksignal` module, command and state
+identifiers remain compatible. Launcher artwork lives in
+`worksignal/web/icon.svg`; regenerate both PNG sizes with
+`python3 tools/render-icons.py` using system PyGObject, GdkPixbuf and librsvg.
+
 The optional browser suite uses Playwright from your development environment:
 `node tests/browser.cjs`. Set `WORKSIGNAL_CHROME` to an existing Chromium binary
 if desired. It starts and cleans up a separate demo server and saves fictional
@@ -105,10 +115,10 @@ localhost URL works in that browser afterward. No long-lived key goes in the URL
 
 ## Phone or another desktop, privately over Tailscale
 
-Install and connect Tailscale on both devices in the same tailnet. Keep Worksignal
+Install and connect Tailscale on both devices in the same tailnet. Keep Cuntrol
 bound to loopback. In the private config, set `remote_origin` to your exact HTTPS
 Tailscale hostname (for example `https://my-computer.example.ts.net`, no trailing
-slash). Restart Worksignal, then run:
+slash). Restart Cuntrol, then run:
 
 ```sh
 tailscale serve --bg --https=443 http://127.0.0.1:18882
@@ -118,7 +128,7 @@ Inspect `tailscale serve status` first if other services already use Serve. This
 uses private Serve, never public Funnel. Open the resulting URL on your phone and
 use **Gerät verbinden** in an already authenticated cockpit browser. Open its
 five-minute, single-use link on the other device. Alternatively, enter the
-existing key from `<state-directory>/access-token`. It is a Worksignal
+existing key from `<state-directory>/access-token`. It is a Cuntrol
 key, not an OpenAI API key; never put it in source control or a chat. The authenticated
 session persists on that browser. Enable Tailscale DNS on the client if the hostname
 does not resolve; preserve intentional custom DNS settings on managed hosts.
@@ -130,7 +140,7 @@ revocation is not implemented. The serving computer must remain on; delivery als
 requires the existing Codex Desktop owner. Undo the proxy with
 `tailscale serve --https=443 off` and remove `remote_origin` from the config.
 
-On Linux, set `desktop.open_unloaded` to `true` to let Worksignal open an existing,
+On Linux, set `desktop.open_unloaded` to `true` to let Cuntrol open an existing,
 allowlisted task using the registered `codex://threads/…` desktop link when owner
 discovery explicitly reports no loaded owner. This can change the visible Desktop
 task. It never starts a separate CLI or sends a prompt until an owner is found.
@@ -141,7 +151,7 @@ local session. Tailscale remains a separate first login per browser.
 
 ## Android / Nova Launcher
 
-Worksignal includes a standalone web-app manifest, launcher icons and a service
+Cuntrol includes a standalone web-app manifest, launcher icons and a service
 worker that only provides an offline connection message. It never caches private
 cards or queues answers offline. In Chrome on Android, open the authenticated HTTPS
 Tailscale URL, then use **Add to Home screen → Install**. The app remains dependent

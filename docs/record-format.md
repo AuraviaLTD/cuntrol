@@ -32,7 +32,7 @@ private`. The local owner may view both. Team sources must set `team_safe:
 true`; visibility mismatches fail closed. The importer emits only allowlisted
 fields and ignores source-file paths, hashes, raw mail and transcripts.
 
-Write JSON atomically. Existing records are not rewritten by Worksignal.
+Write JSON atomically. Existing records are not rewritten by Cuntrol.
 Changed fields create a revision. Acknowledgement stores a per-viewer revision
 and sequence, independently from task status. A changed source invalidates an
 old action even before the next watcher interval. Read-state storage supports
@@ -51,7 +51,7 @@ private deployment config. New checkpoint authors should write clearly directly.
 
 `outcome` contains verified progress; `waiting_on` names the unmet dependency;
 `next` describes the follow-up work. Do not paraphrase the same request in all
-three fields. Worksignal displays the waiting reason on the card and removes
+three fields. Cuntrol displays the waiting reason on the card and removes
 exactly repeated sentences while preserving the complete modal/source text.
 
 ## Immediate actions
@@ -73,7 +73,7 @@ Only these implemented kinds are supported. Unknown IDs/kinds and non-HTTPS or
 credential-bearing URLs are omitted. Commands never come from records, HTTP or
 model text. Native actions require authenticated, CSRF-protected, current-revision
 POSTs. `unlock_bitwarden` starts `rbw unlock` with its configured native pinentry;
-no password is collected or stored by Worksignal. It runs on the serving desktop,
+no password is collected or stored by Cuntrol. It runs on the serving desktop,
 including when clicked on a phone. A second click shares the pending dialog.
 `open_task` opens the existing allowlisted Desktop task without sending a message.
 `open_url` opens the exact registered page in the user's browser.

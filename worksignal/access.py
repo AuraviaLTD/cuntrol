@@ -33,7 +33,7 @@ def resume_dependents(store, config, desktop, event_id):
             return 'skipped'
         try:
             receipt = desktop.send(thread,
-                'Bestätigte gemeinsame Worksignal-Zugangsaktion des Nutzers: Die lokale CLI-Bitwarden/rbw-Entsperrung war erfolgreich. '
+                'Bestätigte gemeinsame Cuntrol-Zugangsaktion des Nutzers: Die lokale CLI-Bitwarden/rbw-Entsperrung war erfolgreich. '
                 'Bitte den davon abhängigen bereits autorisierten Arbeitsschritt in dieser bestehenden Aufgabe fortsetzen. '
                 'Prüfe zuerst, ob dein eigener rbw-Zugriff verfügbar ist. Browser-Erweiterungen, andere Profile, Passkeys und '
                 'Dienst-Anmeldungen sind dadurch nicht automatisch freigegeben. Keine fremden Browserdialoge bedienen, '

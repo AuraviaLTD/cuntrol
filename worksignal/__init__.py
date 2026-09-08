@@ -1,1 +1,1 @@
-"""Worksignal: an actionable view over existing agent work."""
+"""Cuntrol: an actionable view over existing agent work."""

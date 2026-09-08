@@ -26,6 +26,34 @@ const ready = new Promise((resolve, reject) => {
   await page.locator('#access').fill(fs.readFileSync(path.join(state, 'access-token'), 'utf8').trim());
   await page.getByRole('button', {name: 'Arbeitsraum öffnen'}).click();
   await page.locator('#workspace').waitFor({state: 'visible'});
+  if(!/^Cuntrol\b/.test(await page.title()))throw Error('Document title does not use Cuntrol');
+  if(!await page.locator('.wordmark').innerText().then(t=>t.includes('Cuntrol')))throw Error('Cuntrol wordmark missing');
+  const manifest=await page.evaluate(async()=>await(await fetch(document.querySelector('link[rel="manifest"]').href)).json());
+  if(!manifest.name.includes('Cuntrol')||manifest.short_name!=='Cuntrol')throw Error('Installable app branding is stale');
+  const assertView=async (internal,urlView,scope='team')=>{
+   await page.locator(`[data-view="${internal}"].active`).waitFor({state:'attached'});
+   const params=new URL(page.url()).searchParams;
+   if(params.get('view')!==urlView)throw Error(`Selected ${internal} view missing from URL`);
+   if(params.get('scope')!==(scope==='private'?'private':null))throw Error('URL scope differs from selected scope');
+   if(await page.locator(`[data-scope="${scope}"]`).getAttribute('aria-pressed')!=='true')throw Error('URL scope was not restored');
+  };
+  // Every view is shareable and survives reload; browser history restores actual navigation.
+  for(const [internal,urlView] of [['mindmap','graph'],['kanban','kanban'],['projects','projects'],['answered','answered'],['changes','changes'],['inbox','inbox']]){
+   if(['projects','answered','changes'].includes(internal)&&!await page.locator('#more-nav').evaluate(el=>el.open))await page.locator('#more-nav summary').click();
+   await page.locator(`[data-view="${internal}"]`).click();
+   await assertView(internal,urlView);
+   await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
+   await assertView(internal,urlView);
+  }
+  await page.getByRole('button',{name:'Graph',exact:true}).click();
+  await page.getByRole('button',{name:'Alle Aufgaben',exact:true}).click();
+  await page.goBack();await assertView('mindmap','graph');
+  await page.goForward();await assertView('kanban','kanban');
+  for(const invalidView of ['invalid-view','toString']){
+   await page.goto(`http://127.0.0.1:${port}/?view=${invalidView}`);
+   await page.locator('#workspace').waitFor({state:'visible'});
+   if(!await page.locator('[data-view="inbox"].active').count())throw Error(`Invalid view ${invalidView} did not fall back to inbox`);
+  }
   await page.screenshot({path: path.join(root, 'output/demo-desktop.png'), fullPage: true});
   if (await page.locator('.card').count() < 3) throw Error('Missing cards');
   const packaging=()=>page.locator('.card').filter({hasText:'Verpackung'});
@@ -142,6 +170,7 @@ const ready = new Promise((resolve, reject) => {
   fixture.cards.push(
    {...sample,id:'p:alpha',title:'Alpha master',project:'Alpha',kind:'Project',status:'In Progress',unread:true},
    {...sample,id:'t:work',title:'Lieferbestand prüfen',project:'Alpha',kind:'Execution',status:'In Progress',unread:true,needs_owner:false},
+   {...sample,id:'t:work-owner',title:'Laufende Arbeit mit Rückfrage',project:'Alpha',kind:'Execution',status:'In Progress',unread:true,needs_owner:true,waiting_on:'Eine konkrete Rückfrage zur laufenden Arbeit',choices:[],depends_on:[]},
    {...sample,id:'t:block',title:'Angebot freigeben',project:'Alpha',kind:'Execution',status:'BLOCKER',unread:true,needs_owner:true,depends_on:['t:work'],waiting_on:'Deine Angebotsfreigabe',choices:['Freigeben']},
    {...sample,id:'m:private',title:'PRIVATE MAIL FIXTURE',project:'Privater Alltag',kind:'Mail',visibility:'private',status:'BLOCKER',needs_owner:true,unread:true,waiting_on:'Private Auswahl',depends_on:['t:work']}
   );
@@ -155,6 +184,47 @@ const ready = new Promise((resolve, reject) => {
   await page.getByRole('button',{name:'Für mich'}).click();
   if(!await page.locator('.blocker-group').count())throw Error('Connected blocker group missing');
   if(await page.locator('#detail').isVisible())throw Error('Unsolicited blocker modal');
+  const inboxWorkingCards=['Lieferbestand prüfen','Laufende Arbeit mit Rückfrage'].map(title=>page.locator('.card').filter({has:page.getByRole('heading',{name:title,exact:true})}));
+  const inboxSpinnerTransforms=()=>Promise.all(inboxWorkingCards.map(c=>c.locator('.working-indicator .working-spinner').evaluate(el=>getComputedStyle(el).transform)));
+  for(const card of inboxWorkingCards){
+   if(!await card.locator('.working-indicator .working-spinner').count())throw Error('In-progress inbox card lacks spinner, including owner questions');
+   const arc=await card.locator('.working-spinner').evaluate(el=>({fill:getComputedStyle(el).fill,dashes:getComputedStyle(el).strokeDasharray.split(/[ ,]+/).map(Number.parseFloat)}));
+   if(arc.fill!=='none'||arc.dashes.length<2||!arc.dashes.every(n=>n>0)||arc.dashes[0]===arc.dashes[1])throw Error('Inbox spinner lacks a visible ring with an asymmetric gap');
+   if(await card.locator('.working-tip').count())throw Error('Inbox spinner retains the shooting-star tip');
+  }
+  const stillInboxSpinners=await inboxSpinnerTransforms();await page.waitForTimeout(220);
+  if(JSON.stringify(stillInboxSpinners)!==JSON.stringify(await inboxSpinnerTransforms()))throw Error('Reduced-motion inbox spinner moves');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const movingInboxSpinners=await inboxSpinnerTransforms();await page.waitForTimeout(220);
+  const laterInboxSpinners=await inboxSpinnerTransforms();
+  if(movingInboxSpinners.some((transform,i)=>transform===laterInboxSpinners[i]))throw Error('Normal or owner-question spinner in Für mich does not rotate');
+  await page.screenshot({path:path.join(root,'output/inbox-working-spinners.png'),fullPage:true});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  // A deliberate local choice can animate only work indicators despite a system motion preference.
+  await page.goto(`http://127.0.0.1:${port}/?view=inbox&motion=on`);
+  await page.locator('#workspace').waitFor({state:'visible'});await assertView('inbox','inbox');
+  if(new URL(page.url()).searchParams.has('motion'))throw Error('One-time motion URL option was not removed');
+  if(await page.evaluate(()=>localStorage.getItem('cuntrol-work-motion'))!=='on')throw Error('Explicit motion choice was not saved');
+  for(const phase of ['explicit URL choice','reload']){
+   if(phase==='reload'){await page.reload();await page.locator('#workspace').waitFor({state:'visible'});await assertView('inbox','inbox');}
+   if(await page.locator('#motion-toggle').getAttribute('aria-pressed')!=='true')throw Error(`${phase}: motion control disagrees with enabled indicators`);
+   const before=await inboxSpinnerTransforms();await page.waitForTimeout(220);const after=await inboxSpinnerTransforms();
+   if(before.some((transform,i)=>transform===after[i]))throw Error(`${phase}: explicit work motion does not rotate under reduced motion`);
+   if(await inboxWorkingCards[0].evaluate(el=>getComputedStyle(el,'::before').animationName)!=='none')throw Error('Work-motion override reenabled unrelated border motion');
+  }
+  await page.locator('#more-nav summary').click();await page.locator('#motion-toggle').click();
+  if(await page.locator('#motion-toggle').getAttribute('aria-pressed')!=='false')throw Error('Motion switch did not turn off indicators');
+  if(await page.evaluate(()=>localStorage.getItem('cuntrol-work-motion'))!=='off')throw Error('Disabled work motion was not saved');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const disabledInboxSpinners=await inboxSpinnerTransforms();await page.waitForTimeout(220);
+  if(JSON.stringify(disabledInboxSpinners)!==JSON.stringify(await inboxSpinnerTransforms()))throw Error('Disabled work indicators still rotate');
+  if(await inboxWorkingCards[0].evaluate(el=>getComputedStyle(el,'::before').animationName)!=='work-orbit')throw Error('Work-motion switch disabled unrelated border motion');
+  await page.evaluate(()=>localStorage.removeItem('cuntrol-work-motion'));
+  await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.waitForFunction(()=>document.body.dataset.workMotion==='off');
+  const automaticInboxSpinners=await inboxSpinnerTransforms();await page.waitForTimeout(220);
+  if(JSON.stringify(automaticInboxSpinners)!==JSON.stringify(await inboxSpinnerTransforms()))throw Error('Cleared motion preference did not return to system reduced motion');
   await page.evaluate(()=>openDetail('t:work',true));
   await page.locator('#reply').fill('Entwurf behalten');
   fixture.version++;fixture.cards.find(c=>c.id==='t:block').waiting_on='Neue konkrete Frage';
@@ -163,12 +233,20 @@ const ready = new Promise((resolve, reject) => {
   if(await page.locator('#detail-body h2').innerText()!=='Lieferbestand prüfen')throw Error('New blocker stole open dialog');
   await page.getByRole('button',{name:'Details schließen'}).click();
   await page.locator('#scope-private').click();
+  await assertView('inbox','inbox','private');
+  await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
+  await assertView('inbox','inbox','private');
   if(await page.locator('#detail').isVisible())throw Error('Private scope opened unsolicited modal');
   if(!await page.locator('#board').innerText().then(t=>t.includes('PRIVATE MAIL FIXTURE')))throw Error('Private mail question missing');
   await page.evaluate(()=>openDetail('m:private'));
   if(await page.locator('#detail .dependency-link').count())throw Error('Cross-scope dependency label leaked');
   await page.getByRole('button',{name:'Details schließen'}).click();
   await page.locator('[data-scope=team]').click();
+  await assertView('inbox','inbox');
+  await page.goBack();await assertView('inbox','inbox','private');
+  if(!await page.locator('#board').innerText().then(t=>t.includes('PRIVATE MAIL FIXTURE')))throw Error('Browser Back did not restore private content');
+  await page.goForward();await assertView('inbox','inbox');
+  if(await page.locator('#board').innerText().then(t=>t.includes('PRIVATE MAIL FIXTURE')))throw Error('Browser Forward leaked private content into team scope');
   await page.getByRole('button',{name:'Graph',exact:true}).click();
   if(await page.locator('[data-node="card:p:alpha"]').count())throw Error('Duplicate project master node');
   if(!await page.locator('[data-node="card:t:block"].new-blocker').count())throw Error('New graph blocker lacks arrival signal');
@@ -181,6 +259,15 @@ const ready = new Promise((resolve, reject) => {
   if(!await page.locator('.graph-working-indicator .working-spinner').count())throw Error('Graph working spinner missing');
   await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
   const spinnerNodes=[page.locator('[data-node="project:Alpha"]'),page.locator('[data-node="card:t:work"]')];
+  for(const spinnerNode of spinnerNodes){
+   const ring=await spinnerNode.evaluate(node=>{
+    const surface=node.querySelector('.node-surface'),spinner=node.querySelector('.working-spinner');
+    const center=el=>{const box=el.getBBox();return new DOMPoint(box.x+box.width/2,box.y+box.height/2).matrixTransform(el.getScreenCTM());};
+    const a=center(surface),b=center(spinner);
+    return {offset:Math.hypot(a.x-b.x,a.y-b.y),radius:Number(spinner.getAttribute('r')),nodeRadius:Number(surface.getAttribute('r'))};
+   });
+   if(ring.offset>.25||Math.abs(ring.radius-ring.nodeRadius-5)>.01)throw Error('Graph spinner is not a centered ring around its node');
+  }
   const spinnerTransforms=()=>Promise.all(spinnerNodes.map(n=>n.locator('.working-spinner').evaluate(el=>getComputedStyle(el).transform)));
   const staticTransforms=await spinnerTransforms();
   await page.waitForTimeout(220);
@@ -204,8 +291,8 @@ const ready = new Promise((resolve, reject) => {
   if(await page.locator('.card.working').first().evaluate(el=>getComputedStyle(el,'::before').animationName)!=='none')throw Error('Reduced-motion ignored for working border');
   await page.emulateMedia({reducedMotion:'no-preference'});
   if(await page.locator('.card.working').first().evaluate(el=>getComputedStyle(el,'::before').animationName)!=='work-orbit')throw Error('Working border does not animate');
-  if(await page.locator('.working-indicator').first().evaluate(el=>getComputedStyle(el).animationName)!=='working-spin')throw Error('Working icon does not spin');
-  const cardSpinner=page.locator('.working-indicator').first();
+  if(await page.locator('.working-indicator .working-spinner').first().evaluate(el=>getComputedStyle(el).animationName)!=='working-spin')throw Error('Working icon does not spin');
+  const cardSpinner=page.locator('.working-indicator .working-spinner').first();
   const cardTransform=await cardSpinner.evaluate(el=>getComputedStyle(el).transform);
   await page.waitForTimeout(220);
   if(cardTransform===await cardSpinner.evaluate(el=>getComputedStyle(el).transform))throw Error('Card working icon does not rotate');
@@ -234,13 +321,24 @@ const ready = new Promise((resolve, reject) => {
    const {viewport,nodes}=await graphGeometry();
    if(nodes.length!==45)throw Error(`${context}: portfolio graph node count changed`);
    if(await page.locator('.graph-cluster').count())throw Error(`${context}: stacked card clusters remain`);
+   const anchors=await page.locator('.graph-node.project .node-surface').evaluateAll(circles=>circles.map(circle=>{
+    const point=new DOMPoint(0,0).matrixTransform(circle.getScreenCTM());
+    return {x:point.x,y:point.y,r:Number(circle.getAttribute('r'))};
+   }));
+   if(anchors.length!==5)throw Error(`${context}: project anchors missing`);
+   const center={x:anchors.reduce((s,n)=>s+n.x,0)/anchors.length,y:anchors.reduce((s,n)=>s+n.y,0)/anchors.length};
+   const radii=anchors.map(n=>Math.hypot(n.x-center.x,n.y-center.y));
+   if(Math.min(...radii)<=0||Math.max(...radii)-Math.min(...radii)>.25){await page.screenshot({path:path.join(root,'output/graph-circle-failure.png'),fullPage:true});throw Error(`${context}: largest nodes are not arranged on an equal-radius circle (radii ${radii.map(r=>r.toFixed(2)).join(', ')}px)`);}
+   const angles=anchors.map(n=>(Math.atan2(n.y-center.y,n.x-center.x)+Math.PI*2)%(Math.PI*2)).sort((a,b)=>a-b);
+   if(angles.some((angle,i)=>Math.abs((angles[(i+1)%angles.length]+(i===angles.length-1?Math.PI*2:0)-angle)-Math.PI*2/angles.length)>.001))throw Error(`${context}: project anchors are not evenly spaced on the circle`);
    for(const node of nodes){
     if(!node.labelVisible)throw Error(`${context}: graph label hidden until hover`);
     if(node.left<viewport.left-1||node.top<viewport.top-1||node.right>viewport.right+1||node.bottom>viewport.bottom+1)throw Error(`${context}: graph node lies outside initial overview`);
    }
    for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
     const a=nodes[i],b=nodes[j];
-    if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>.5&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>.5)throw Error(`${context}: graph node labels overlap`);
+    const overlap={width:Math.min(a.right,b.right)-Math.max(a.left,b.left),height:Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)};
+    if(overlap.width>.5&&overlap.height>.5){await page.screenshot({path:path.join(root,'output/graph-overlap-failure.png'),fullPage:true});throw Error(`${context}: graph node labels overlap: ${a.id} / ${b.id} (${overlap.width.toFixed(1)} × ${overlap.height.toFixed(1)}px)`);}
    }
    for(let p=0;p<5;p++){
     const members=nodes.filter(n=>n.id.startsWith(`card:radar:${p}:`));
@@ -271,7 +369,7 @@ const ready = new Promise((resolve, reject) => {
   }
 
   if (errors.length) throw Error(errors.join('; '));
-  console.log(JSON.stringify({passed: true, checks: ['private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion', 'visible rotation of project, task and card spinners', '45-node spatial overview without overlap on desktop and mobile', 'graph fit and camera persistence'], pageErrors: errors}));
+  console.log(JSON.stringify({passed: true, checks: ['Cuntrol document, wordmark and installable app branding', 'view URL reload, browser history and invalid-view fallback', 'private scope URL and history isolation', 'private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion', 'visible inbox rotation including owner questions', 'explicit work motion overrides only small indicators and persists across reload', 'work-motion switch and return to system preference', 'centered project and task spinner rings', 'visible rotation of project, task and card spinners', '45-node spatial overview without overlap on desktop and mobile', 'largest nodes evenly arranged on a circle', 'graph fit and camera persistence'], pageErrors: errors}));
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {

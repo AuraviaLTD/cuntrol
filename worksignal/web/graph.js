@@ -24,6 +24,44 @@ function dependencyGroups(cards){
  for(const c of cards){if(seen.has(c.id))continue;const group=[],queue=[c.id];seen.add(c.id);while(queue.length){const id=queue.shift();group.push(byId.get(id));for(const next of adj.get(id))if(!seen.has(next)){seen.add(next);queue.push(next);}}groups.push(group);}
  return groups;
 }
+function layoutGraphNodes(nodes,width,height){
+ const projects=nodes.filter(n=>n.kind==='project'),gap=8,aspect=Math.max(1,width/Math.max(180,height-100));
+ if(!projects.length)return;
+ const rect=(n,x=n.x,y=n.y)=>({left:x+n.box.x,top:y+n.box.y,right:x+n.box.x+n.box.width,bottom:y+n.box.y+n.box.height});
+ const overlaps=(a,b)=>a.left<b.right+gap-.02&&a.right+gap-.02>b.left&&a.top<b.bottom+gap-.02&&a.bottom+gap-.02>b.top;
+ // Reserve every hub and its label first. Increase the true circle only until those boxes fit.
+ let radius=projects.length>1?32:0;
+ for(;;){
+  projects.forEach((p,i)=>{const angle=i/projects.length*Math.PI*2-Math.PI/2;p.x=radius*Math.cos(angle);p.y=radius*Math.sin(angle);});
+  const boxes=projects.map(p=>rect(p));
+  if(!boxes.some((a,i)=>boxes.slice(i+1).some(b=>overlaps(a,b))))break;
+  radius+=8;
+ }
+ const placed=projects.map(p=>rect(p));
+ let area={left:Math.min(...placed.map(b=>b.left)),top:Math.min(...placed.map(b=>b.top)),right:Math.max(...placed.map(b=>b.right)),bottom:Math.max(...placed.map(b=>b.bottom))};
+ const groups=projects.map(p=>({hub:p,tasks:nodes.filter(n=>n.project===p.project&&n!==p).sort((a,b)=>b.box.height*b.box.width-a.box.height*a.box.width)}));
+ // Round-robin placement gives each project's nearby space a turn; large labels go first.
+ const count=Math.max(0,...groups.map(g=>g.tasks.length));
+ for(let turn=0;turn<count;turn++)for(const {hub,tasks}of groups){
+  const n=tasks[turn];if(!n)continue;
+  const w=n.box.width,h=n.box.height,ox=hub.x+n.box.x,oy=hub.y+n.box.y,xs=[ox],ys=[oy];
+  for(const b of placed){xs.push(b.left-w-gap,b.right+gap,(b.left+b.right-w)/2);ys.push(b.top-h-gap,b.bottom+gap,(b.top+b.bottom-h)/2);}
+  const nearest=(values,origin)=>[...new Set(values.map(v=>Math.round(v*100)/100))].sort((a,b)=>Math.abs(a-origin)-Math.abs(b-origin)).slice(0,28);
+  const candidatesX=[...nearest(xs,ox),area.left-w-gap,area.right+gap,area.left,area.right-w];
+  const candidatesY=[...nearest(ys,oy),area.top,area.bottom-h,area.top-h-gap,area.bottom+gap];
+  let best=null;
+  for(const left of candidatesX)for(const top of candidatesY){
+   const box={left,top,right:left+w,bottom:top+h};if(placed.some(b=>overlaps(box,b)))continue;
+   const next={left:Math.min(area.left,left),top:Math.min(area.top,top),right:Math.max(area.right,box.right),bottom:Math.max(area.bottom,box.bottom)};
+   // Use free horizontal space before making a shallow viewport's overview smaller.
+   const extent=Math.max((next.right-next.left)/aspect,next.bottom-next.top),distance=Math.hypot(left-ox,top-oy);
+   const score=extent*32+distance;
+   if(!best||score<best.score)best={box,area:next,score};
+  }
+  // The explicit outer-edge candidates always provide a collision-free fallback.
+  n.x=best.box.left-n.box.x;n.y=best.box.top-n.box.y;placed.push(best.box);area=best.area;
+ }
+}
 function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
  const NS='http://www.w3.org/2000/svg',svg=container.querySelector('svg'),layer=container.querySelector('.graph-layer');
  const {nodes,edges}=graphModel(cards),byId=new Map(nodes.map(n=>[n.id,n]));
@@ -41,7 +79,7 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   n.r=n.kind==='project'?11:7;
   element('circle',{r:n.r,class:'node-surface'},n.el);
   element('circle',{r:22,class:'graph-hit'},n.el);
-  if(n.card?.status==='In Progress'){const spinner=element('g',{transform:'translate(17 -15)',class:'graph-working-indicator','aria-label':'In Arbeit'},n.el);element('circle',{r:7,class:'working-spinner'},spinner);}
+  if(n.card?.status==='In Progress'){const spinner=element('g',{class:'graph-working-indicator','aria-label':'In Arbeit'},n.el);element('circle',{r:n.r+5,pathLength:100,class:'working-spinner'},spinner);}
   const text=element('text',{y:n.r+17,'text-anchor':'middle'},n.el);
   // Compact, always-visible labels; full titles remain available to focus, hover and details.
   const label=n.label.length>52?n.label.slice(0,50)+'…':n.label,words=label.match(/\S{1,26}(?:\s|$)|\S{1,26}/g)||[label];let lines=[''];
@@ -55,35 +93,8 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   n.el.addEventListener('focus',()=>{if(n.el.matches(':focus-visible')){fitted=false;zoom=Math.max(1,zoom);pan={x:(svg.clientWidth||1000)/2-n.x*zoom,y:140-n.y*zoom};draw();}});
   n.el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();activate(n);}});
  });
- // Restore the spatial network: project anchors with task satellites, relaxed locally.
- const layoutWidth=Math.max(900,svg.clientWidth-40),layoutHeight=Math.max(480,svg.clientHeight-100),aspect=layoutWidth/layoutHeight;
- projects.forEach((p,i)=>{
-  const angle=i/projects.length*Math.PI*2-Math.PI/2;
-  p.x=layoutWidth/2+layoutWidth*.38*Math.cos(angle);p.y=layoutHeight/2+layoutHeight*.32*Math.sin(angle);
-  const members=nodes.filter(n=>n.project===p.project&&n!==p);
-  members.forEach((n,j)=>{const a=j/members.length*Math.PI*2+angle;n.x=p.x+100*Math.cos(a);n.y=p.y+80*Math.sin(a);});
- });
- nodes.forEach(n=>{n.vx=0;n.vy=0;});
- for(let tick=0;tick<180;tick++){
-  for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
-   const a=nodes[i],b=nodes[j],dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy)||1,f=100/(d*d+1);
-   a.vx+=dx/d*f;a.vy+=dy/d*f;b.vx-=dx/d*f;b.vy-=dy/d*f;
-  }
-  edges.forEach(e=>{const a=byId.get(e.a),b=byId.get(e.b),dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,f=(d-(e.kind==='project'?130:210))*.008;a.vx+=dx/d*f;a.vy+=dy/d*f;b.vx-=dx/d*f;b.vy-=dy/d*f;});
-  nodes.forEach(n=>{n.vx=(n.vx+(layoutWidth/2-n.x)*.0005)*.65;n.vy=(n.vy+(layoutHeight/2-n.y)*.005)*.65;n.x+=n.vx;n.y+=n.vy;});
-  separate();
- }
- // Final collision passes keep visible labels apart without continuous layout motion.
- for(let i=0;i<80;i++)if(!separate())break;
- function separate(){let overlaps=0;
-  for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
-   const a=nodes[i],b=nodes[j],dx=(a.x+a.box.x+a.box.width/2)-(b.x+b.box.x+b.box.width/2),dy=(a.y+a.box.y+a.box.height/2)-(b.y+b.box.y+b.box.height/2);
-   const ox=(a.box.width+b.box.width)/2+12-Math.abs(dx),oy=(a.box.height+b.box.height)/2+12-Math.abs(dy);
-   if(ox<=0||oy<=0)continue;overlaps++;
-   if(ox/aspect<oy){const push=(ox/2+.1)*(dx<0?-1:1);a.x+=push;b.x-=push;}
-   else{const push=(oy/2+.1)*(dy<0?-1:1);a.y+=push;b.y-=push;}
-  }return overlaps;
- }
+ // Static measured placement keeps hub angles fixed and labels apart without force jitter.
+ layoutGraphNodes(nodes,svg.clientWidth||1000,svg.clientHeight||660);
  let fitted=graphCameras.get(cameraKey)?.fitted??true;
  function fit(){
   const width=svg.clientWidth||1000,height=svg.clientHeight||660,top=container.querySelector('.graph-controls').offsetHeight+28;
