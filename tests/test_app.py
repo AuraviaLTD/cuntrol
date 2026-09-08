@@ -2,7 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 from pathlib import Path
 from http.client import HTTPConnection
@@ -10,6 +10,7 @@ from http.server import ThreadingHTTPServer
 
 from worksignal.server import App, handler_for
 from worksignal.store import Store
+from worksignal.access import deliver_action_results
 
 
 def card(**kwargs):
@@ -144,6 +145,75 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(200,self.request('/api/action',body)[0]);unlock.assert_called_once()
         self.assertEqual([],self.app.store.snapshot()[0]['replies'])
         self.assertEqual('BLOCKER',self.app.store.snapshot()[0]['status'])
+
+    def action_fixture(self, kind='unlock_bitwarden'):
+        self.app.config.update(demo=False, actions={'instant':dict(kind=kind,label='Sofort',url='https://example.org/login')})
+        self.file.write_text(json.dumps(card(actions=['instant'])))
+        self.app.refresh();self.login()
+        c=self.app.store.snapshot()[0]
+        self.app.desktop=Mock();self.app.desktop.send.return_value='confirmed turn'
+        return dict(card=c['id'],revision=c['revision'],action='instant',id=str(uuid.uuid4()))
+
+    def test_native_result_reaches_original_chat_after_source_changes_once(self):
+        body=self.action_fixture()
+        process=Mock();process.poll.return_value=None
+        with patch('worksignal.actions.subprocess.Popen',return_value=process) as launch, patch.object(self.app,'wake_deliveries'):
+            code,result,_=self.request('/api/action',body)
+            self.assertEqual(200,code);self.assertEqual('running',result['state'])
+            self.request('/api/action',body)
+            launch.assert_called_once();self.app.desktop.send.assert_not_called()
+            # Completion stays attached to the original owner even after a changed checkpoint.
+            changed=card(actions=[]);changed['thread_id']='new-owner';changed['outcome']='Changed'
+            self.file.write_text(json.dumps(changed));self.app.refresh()
+            process.poll.return_value=0;process.returncode=0
+            self.app.poll_actions();self.app.poll_actions()
+            self.assertEqual(1,deliver_action_results(self.app.action_events,self.app.desktop))
+            self.assertEqual(0,deliver_action_results(self.app.action_events,self.app.desktop))
+            self.assertEqual('demo',self.app.desktop.send.call_args.args[0])
+            snapshot=self.app.snapshot()['cards'][0]
+            self.assertEqual('delivered',snapshot['action_results'][0]['delivery_state'])
+            self.assertEqual([],snapshot['replies']);self.assertEqual('BLOCKER',snapshot['status'])
+
+    def test_link_result_is_truthful_and_browser_report_is_required(self):
+        body=self.action_fixture('open_url')
+        with patch.object(self.app,'wake_deliveries'):
+            self.assertEqual(409,self.request('/api/action',body)[0])
+            code,result,_=self.request('/api/action',{**body,'opened':True})
+            self.assertEqual(200,code);self.assertEqual('opened',result['state'])
+            deliver_action_results(self.app.action_events,self.app.desktop)
+            prompt=self.app.desktop.send.call_args.args[1]
+            self.assertIn('weder eine erfolgreiche Anmeldung',prompt)
+            self.assertNotIn('https://',prompt)
+            self.request('/api/action',{**body,'opened':True})
+            self.assertEqual(0,deliver_action_results(self.app.action_events,self.app.desktop))
+            blocked={**body,'opened':False,'id':str(uuid.uuid4())}
+            self.assertEqual('blocked',self.request('/api/action',blocked)[1]['state'])
+            deliver_action_results(self.app.action_events,self.app.desktop)
+            self.assertIn('Fenster blockiert',self.app.desktop.send.call_args.args[1])
+
+    def test_launch_failure_is_saved_and_reported_without_success(self):
+        body=self.action_fixture()
+        with patch('worksignal.actions.subprocess.Popen',side_effect=OSError('no rbw')), patch.object(self.app,'wake_deliveries'):
+            self.assertEqual('failed',self.request('/api/action',body)[1]['state'])
+            deliver_action_results(self.app.action_events,self.app.desktop)
+            self.assertIn('keinen bestätigten Erfolg',self.app.desktop.send.call_args.args[1])
+            self.assertEqual('delivered',self.app.snapshot()['cards'][0]['action_results'][0]['delivery_state'])
+
+    def test_retry_only_saved_blocked_notification_without_reopening(self):
+        from worksignal.desktop import DeliveryError
+        body=self.action_fixture('open_task')
+        with patch.object(self.app,'wake_deliveries'):
+            self.assertEqual('opened',self.request('/api/action',body)[1]['state'])
+            self.app.desktop.send.side_effect=DeliveryError('Desktop unavailable')
+            deliver_action_results(self.app.action_events,self.app.desktop)
+            retry=dict(card=body['card'],revision=body['revision'],event_id=body['id'])
+            self.assertEqual(403,self.request('/api/action-retry',retry,{'X-Worksignal-CSRF':''})[0])
+            self.assertEqual(200,self.request('/api/action-retry',retry)[0])
+            self.app.desktop.send.side_effect=None
+            deliver_action_results(self.app.action_events,self.app.desktop)
+            self.app.desktop.open_thread.assert_called_once()
+            self.assertEqual(409,self.request('/api/action-retry',retry)[0])
+            self.assertEqual(2,self.app.desktop.send.call_count)
 
     def test_pairing_is_authenticated_single_use_host_bound_and_expiring(self):
         self.app.remote_origin='https://demo.example.ts.net'

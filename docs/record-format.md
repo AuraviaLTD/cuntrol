@@ -164,12 +164,25 @@ model text. Native actions require authenticated, CSRF-protected, current-revisi
 POSTs. `unlock_bitwarden` starts `rbw unlock` with its configured native pinentry;
 no password is collected or stored by Cuntrol. It runs on the serving desktop,
 including when clicked on a phone. A second click shares the pending dialog.
-`open_task` opens the existing allowlisted Desktop task without sending a message.
+`open_task` opens the existing allowlisted Desktop task.
 `open_url` opens the exact registered page in the user's browser.
 
 Do not present opening a dialog as authentication, delivery or task completion.
 Keep action IDs current with the blocker; remove obsolete unlock/login actions.
-No model inference occurs on these immediate action paths.
+No model inference occurs before opening the dialog or page. The action's terminal
+result is then automatically sent to the initiating existing task, with the card
+and owner bound at the time of the click. This includes failure and cancellation;
+opening a page only asks the task to check access, never claims authentication.
+With `resume_after_unlock: true`, confirmed CLI unlock also reaches the other
+matching owners, once per event and owner. A running native dialog is shared.
+
+SQLite stores action results and delivery receipts independently from user answers.
+They remain visible after a checkpoint changes or removes its action buttons, and
+do not mark the card answered or done. Repeated HTTP requests reuse their action
+UUID. A restart preserves pending results; interrupted execution or dispatch is
+marked unconfirmed, never blindly repeated. Confirmed non-delivery can retry the
+saved message without re-running the action. No credentials or login URLs enter
+the result message.
 
 
 ## Dependencies and attention

@@ -164,9 +164,15 @@ included in this release.
 ## Shared access and project overview
 
 With `resume_after_unlock: true`, a successful native rbw unlock continues all
-currently matching `unlock_bitwarden` owners once, grouping duplicate project/task
-cards. Durable delivered receipts hide those revisions from attention; failed or
-ambiguous delivery stays visible, and new checkpoints can expose other blockers.
+matching `unlock_bitwarden` owners once per action, grouping duplicate project/task
+cards. Every immediate action also reports its outcome to its initiating task,
+including cancellation, failure and browser opening. Opening a page or passing a
+task link to the desktop does not confirm login or task completion.
+
+Action results and delivery receipts are durable and separate from answers, so a
+previous answer cannot suppress them and they do not resolve a blocker themselves.
+Each event reaches each owner once. Uncertain delivery is never automatically
+retried; a confirmed non-delivery offers a retry of the saved result only.
 Browser vaults, passkeys and external account sessions are not inferred to be open.
 No new scheduler or inference is used before the native dialog.
 

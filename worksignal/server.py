@@ -14,7 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from .desktop import Desktop, DeliveryError
 from .actions import LocalActions, public_actions
-from .access import resume_dependents
+from .access import deliver_action_results
+from .action_events import ActionEvents
 from .attachments import attachment_bytes
 from .sources import RecordFieldError, read_records
 from .store import Store
@@ -54,6 +55,9 @@ class App:
         self.session = session_file.read_text().strip()
         self.csrf = secrets.token_urlsafe(32)
         self.actions = LocalActions()
+        self.action_events = ActionEvents(self.store)
+        self.action_lock = threading.Lock()
+        self.delivery_lock = threading.Lock()
         self.version = 0
         self.error = None
         self.attachments = {}
@@ -82,28 +86,72 @@ class App:
     def watch(self):
         while not self.closed.wait(3):
             self.refresh()
-            if self.actions.poll():
-                self.version += 1
-                state = self.actions.snapshot()
-                if state['state'] == 'completed' and self.desktop and self.config.get('resume_after_unlock'):
-                    threading.Thread(target=self.resume_access, args=(state['event_id'],), daemon=True).start()
+            self.poll_actions()
+            self.wake_deliveries()
 
-    def resume_access(self, event_id):
-        # Runs only after an explicit native action succeeds, never as a periodic AI job.
-        self.refresh()
-        if self.error:
-            self.actions.followed_up({'delivered':0,'blocked':1,'unknown':0}, event_id)
-            self.version += 1
+    def poll_actions(self):
+        with self.action_lock:
+            result = self.actions.poll()
+            if result:
+                self.action_events.finish(result['event_id'], result['state'], result['message'])
+                self.version += 1
+
+    def wake_deliveries(self):
+        # Drain only durable results of explicit clicks, never generate periodic AI work.
+        if not self.action_events.pending() or not self.delivery_lock.acquire(blocking=False):
             return
-        result = resume_dependents(self.store, self.config, self.desktop, event_id)
-        self.actions.followed_up(result, event_id)
-        self.version += 1
+        def deliver():
+            try:
+                if deliver_action_results(self.action_events, self.desktop):
+                    self.version += 1
+            finally:
+                self.delivery_lock.release()
+        threading.Thread(target=deliver, daemon=True).start()
+
+    def run_action(self, card, revision, action, request_id, opened=None):
+        with self.action_lock:
+            previous = self.action_events.lookup(request_id, card['id'], revision, action['id'])
+            if previous:
+                return previous
+            if action['kind'] == 'open_url' and not isinstance(opened, bool):
+                raise ValueError('Die Rückmeldung des Browsers fehlt.')
+            targets = [(card, revision, True)]
+            shared = None
+            if action['kind'] == 'unlock_bitwarden':
+                running = self.actions.snapshot()
+                if running and running['state'] == 'running':
+                    shared = running['event_id']
+                if self.config.get('resume_after_unlock'):
+                    targets.extend((c, c['revision'], False) for c in self.store.snapshot()
+                        if c['id'] != card['id'] and c.get('status') != 'Done' and c.get('thread_id')
+                        and any(a['kind'] == 'unlock_bitwarden' for a in public_actions(c, self.config)))
+            event_id = self.action_events.begin(request_id, card, revision, action, targets, shared)
+            try:
+                if action['kind'] == 'unlock_bitwarden':
+                    result = self.actions.unlock(event_id)
+                elif action['kind'] == 'open_task':
+                    if not self.desktop:
+                        raise DeliveryError('Für diese Aufgabe ist noch keine Desktop-Verbindung eingerichtet.')
+                    self.desktop.open_thread(card.get('thread_id'))
+                    result = dict(state='opened', message='Öffnen der bestehenden Aufgabe an Codex Desktop übergeben.')
+                else:
+                    result = dict(state='opened' if opened else 'blocked', message=(
+                        'Browser hat das Öffnen der Seite angenommen. Eine Anmeldung ist damit noch nicht bestätigt.'
+                        if opened else 'Der Browser hat das neue Fenster blockiert. Die Seite wurde nicht geöffnet.'))
+            except Exception:
+                result = dict(state='failed', message='Die Aktion konnte nicht bestätigt werden. Bitte den Zustand prüfen.')
+            self.action_events.finish(event_id, result['state'], result['message'])
+            self.version += 1
+        self.wake_deliveries()
+        return dict(result, event_id=event_id)
 
     def snapshot(self):
         cards = self.store.snapshot()
+        action_results = self.action_events.snapshot()
         for card in cards:
             card.setdefault('urgency', 'normal')
             card['actions'] = public_actions(card, self.config)
+            card['action_results'] = action_results.get(card['id'], [])
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
         return dict(cards=cards, local_action=self.actions.snapshot(), version=self.version, source_error=self.error,
                     title=self.config.get('title', 'Mein Arbeitsraum'), demo=self.config.get('demo', False),
@@ -305,6 +353,15 @@ def handler_for(app):
                 card_id, expected = body.get('card'), body.get('revision')
                 if not isinstance(card_id, str) or not isinstance(expected, str):
                     raise ValueError('Karte oder Stand fehlt.')
+                if route == '/api/action-retry':
+                    card, revision = app.store.get(card_id)
+                    if revision != expected:
+                        raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+                    event_id = str(uuid.UUID(body.get('event_id', '')))
+                    app.action_events.retry(event_id, card_id, card.get('thread_id') or '')
+                    app.version += 1
+                    app.wake_deliveries()
+                    return self.json(200, {'message':'Gespeichertes Ergebnis wird erneut zugestellt.'})
                 if route == '/api/action':
                     card, revision = app.store.get(card_id)
                     if revision != expected:
@@ -314,14 +371,8 @@ def handler_for(app):
                         raise ValueError('Diese Direktaktion ist für diese Karte nicht verfügbar.')
                     if app.config.get('demo'):
                         return self.json(200, {'state':'demo','message':'Demo: kein Dialog gestartet.'})
-                    if action['kind'] == 'unlock_bitwarden':
-                        result = app.actions.unlock()
-                    elif action['kind'] == 'open_task' and app.desktop:
-                        app.desktop.open_thread(card.get('thread_id'))
-                        result = {'state':'opened','message':'Bestehende Aufgabe auf dem Desktop geöffnet.'}
-                    else:
-                        raise ValueError('Diese Aktion wird direkt im Browser geöffnet.')
-                    app.version += 1
+                    request_id = str(uuid.UUID(body['id'])) if 'id' in body else str(uuid.uuid4())
+                    result = app.run_action(card, revision, action, request_id, body.get('opened'))
                     return self.json(200, result)
                 if route == '/api/seen':
                     app.store.mark_seen(card_id, expected)

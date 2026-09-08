@@ -11,6 +11,8 @@ readLocation();
 window.addEventListener('popstate',()=>{readLocation();$('#project-filter').value='';$('#search').value='';$('#more-nav').open=false;if(!$('#workspace').hidden)render();});
 const scopedCards=()=>data.cards.filter(c=>(c.visibility==='private'?'private':'team')===scope);
 const pulsed = new Set();
+const actionRequests = new Set();
+const actionDeliveryRequests = new Set();
 let disposeGraph=null;
 const labels = {'To-Do':'Als Nächstes','In Progress':'In Arbeit','Waiting':'Wartet','BLOCKER':'Blockiert','Done':'Erledigt'};
 const delivery = {sending:'Wird zugestellt …',delivered:'Von Codex angenommen',blocked:'Noch nicht zugestellt',unknown:'Zustellung unklar',demo:'Demo-Antwort gespeichert'};
@@ -60,14 +62,37 @@ function cardText(c){
  return `${outcome?`<p class="summary">${esc(outcome)}</p>`:''}${waiting?`<div class="waiting"><strong>Worauf es wartet</strong>${esc(waiting)}</div>`:''}${next?`<div class="next"><strong>Nächster Schritt</strong>${esc(next)}</div>`:''}`;
 }
 function directActions(c){
- if(!isOpen(c)||!c.actions?.length)return '';
- return `<div class="direct-actions" aria-label="Direktaktionen">${c.actions.map(a=>a.kind==='open_url'?`<a class="direct-action" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.label)} ↗</a>`:`<button type="button" class="direct-action" data-id="${esc(c.id)}" data-action="${esc(a.id)}" ${a.kind==='unlock_bitwarden'&&data.local_action?.state==='running'?'disabled':''}>${esc(a.label)} ↗</button>`).join('')}${c.actions.some(a=>a.kind==='unlock_bitwarden')?`<span class="hint">${esc(data.local_action?.message||'Öffnet den nativen Dialog auf deinem Desktop — ohne KI-Aufruf.')}${data.local_action?.at?' · '+timeTag(data.local_action.at):''}</span>`:''}</div>`;
+ const actions=isOpen(c)?c.actions||[]:[],result=c.action_results?.[0];
+ const status={pending:'Ergebnis wird dem Chat mitgeteilt',sending:'Ergebnis wird dem Chat mitgeteilt',delivered:'Ergebnis im Chat angekommen',blocked:'Ergebnis gespeichert; der Chat ist nicht erreichbar.',unknown:'Chat-Zustellung unbestätigt. Es wird nicht automatisch erneut gesendet.',skipped:'Ergebnis gespeichert; keine Chat-Mitteilung vorgesehen.'};
+ return `<div class="direct-actions" aria-label="Direktaktionen" ${!actions.length&&!result?'hidden':''}>${actions.map(a=>`<button type="button" class="direct-action" data-id="${esc(c.id)}" data-action="${esc(a.id)}" ${actionRequests.has(actionKey(c.id,a.id))||(a.kind==='unlock_bitwarden'&&data.local_action?.state==='running')?'disabled':''}>${esc(a.label)} ↗</button>`).join('')}${!result&&actions.some(a=>a.kind==='unlock_bitwarden')?`<span class="hint">${esc(data.local_action?.message||'Öffnet den nativen Dialog auf deinem Desktop — ohne KI-Aufruf.')}${data.local_action?.at?' · '+timeTag(data.local_action.at):''}</span>`:''}${result?`<section class="receipt action-result hint ${esc(result.delivery_state)}" data-event-id="${esc(result.event_id)}" aria-live="polite"><strong>${esc(result.label||'Aktionsergebnis')}</strong>${result.at?' · '+timeTag(result.at):''}<p>${esc(result.message)}</p>${status[result.delivery_state]?`<p class="action-delivery">${esc(status[result.delivery_state])}</p>`:''}${result.delivery_state==='blocked'?`<button type="button" data-id="${esc(c.id)}" data-action-retry="${esc(result.event_id)}" ${actionDeliveryRequests.has(result.event_id)?'disabled':''}>Ergebnis erneut zustellen</button>`:''}</section>`:''}</div>`;
 }
-async function runDirectAction(id,action){const c=data.cards.find(c=>c.id===id);if(!c)return;
- const buttons=[...document.querySelectorAll('button[data-action]')].filter(b=>b.dataset.action===action);buttons.forEach(b=>b.disabled=true);
- try{const r=await api('action',{card:id,revision:c.revision,action});notify(r.message);await refresh();}
+function actionKey(id,action){return JSON.stringify([id,action]);}
+function updateActionButtons(){document.querySelectorAll('button[data-action]').forEach(button=>{const c=data.cards.find(c=>c.id===button.dataset.id),a=c?.actions?.find(a=>a.id===button.dataset.action);button.disabled=!c||!isOpen(c)||!a||actionRequests.has(actionKey(c.id,a.id))||(a.kind==='unlock_bitwarden'&&data.local_action?.state==='running');});}
+async function retryActionResult(id,eventId){
+ const c=data.cards.find(c=>c.id===id),result=c?.action_results?.find(result=>result.event_id===eventId);
+ if(!c||result?.delivery_state!=='blocked'||actionDeliveryRequests.has(eventId))return;
+ actionDeliveryRequests.add(eventId);
+ const update=()=>document.querySelectorAll('button[data-action-retry]').forEach(button=>{button.disabled=actionDeliveryRequests.has(button.dataset.actionRetry);});update();
+ try{const response=await api('action-retry',{card:id,revision:c.revision,event_id:eventId});notify(response.message||'Ergebnis wird dem Chat mitgeteilt');await refresh();}
  catch(e){notify(e.message);}
- finally{const running=c.actions.find(a=>a.id===action)?.kind==='unlock_bitwarden'&&data.local_action?.state==='running';buttons.forEach(b=>b.disabled=running);}
+ finally{actionDeliveryRequests.delete(eventId);update();}
+}
+async function runDirectAction(id,action){
+ const c=data.cards.find(c=>c.id===id),a=c?.actions?.find(a=>a.id===action),key=actionKey(id,action);
+ if(!c||!isOpen(c)||!a||actionRequests.has(key)||(a.kind==='unlock_bitwarden'&&data.local_action?.state==='running'))return;
+ const body={card:id,revision:c.revision,action,id:crypto.randomUUID()};
+ actionRequests.add(key);updateActionButtons();
+ // Open during the click gesture. A blank handle lets us detach opener without
+ // mistaking the null return from the noopener feature for a blocked popup.
+ if(a.kind==='open_url'){
+  let popup;
+  body.opened=false;
+  try{popup=window.open('about:blank','_blank');if(popup){popup.opener=null;const meta=popup.document.createElement('meta');meta.name='referrer';meta.content='no-referrer';popup.document.head.append(meta);popup.location.href=a.url;body.opened=true;}}
+  catch{try{popup?.close();}catch{} }
+ }
+ try{const r=await api('action',body);notify(r.message);await refresh();}
+ catch(e){notify(e.message);}
+ finally{actionRequests.delete(key);updateActionButtons();}
 }
 function cardChoices(c){
  if(!isOpen(c)||isAnswered(c)||!(c.thread_id||data.demo)||!c.choices?.length)return '';
@@ -129,7 +154,7 @@ function focusReplyInput(){
 }
 function openDetail(id,focusReply=false){const c=data.cards.find(c=>c.id===id);if(!c)return;selected=id;selectedRevision=c.revision;messageId=null;sentText=null;$('#reply').value=sessionStorage.getItem('draft:'+id)||'';$('#reply-error').hidden=true;$('#detail-project').textContent=c.project+(c.visibility==='private'?' · Nur für dich':'');$('#detail-body').innerHTML=`<span class="badge ${isAttention(c)?'warn':''}">${esc(labels[c.status])}</span>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}<p class="detail-summary">${esc(c.outcome)}</p>${cardResults(c)}<div class="next"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div>${c.waiting_on?`<h3>Worauf es wartet</h3><p>${esc(c.waiting_on)}</p>`:''}${directActions(c)}${dependencyLinks(c)}<p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p>${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p><p class="hint">${r.state==='delivered'?'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.':esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}${c.original?`<details><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}<details><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details>`;
  $('#choices').innerHTML=(c.choices||[]).map(choice=>`<button type="button" data-choice="${esc(choice)}">${esc(choice)}</button>`).join('');$('#reply-form').hidden=!c.thread_id&&!data.demo;$('#send').disabled=!data.delivery_enabled&&!data.demo;$('#detail').classList.toggle('has-results',!!c.attachments?.length);$('#detail').showModal();if(focusReply&&!$('#reply-form').hidden)focusReplyInput();}
-$('#board').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.action){runDirectAction(b.dataset.id,b.dataset.action);}else if(b.classList.contains('card-choice')){const c=data.cards.find(c=>c.id===b.dataset.id);if(c)sendAnswer(c.id,c.revision,b.dataset.choice,false);}else if(b.classList.contains('seen'))seen(b.dataset.id);else if(b.classList.contains('open'))openDetail(b.dataset.id,b.dataset.focusReply==='true');else if(b.dataset.project){$('#project-filter').value=b.dataset.project;navigate('kanban');}});
+$('#board').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.actionRetry){retryActionResult(b.dataset.id,b.dataset.actionRetry);}else if(b.dataset.action){runDirectAction(b.dataset.id,b.dataset.action);}else if(b.classList.contains('card-choice')){const c=data.cards.find(c=>c.id===b.dataset.id);if(c)sendAnswer(c.id,c.revision,b.dataset.choice,false);}else if(b.classList.contains('seen'))seen(b.dataset.id);else if(b.classList.contains('open'))openDetail(b.dataset.id,b.dataset.focusReply==='true');else if(b.dataset.project){$('#project-filter').value=b.dataset.project;navigate('kanban');}});
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{$('#more-nav').open=false;navigate(b.dataset.view);});['#search','#project-filter','#unread-only'].forEach(s=>$(s).addEventListener('input',render));$('#close-detail').onclick=()=>$('#detail').close();$('#detail').addEventListener('click',e=>{if(e.target===$('#detail')){const r=$('#detail').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('#detail').close();}});$('#choices').onclick=e=>{const b=e.target.closest('[data-choice]');if(b){$('#reply').value=b.dataset.choice;$('#reply').dispatchEvent(new Event('input'));$('#reply').focus();}};$('#reply').oninput=()=>{if(selected)sessionStorage.setItem('draft:'+selected,$('#reply').value);};
 // Explicit Escape handling also works when the reply field has focus in Chromium variants.
 function closeDialog(dialog){if(dialog.id==='detail'&&selected)sessionStorage.setItem('draft:'+selected,$('#reply').value);dialog.close();if(dialog.id==='pair-dialog')$('#pair-link').value='';}
@@ -174,7 +199,7 @@ async function sendAnswer(id,revision,text,fromForm=true,retryId=null){
  }
 }
 $('#reply-form').onsubmit=e=>{e.preventDefault();sendAnswer(selected,selectedRevision,$('#reply').value);};
-$('#detail-body').addEventListener('click',e=>{const dep=e.target.closest('.dependency-link');if(dep){openDetail(dep.dataset.id);return;}const action=e.target.closest('button[data-action]');if(action){runDirectAction(action.dataset.id,action.dataset.action);return;}const b=e.target.closest('.retry-reply');if(!b)return;const c=data.cards.find(c=>c.id===selected),r=c?.replies.find(r=>r.id===b.dataset.reply);if(r?.state==='blocked'&&r.revision===c.revision)sendAnswer(c.id,c.revision,r.body,false,r.id);});
+$('#detail-body').addEventListener('click',e=>{const dep=e.target.closest('.dependency-link');if(dep){openDetail(dep.dataset.id);return;}const retry=e.target.closest('button[data-action-retry]');if(retry){retryActionResult(retry.dataset.id,retry.dataset.actionRetry);return;}const action=e.target.closest('button[data-action]');if(action){runDirectAction(action.dataset.id,action.dataset.action);return;}const b=e.target.closest('.retry-reply');if(!b)return;const c=data.cards.find(c=>c.id===selected),r=c?.replies.find(r=>r.id===b.dataset.reply);if(r?.state==='blocked'&&r.revision===c.revision)sendAnswer(c.id,c.revision,r.body,false,r.id);});
 
 function applyTheme(theme, persist=false){const dark=theme!=='light';document.body.classList.toggle('dark',dark);$('#theme').setAttribute('aria-pressed',String(dark));$('#theme-label').textContent=dark?'Violett':'Hell';$('#theme').title=dark?'Zum hellen Design wechseln':'Zum dunkelvioletten Design wechseln';if(persist){try{localStorage.setItem('worksignal-theme',dark?'dark':'light');}catch{}}}
 let savedTheme='dark';try{savedTheme=localStorage.getItem('worksignal-theme')||'dark';}catch{}

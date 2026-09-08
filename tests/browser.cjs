@@ -15,6 +15,89 @@ const ready = new Promise((resolve, reject) => {
   server.stdout.once('data', () => { clearTimeout(timer); resolve(); });
   server.once('exit', code => { clearTimeout(timer); reject(Error('Server exited: ' + code)); });
 });
+async function testActionResults(page,snapshot){
+  // All dispatch and navigation are synthetic: no native action or chat receives a call.
+  const target='https://cuntrol-action.example.test/approved';
+  const card={...snapshot.cards[0],id:'a:action-results',title:'Direktaktionstest',kind:'Execution',project:'Action test',visibility:'team',status:'BLOCKER',needs_owner:true,unread:false,urgency:'normal',due_at:null,replies:[],choices:[],attachments:[],depends_on:[],action_results:[],actions:[{id:'test-url',kind:'open_url',label:'Testseite öffnen',url:target},{id:'test-native',kind:'unlock_bitwarden',label:'Testdialog öffnen'}]};
+  const fixture={...snapshot,version:930001,local_action:null,cards:[card]};
+  const calls=[],retryCalls=[];let replies=0,releaseFirst;
+  const firstResponse=new Promise(resolve=>{releaseFirst=resolve;});
+  const countReplies=request=>{if(request.url().endsWith('/api/reply'))replies++;};
+  page.on('request',countReplies);
+  await page.context().route(target,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Synthetic action destination</title><p>Local browser fixture</p>'}));
+  await page.unroute('**/api/snapshot');
+  await page.route('**/api/snapshot',route=>route.fulfill({json:fixture}));
+  await page.route('**/api/action',async route=>{
+    const body=route.request().postDataJSON();calls.push(body);
+    if(calls.length===1)await firstResponse;
+    const native=body.action==='test-native';
+    const event={event_id:`event-${calls.length}`,action_id:body.action,kind:native?'unlock_bitwarden':'open_url',label:native?'Testdialog öffnen':'Testseite öffnen',state:native?'running':body.opened?'opened':'blocked',message:native?'Entsperrdialog geöffnet; Ergebnis steht noch aus.':body.opened?'Browserfenster geöffnet. Eine Anmeldung wurde nicht geprüft.':'Der Browser hat das neue Fenster blockiert.',at:Date.now()/1000,delivery_state:native?'awaiting_result':'pending',delivery_receipt:''};
+    card.action_results.unshift(event);fixture.version++;
+    if(native)fixture.local_action={state:'running',message:event.message,at:event.at};
+    await route.fulfill({json:{state:event.state,message:event.message,event_id:event.event_id}});
+  });
+  await page.route('**/api/action-retry',async route=>{
+    retryCalls.push(route.request().postDataJSON());card.action_results[0].delivery_state='delivered';fixture.version++;
+    await route.fulfill({json:{state:'delivered',message:'Ergebnis im Chat angekommen',event_id:card.action_results[0].event_id}});
+  });
+  await page.setViewportSize({width:1440,height:1040});
+  await page.goto(`http://127.0.0.1:${port}/?view=inbox`);
+  await page.locator('#board .card').getByRole('button',{name:'Ansehen & antworten'}).click();
+  await page.locator('#reply').fill('Entwurf bleibt während der Aktion erhalten');
+  const urlButton=()=>page.locator('#detail-body button[data-action="test-url"]');
+  await urlButton().evaluate(button=>{button.dataset.url='https://unapproved.invalid/';});
+  const popupReady=page.waitForEvent('popup'),requestReady=page.waitForRequest('**/api/action');
+  await urlButton().click();
+  const popup=await popupReady;await requestReady;await popup.waitForURL(target);
+  await popup.waitForLoadState('domcontentloaded');
+  if(!await popup.evaluate(()=>window.opener===null&&document.referrer===''))throw Error('Action popup retained opener or referrer');
+  if(popup.url()!==target)throw Error('Action opened a DOM-supplied URL instead of its approved snapshot URL');
+  if(!await urlButton().isDisabled())throw Error('Action button stays enabled in flight');
+  fixture.version++;await page.evaluate(()=>refresh());
+  if(!await urlButton().isDisabled())throw Error('Snapshot refresh unlocked an in-flight action');
+  await page.evaluate(()=>{runDirectAction('a:action-results','test-url');runDirectAction('a:action-results','test-url');});
+  if(calls.length!==1)throw Error('In-flight action was dispatched twice');
+  const first=calls[0];
+  if(first.card!==card.id||first.revision!==card.revision||first.action!=='test-url'||first.opened!==true||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(first.id))throw Error('Opened action lacks truthful navigation, revision, or UUID');
+  releaseFirst();await popup.close();
+  const result=()=>page.locator('#detail-body .action-result');
+  await result().getByText('Ergebnis wird dem Chat mitgeteilt',{exact:true}).waitFor();
+  const updateResult=async fields=>{Object.assign(card.action_results[0],fields);fixture.version++;await page.evaluate(()=>refresh());};
+  for(const [delivery_state,message] of [['sending','Ergebnis wird dem Chat mitgeteilt'],['delivered','Ergebnis im Chat angekommen'],['blocked','Ergebnis gespeichert; der Chat ist nicht erreichbar.'],['unknown','Chat-Zustellung unbestätigt. Es wird nicht automatisch erneut gesendet.']]){
+    await updateResult({delivery_state});
+    if(!await result().getByText(message,{exact:true}).isVisible())throw Error(`Action delivery ${delivery_state} is missing`);
+    if(delivery_state!=='blocked'&&await result().locator('button').count())throw Error(`Action delivery ${delivery_state} incorrectly permits retry`);
+    if(await page.locator('#reply').inputValue()!=='Entwurf bleibt während der Aktion erhalten')throw Error('Action result refresh lost the open draft');
+    if(delivery_state==='blocked'){
+      await result().getByRole('button',{name:'Ergebnis erneut zustellen',exact:true}).click();
+      await result().getByText('Ergebnis im Chat angekommen',{exact:true}).waitFor();
+      if(retryCalls.length!==1||retryCalls[0].event_id!=='event-1'||retryCalls[0].card!==card.id||retryCalls[0].revision!==card.revision||calls.length!==1)throw Error('Delivery retry repeated the action instead of its saved notification');
+    }
+  }
+  if(calls.length!==1||await result().locator('button').count())throw Error('Uncertain action result was retried');
+  await page.evaluate(()=>{window.__actionTestOpen=window.open;window.open=()=>null;});
+  await urlButton().click();
+  await result().getByText('Der Browser hat das neue Fenster blockiert.',{exact:true}).waitFor();
+  await page.evaluate(()=>{window.open=window.__actionTestOpen;delete window.__actionTestOpen;});
+  if(calls.length!==2||calls[1].opened!==false||calls[1].id===first.id)throw Error('Blocked popup was reported opened or reused an earlier invocation');
+  await updateResult({delivery_state:'delivered'});
+  await page.locator('#reply').press('Escape');
+  if(!await page.locator('#board .card').getByRole('heading',{name:card.title,exact:true}).isVisible()||await page.locator('#board .card .badge').innerText()==='Beantwortet')throw Error('Delivered action result incorrectly answered the blocker');
+  await page.locator('#board .card').getByRole('button',{name:'Ansehen & antworten'}).click();
+  await page.locator('#detail-body button[data-action="test-native"]').click();
+  await result().getByText('Entsperrdialog geöffnet; Ergebnis steht noch aus.',{exact:true}).waitFor();
+  if(calls.length!==3||Object.hasOwn(calls[2],'opened'))throw Error('Native action sent an invented navigation result');
+  if(await result().locator('.action-delivery').count()||!await page.locator('#detail-body button[data-action="test-native"]').isDisabled())throw Error('Running native action prematurely claims chat delivery or permits another launch');
+  fixture.local_action={state:'cancelled',message:'Dialog abgebrochen.',at:Date.now()/1000};
+  await updateResult({state:'cancelled',message:'Dialog abgebrochen. Es wurde nichts entsperrt.',delivery_state:'delivered'});
+  if(!await result().getByText('Ergebnis im Chat angekommen',{exact:true}).isVisible()||!await result().getByText('Dialog abgebrochen. Es wurde nichts entsperrt.',{exact:true}).isVisible())throw Error('Native terminal result or its delivery is missing');
+  if(!await page.locator('#detail-body button[data-action="test-native"]').isEnabled())throw Error('Completed native action remains disabled');
+  card.actions=[];card.status='Done';await updateResult({delivery_state:'skipped'});
+  if(!await result().getByText('Ergebnis gespeichert; keine Chat-Mitteilung vorgesehen.',{exact:true}).isVisible()||await result().count()!==1)throw Error('Latest action result disappears after actions close');
+  if(await page.locator('#reply').inputValue()!=='Entwurf bleibt während der Aktion erhalten'||replies||calls.length!==3)throw Error('Action result changed a draft or invoked the reply path');
+  await page.locator('#reply').press('Escape');
+  await page.unroute('**/api/action');await page.unroute('**/api/action-retry');await page.unroute('**/api/snapshot');await page.context().unroute(target);page.off('request',countReplies);
+}
 (async () => {
   await ready;
   browser = await chromium.launch({headless: true, ...(process.env.WORKSIGNAL_CHROME ? {executablePath: process.env.WORKSIGNAL_CHROME} : {})});
@@ -26,6 +109,12 @@ const ready = new Promise((resolve, reject) => {
   await page.locator('#access').fill(fs.readFileSync(path.join(state, 'access-token'), 'utf8').trim());
   await page.getByRole('button', {name: 'Arbeitsraum öffnen'}).click();
   await page.locator('#workspace').waitFor({state: 'visible'});
+  if(process.env.WORKSIGNAL_TEST_CASE==='action-results'){
+    const snapshot=await page.evaluate(async()=>await(await fetch('/api/snapshot')).json());
+    await testActionResults(page,snapshot);
+    if(errors.length)throw Error(errors.join('; '));
+    console.log(JSON.stringify({passed:true,checks:['action result delivery and draft preservation','popup navigation truth and opener isolation','unique action dispatch without reply or blind retry','native running and terminal result'],pageErrors:errors}));return;
+  }
   if(!/^Cuntrol\b/.test(await page.title()))throw Error('Document title does not use Cuntrol');
   if(!await page.locator('.wordmark').innerText().then(t=>t.includes('Cuntrol')))throw Error('Cuntrol wordmark missing');
   const manifest=await page.evaluate(async()=>await(await fetch(document.querySelector('link[rel="manifest"]').href)).json());
@@ -64,7 +153,7 @@ const ready = new Promise((resolve, reject) => {
   let actionCalls=0,replyCallsBeforeDialog=0;
   page.on('request',r=>{if(r.url().endsWith('/api/action'))actionCalls++;if(r.url().endsWith('/api/reply'))replyCallsBeforeDialog++;});
   await packaging().getByRole('button',{name:'Demo-Dialog öffnen'}).click();
-  await page.getByText('Demo: kein Dialog gestartet.',{exact:true}).waitFor();
+  await page.locator('#toast').getByText('Demo: kein Dialog gestartet.',{exact:true}).waitFor();
   if(actionCalls!==1||replyCallsBeforeDialog!==0)throw Error('Direct action invoked reply/AI path');
   let sends=0;
   page.on('request',r=>{if(r.url().endsWith('/api/reply')&&r.method()==='POST')sends++;});
@@ -539,6 +628,7 @@ const ready = new Promise((resolve, reject) => {
   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Urgency or scope badges overflow mobile');
   await page.screenshot({path:path.join(root,'output/urgency-and-scope-counts.png'),fullPage:true});
 
+  await testActionResults(page,snapshot);
   if (errors.length) throw Error(errors.join('; '));
   console.log(JSON.stringify({passed: true, checks: ['Cuntrol document, wordmark and installable app branding', 'view URL reload, browser history and invalid-view fallback', 'private scope URL and history isolation', 'Escape closes cards and preserves drafts', 'table, metric and local image results with compact preview', 'result sources and escaped cell content', 'mobile result dialog without overflow', 'visible graph legend and expanded view with Escape', 'graph labels open their tasks by mouse', 'explicit urgency and local deadlines without false alarms', 'deduplicated red scope counts and critical counts across private/team', 'due-critical inbox priority remains after delivery until Done', 'private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion', 'visible inbox rotation including owner questions', 'explicit work motion overrides only small indicators and persists across reload', 'work-motion switch and return to system preference', 'centered project and task spinner rings', 'visible rotation of project, task and card spinners', '45-node spatial overview without overlap on desktop and mobile', 'largest nodes on a true circle with weighted project sectors', 'unequal 0/1/3/8/18 and dominant groups stay coherent without label overlap', 'shuffled and status/unread updates preserve measured layout', 'graph fit and camera persistence', 'manual zoom survives resize and snapshot remount until explicit centering'], pageErrors: errors}));
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(async () => {

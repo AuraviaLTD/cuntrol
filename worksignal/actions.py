@@ -34,30 +34,24 @@ class LocalActions:
     def poll(self):
         with self.lock:
             if self.process is None or self.process.poll() is None:
-                return False
+                return None
             ok = self.process.returncode == 0
             self.state = {**self.state, 'state': 'completed' if ok else 'cancelled', 'at': time.time(),
                           'message': 'Bitwarden wurde entsperrt.' if ok else 'Nicht entsperrt. Du kannst den Dialog erneut öffnen.'}
             self.process = None
-            return True
+            return dict(self.state)
 
-    def unlock(self):
-        self.poll()
+    def unlock(self, event_id=None):
         with self.lock:
             if self.process is not None:
                 return dict(self.state)
             # rbw uses its configured native pinentry. Never pipe a password through this app.
             self.process = subprocess.Popen(['rbw', 'unlock'], stdin=subprocess.DEVNULL,
                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            self.state = {'state': 'running', 'event_id':str(uuid.uuid4()), 'at': time.time(),
+            self.state = {'state': 'running', 'event_id':event_id or str(uuid.uuid4()), 'at': time.time(),
                           'message': 'Entsperrdialog auf dem Desktop geöffnet. Bitte dort fortfahren.'}
             return dict(self.state)
 
     def snapshot(self):
         with self.lock:
             return dict(self.state) if self.state else None
-
-    def followed_up(self, result, event_id):
-        with self.lock:
-            if self.state and self.state.get('event_id') == event_id:
-                self.state['follow_up'] = result

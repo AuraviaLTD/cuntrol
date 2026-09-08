@@ -29,3 +29,18 @@ class ActionTests(unittest.TestCase):
         with patch('worksignal.actions.subprocess.Popen',return_value=process):runner.unlock()
         process.poll.return_value=1;process.returncode=1
         runner.poll();self.assertEqual('cancelled',runner.snapshot()['state'])
+
+    def test_second_click_cannot_consume_finished_event_before_watcher(self):
+        process=Mock();process.poll.return_value=None
+        runner=LocalActions()
+        with patch('worksignal.actions.subprocess.Popen',return_value=process) as launch:
+            runner.unlock('first')
+            process.poll.return_value=0;process.returncode=0
+            self.assertEqual('first',runner.unlock('second')['event_id'])
+            finished=runner.poll()
+            self.assertEqual('first',finished['event_id'])
+            self.assertEqual('completed',finished['state'])
+            self.assertIsNone(runner.poll())
+            runner.unlock('second')
+            self.assertEqual('first',finished['event_id'])
+            self.assertEqual(2,launch.call_count)
