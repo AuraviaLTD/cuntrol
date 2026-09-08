@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 
 FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waiting_on',
-          'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'choices')
+          'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'choices', 'actions')
 STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done'}
 
 
@@ -32,7 +32,7 @@ def read_records(config):
             presentation = config.get('presentation', {}).get(card['id'], {})
             source_hash = hashlib.sha256(json.dumps(raw, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             if presentation.get('source_hash') == source_hash:
-                card['original'] = {k: card.get(k, '') for k in ('title', 'outcome', 'next')}
+                card['original'] = {k: card.get(k, '') for k in ('title', 'outcome', 'next', 'waiting_on')}
                 for key in ('title', 'outcome', 'next', 'waiting_on', 'choices'):
                     if key in presentation:
                         card[key] = presentation[key]
@@ -47,6 +47,8 @@ def read_records(config):
             if not isinstance(card.get('choices', []), list):
                 card['choices'] = []
             card['choices'] = [c for c in card.get('choices', []) if isinstance(c, str) and 0 < len(c) <= 160][:8]
+            if 'actions' in card:
+                card['actions'] = [a for a in card['actions'] if isinstance(a,str)][:8] if isinstance(card['actions'],list) else []
             records.append(card)
     if len({r['id'] for r in records}) != len(records):
         raise ValueError('Zwei Quellen verwenden dieselbe Karten-ID.')

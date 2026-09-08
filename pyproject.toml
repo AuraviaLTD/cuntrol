@@ -13,7 +13,7 @@ license = {file = "LICENSE"}
 packages = ["worksignal"]
 
 [tool.setuptools.package-data]
-worksignal = ["web/*.html", "web/*.js", "web/*.css"]
+worksignal = ["web/*.html", "web/*.js", "web/*.css", "web/*.png", "web/*.webmanifest"]
 
 [project.scripts]
 worksignal = "worksignal.server:main"

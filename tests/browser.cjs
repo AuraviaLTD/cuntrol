@@ -32,6 +32,12 @@ const ready = new Promise((resolve, reject) => {
   await packaging().getByRole('button',{name:/als gesehen markieren/}).click();
   await page.waitForFunction(()=>!document.querySelector('.card.needs')?.classList.contains('new'));
   if(!await packaging().locator('time[datetime][title]').count())throw Error('Missing relative timestamp with exact tooltip');
+  if(!await packaging().getByText('Deine Farbauswahl.',{exact:false}).isVisible())throw Error('Waiting reason missing on card');
+  let actionCalls=0,replyCallsBeforeDialog=0;
+  page.on('request',r=>{if(r.url().endsWith('/api/action'))actionCalls++;if(r.url().endsWith('/api/reply'))replyCallsBeforeDialog++;});
+  await packaging().getByRole('button',{name:'Demo-Dialog öffnen'}).click();
+  await page.getByText('Demo: kein Dialog gestartet.',{exact:true}).waitFor();
+  if(actionCalls!==1||replyCallsBeforeDialog!==0)throw Error('Direct action invoked reply/AI path');
   let sends=0;
   page.on('request',r=>{if(r.url().endsWith('/api/reply')&&r.method()==='POST')sends++;});
   await packaging().getByRole('button',{name:'Ansehen & antworten'}).click();
@@ -92,14 +98,24 @@ const ready = new Promise((resolve, reject) => {
   if(await page.evaluate(()=>sessionStorage.getItem('draft:task:studio-color'))!=='Unfertiger Entwurf')throw Error('Inline send erased unrelated draft');
   await page.unroute('**/api/reply');
 
+  const repeated=JSON.parse(JSON.stringify(snapshot));repeated.version+=150;
+  const repeatedCard=repeated.cards.find(c=>c.id===saved.id);
+  repeatedCard.replies=[];repeatedCard.waiting_on='Deine Farbauswahl.';repeatedCard.next='Deine Farbauswahl.';repeatedCard.outcome='Die Muster sind geprüft. Deine Farbauswahl.';
+  await page.unroute('**/api/snapshot');await page.route('**/api/snapshot',route=>route.fulfill({json:repeated}));
+  await page.reload();await packaging().waitFor();
+  if((await packaging().innerText()).split('Deine Farbauswahl.').length!==2)throw Error('Duplicate card copy remains');
+  if(!await packaging().getByText('Die Muster sind geprüft.',{exact:true}).isVisible())throw Error('Distinct outcome suppressed');
   const newer=JSON.parse(JSON.stringify(snapshot));newer.version+=200;
   newer.cards.find(c=>c.id===saved.id).revision='new-source-revision';
   await page.unroute('**/api/snapshot');await page.route('**/api/snapshot',route=>route.fulfill({json:newer}));
   await page.reload();await packaging().waitFor();
   await page.unroute('**/api/snapshot');await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
   await page.getByRole('button',{name:'Mindmap',exact:true}).click();
-  await page.locator('.map-project').filter({hasText:'Luma Studio'}).locator('summary').click();
-  await page.locator('.map-task').filter({hasText:'Verpackung'}).click();
+  await page.getByRole('button',{name:'Graph vergrößern',exact:true}).click();
+  if(await page.locator('.graph-zoom').innerText()!=='125%')throw Error('Graph zoom failed');
+  await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
+  await page.locator('.graph-node.project').filter({hasText:'Luma Studio'}).click();
+  await page.locator('.graph-node.task').filter({hasText:'Verpackung'}).click();
   await page.locator('#detail').waitFor({state:'visible'});
   await page.getByRole('button',{name:'Details schließen'}).click();
   await page.getByRole('button', {name: 'Alle Aufgaben', exact: true}).click();
@@ -117,7 +133,7 @@ const ready = new Promise((resolve, reject) => {
   await page.getByRole('button', {name: 'Farbschema wechseln'}).click();
   await page.screenshot({path: path.join(root, 'output/demo-mobile-dark.png'), fullPage: true});
   if (errors.length) throw Error(errors.join('; '));
-  console.log(JSON.stringify({passed: true, checks: ['private login', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'mindmap opens task', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode'], pageErrors: errors}));
+  console.log(JSON.stringify({passed: true, checks: ['private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode'], pageErrors: errors}));
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {

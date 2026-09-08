@@ -13,6 +13,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .desktop import Desktop, DeliveryError
+from .actions import LocalActions, public_actions
+from .access import resume_dependents
 from .sources import read_records
 from .store import Store
 
@@ -50,6 +52,7 @@ class App:
         os.chmod(session_file, 0o600)
         self.session = session_file.read_text().strip()
         self.csrf = secrets.token_urlsafe(32)
+        self.actions = LocalActions()
         self.version = 0
         self.error = None
         self.lock = threading.Lock()
@@ -75,11 +78,31 @@ class App:
     def watch(self):
         while not self.closed.wait(3):
             self.refresh()
+            if self.actions.poll():
+                self.version += 1
+                state = self.actions.snapshot()
+                if state['state'] == 'completed' and self.desktop and self.config.get('resume_after_unlock'):
+                    threading.Thread(target=self.resume_access, args=(state['event_id'],), daemon=True).start()
+
+    def resume_access(self, event_id):
+        # Runs only after an explicit native action succeeds, never as a periodic AI job.
+        self.refresh()
+        if self.error:
+            self.actions.followed_up({'delivered':0,'blocked':1,'unknown':0}, event_id)
+            self.version += 1
+            return
+        result = resume_dependents(self.store, self.config, self.desktop, event_id)
+        self.actions.followed_up(result, event_id)
+        self.version += 1
 
     def snapshot(self):
-        return dict(cards=self.store.snapshot(), version=self.version, source_error=self.error,
+        cards = self.store.snapshot()
+        for card in cards:
+            card['actions'] = public_actions(card, self.config)
+            card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
+        return dict(cards=cards, local_action=self.actions.snapshot(), version=self.version, source_error=self.error,
                     title=self.config.get('title', 'Mein Arbeitsraum'), demo=self.config.get('demo', False),
-                    delivery_enabled=bool(self.desktop), csrf=self.csrf)
+                    delivery_enabled=bool(self.desktop), pairing_enabled=bool(self.remote_origin), csrf=self.csrf)
 
 
 def handler_for(app):
@@ -129,6 +152,26 @@ def handler_for(app):
             if not self.valid_host():
                 return self.json(403, {'error': 'Ungültiger Host.'})
             route = urlsplit(self.path).path
+            if route.startswith('/pair/'):
+                with app.lock:
+                    try:
+                        file = app.state / 'pairing.json'
+                        tickets = json.loads(file.read_text())
+                        key = hashlib.sha256(route[6:].encode()).hexdigest()
+                        ticket = tickets.get(key)
+                        if not ticket or ticket['expires'] < time.time() or ticket['host'] != self.headers.get('Host'):
+                            return self.json(403, {'error': 'Dieser Zugangslink ist abgelaufen oder wurde bereits verwendet. Erzeuge im Cockpit unter „Gerät verbinden“ einen neuen.'})
+                        del tickets[key]
+                        file.write_text(json.dumps(tickets))
+                    except (OSError, ValueError, KeyError):
+                        return self.json(403, {'error': 'Dieser Zugangslink ist nicht mehr gültig.'})
+                self.send_response(303)
+                self.send_header('Location', '/')
+                self.send_header('Content-Length', '0')
+                self.send_header('Set-Cookie', self.session_cookie())
+                self.security_headers()
+                self.end_headers()
+                return
             if self.headers.get('Host') == f'localhost:{self.server.server_port}' and (route == '/' or route.startswith('/launch/')):
                 self.send_response(303)
                 self.send_header('Location', f'http://127.0.0.1:{self.server.server_port}{route}')
@@ -153,12 +196,13 @@ def handler_for(app):
                 self.security_headers()
                 self.end_headers()
                 return
-            static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
             if route in static:
                 name, mime = static[route]
                 data = (WEB / name).read_bytes()
                 self.send_response(200)
-                self.send_header('Content-Type', mime + '; charset=utf-8')
+                self.send_header('Content-Type', mime + ('; charset=utf-8' if not mime.startswith('image/') else ''))
                 self.send_header('Content-Length', str(len(data)))
                 self.security_headers()
                 self.end_headers()
@@ -211,6 +255,22 @@ def handler_for(app):
                     return self.json(200, {'ok': True}, self.session_cookie())
                 if not self.authorized() or not hmac.compare_digest(self.headers.get('X-Worksignal-CSRF', ''), app.csrf):
                     return self.json(403, {'error': 'Bitte den privaten Zugangslink erneut öffnen.'})
+                if route == '/api/pair':
+                    if not app.remote_origin:
+                        raise ValueError('Für diesen Arbeitsraum ist noch kein privater Fernzugang eingerichtet.')
+                    with app.lock:
+                        file = app.state / 'pairing.json'
+                        tickets = json.loads(file.read_text()) if file.exists() else {}
+                        tickets = {k:v for k,v in tickets.items() if v['expires'] > time.time()}
+                        if len(tickets) >= 5:
+                            raise ValueError('Es sind noch fünf Zugangslinks gültig. Nutze einen davon oder warte kurz.')
+                        nonce = secrets.token_urlsafe(32)
+                        expires = time.time() + 300
+                        tickets[hashlib.sha256(nonce.encode()).hexdigest()] = {'expires':expires,'host':urlsplit(app.remote_origin).netloc}
+                        fd = os.open(file, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
+                        with os.fdopen(fd,'w') as f:
+                            json.dump(tickets,f)
+                    return self.json(200, {'url':app.remote_origin+'/pair/'+nonce,'expires_at':expires})
                 # Refresh before validating revisions so changed source files invalidate old actions.
                 app.refresh()
                 if app.error:
@@ -218,6 +278,24 @@ def handler_for(app):
                 card_id, expected = body.get('card'), body.get('revision')
                 if not isinstance(card_id, str) or not isinstance(expected, str):
                     raise ValueError('Karte oder Stand fehlt.')
+                if route == '/api/action':
+                    card, revision = app.store.get(card_id)
+                    if revision != expected:
+                        raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+                    action = next((a for a in public_actions(card, app.config) if a['id'] == body.get('action')), None)
+                    if not action or card.get('status') == 'Done':
+                        raise ValueError('Diese Direktaktion ist für diese Karte nicht verfügbar.')
+                    if app.config.get('demo'):
+                        return self.json(200, {'state':'demo','message':'Demo: kein Dialog gestartet.'})
+                    if action['kind'] == 'unlock_bitwarden':
+                        result = app.actions.unlock()
+                    elif action['kind'] == 'open_task' and app.desktop:
+                        app.desktop.open_thread(card.get('thread_id'))
+                        result = {'state':'opened','message':'Bestehende Aufgabe auf dem Desktop geöffnet.'}
+                    else:
+                        raise ValueError('Diese Aktion wird direkt im Browser geöffnet.')
+                    app.version += 1
+                    return self.json(200, result)
                 if route == '/api/seen':
                     app.store.mark_seen(card_id, expected)
                     app.version += 1

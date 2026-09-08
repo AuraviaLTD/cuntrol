@@ -1,1 +1,17 @@
-{"title":"Studio · Beispiel-Arbeitsraum","demo":true,"sources":[{"name":"Synthetische Beispiele","path":"records","visibility":"team"}]}
+{
+  "title": "Studio · Beispiel-Arbeitsraum",
+  "demo": true,
+  "sources": [
+    {
+      "name": "Synthetische Beispiele",
+      "path": "records",
+      "visibility": "team"
+    }
+  ],
+  "actions": {
+    "open-demo-login": {
+      "kind": "open_task",
+      "label": "Demo-Dialog öffnen"
+    }
+  }
+}

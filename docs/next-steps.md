@@ -1,7 +1,8 @@
 # Next useful improvements
 
-The first mindmap is a collapsible project/task tree. It opens the existing task
-card and reuses the same answer flow. It does not infer dependencies from prose.
+The mindmap is now a draggable, zoomable network of projects and tasks. Edges show
+project membership, explicit dependencies, shared owners and registered shared
+access requirements. It does not invent dependencies from prose.
 
 1. **Remind me later.** Snooze a specific blocker revision until a chosen time.
    Keep it in a visible deferred list; new source evidence invalidates snooze.
@@ -11,6 +12,10 @@ card and reuses the same answer flow. It does not infer dependencies from prose.
    separate decisions from work waiting on others, using stored source data.
 4. **Optional phone notifications.** Notify only for genuinely new decisions or
    failed delivery, with quiet hours and one shared acknowledgement per owner.
+5. **Android home-screen cards.** A small native widget companion can show an
+   attention count and a few current cards in Nova. Open the authenticated app
+   for free-text answers; direct choices need the same durable delivery receipts.
+   The installed web app is available now; a native widget is not implemented.
 
 Keep direct choice buttons, free text and the exact source available. Avoid
 constant animation and additional summarization models. Resolve phone usability

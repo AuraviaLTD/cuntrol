@@ -14,5 +14,9 @@
   "visibility": "team",
   "team_safe": true,
   "verified_at": "2026-09-08T00:00:00Z",
-  "evidence": "Frei erfundene Beispieldaten. Keine realen Kunden, Konten oder Aufgaben."
+  "evidence": "Frei erfundene Beispieldaten. Keine realen Kunden, Konten oder Aufgaben.",
+  "waiting_on": "Deine Farbauswahl.",
+  "actions": [
+    "open-demo-login"
+  ]
 }

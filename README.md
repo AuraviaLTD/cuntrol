@@ -22,7 +22,7 @@ never reach an agent. Use a private persistent directory for real work.
 
 ## What works
 
-- Attention inbox, Kanban, collapsible project mindmap, search and unread filter.
+- Attention inbox, Kanban, interactive project network, search and unread filter.
 - Card choices send immediately; choices inside the detail dialog only fill the
   editable answer field. Ctrl/Cmd+Enter sends the form. Confirmed replies appear
   in a separate answered view.
@@ -31,6 +31,8 @@ never reach an agent. Use a private persistent directory for real work.
 - Persistent revision-based read state and changes since acknowledgement.
 - Clear distinction between seen, blocked, sending, delivered and unknown.
 - Decision choices and free-text replies, saved drafts, durable receipts.
+- Waiting reasons directly on cards, with repeated sentences collapsed.
+- Explicit native unlock/task and login-link actions without an AI call.
 - Relative timestamps on cards, history and replies; exact dates in tooltips.
 - Source updates streamed to the browser without another model invocation.
 - Optimistic revision checks, idempotent sends, no retry after ambiguous delivery.
@@ -114,7 +116,9 @@ tailscale serve --bg --https=443 http://127.0.0.1:18882
 
 Inspect `tailscale serve status` first if other services already use Serve. This
 uses private Serve, never public Funnel. Open the resulting URL on your phone and
-enter the existing key from `<state-directory>/access-token`. It is a Worksignal
+use **Gerät verbinden** in an already authenticated cockpit browser. Open its
+five-minute, single-use link on the other device. Alternatively, enter the
+existing key from `<state-directory>/access-token`. It is a Worksignal
 key, not an OpenAI API key; never put it in source control or a chat. The authenticated
 session persists on that browser. Enable Tailscale DNS on the client if the hostname
 does not resolve; preserve intentional custom DNS settings on managed hosts.
@@ -134,3 +138,28 @@ Discovery is retried for a bounded period. A definitely unsent reply has an expl
 retry button and reuses its durable ID; ambiguous sends are never auto-retried.
 `localhost` redirects to `127.0.0.1` for browser login so these aliases reuse one
 local session. Tailscale remains a separate first login per browser.
+
+## Android / Nova Launcher
+
+Worksignal includes a standalone web-app manifest, launcher icons and a service
+worker that only provides an offline connection message. It never caches private
+cards or queues answers offline. In Chrome on Android, open the authenticated HTTPS
+Tailscale URL, then use **Add to Home screen → Install**. The app remains dependent
+on Tailscale and the serving desktop. This installs a full-screen cockpit; native
+Android home-screen card widgets need a separate Android companion and are not
+included in this release.
+
+## Shared access and project overview
+
+With `resume_after_unlock: true`, a successful native rbw unlock continues all
+currently matching `unlock_bitwarden` owners once, grouping duplicate project/task
+cards. Durable delivered receipts hide those revisions from attention; failed or
+ambiguous delivery stays visible, and new checkpoints can expose other blockers.
+Browser vaults, passkeys and external account sessions are not inferred to be open.
+No new scheduler or inference is used before the native dialog.
+
+The graph supports drag, pan, zoom and task opening. Its edges represent project
+membership, explicit `depends_on` IDs, shared task owners and typed access actions.
+Optional `attention_groups` maps redundant project/execution IDs to the same group;
+only the redundant project summary is suppressed from attention, while Kanban and
+history retain both records.

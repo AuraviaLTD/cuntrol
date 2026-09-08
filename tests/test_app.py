@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import uuid
 from pathlib import Path
 from http.client import HTTPConnection
@@ -127,6 +128,44 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(403,self.request('/api/seen',body,{**remote,'X-Worksignal-CSRF':''})[0])
         self.assertEqual(403,self.request('/api/snapshot',headers={'Host':'other.example.ts.net'})[0])
         self.assertEqual(200,self.request('/api/seen',body,remote)[0])
+
+    def test_direct_actions_require_card_allowlist_revision_and_csrf(self):
+        self.app.config['actions']={'unlock':{'kind':'unlock_bitwarden','label':'Entsperren'}}
+        self.file.write_text(json.dumps(card(actions=['unlock'])));self.app.refresh()
+        self.login();c=self.app.store.snapshot()[0]
+        body={'card':c['id'],'revision':c['revision'],'action':'unlock'}
+        with patch.object(self.app.actions,'unlock') as unlock:
+            self.assertEqual(403,self.request('/api/action',body,{'X-Worksignal-CSRF':''})[0])
+            self.assertEqual(409,self.request('/api/action',{**body,'action':'unlisted'})[0])
+            self.assertEqual(409,self.request('/api/action',{**body,'revision':'old'})[0])
+            self.assertEqual('demo',self.request('/api/action',body)[1]['state'])
+            unlock.assert_not_called()
+            self.app.config['demo']=False;unlock.return_value={'state':'running','message':'Dialog'}
+            self.assertEqual(200,self.request('/api/action',body)[0]);unlock.assert_called_once()
+        self.assertEqual([],self.app.store.snapshot()[0]['replies'])
+        self.assertEqual('BLOCKER',self.app.store.snapshot()[0]['status'])
+
+    def test_pairing_is_authenticated_single_use_host_bound_and_expiring(self):
+        self.app.remote_origin='https://demo.example.ts.net'
+        self.assertEqual(403,self.request('/api/pair',{})[0])
+        self.login()
+        self.assertEqual(403,self.request('/api/pair',{}, {'X-Worksignal-CSRF':''})[0])
+        code,ticket,_=self.request('/api/pair',{})
+        self.assertEqual(200,code)
+        path=ticket['url'].removeprefix(self.app.remote_origin)
+        self.assertEqual(403,self.request(path)[0])
+        conn=HTTPConnection('127.0.0.1',self.port,timeout=3)
+        conn.request('GET',path,headers={'Host':'demo.example.ts.net'})
+        response=conn.getresponse();response.read()
+        self.assertEqual(303,response.status)
+        cookie=response.getheader('Set-Cookie');self.assertIn('; Secure',cookie)
+        self.assertEqual('/',response.getheader('Location'));conn.close()
+        self.assertEqual(403,self.request(path,headers={'Host':'demo.example.ts.net'})[0])
+        _,ticket,_=self.request('/api/pair',{})
+        path=ticket['url'].removeprefix(self.app.remote_origin)
+        with patch('worksignal.server.time.time',return_value=ticket['expires_at']+1):
+            self.assertEqual(403,self.request(path,headers={'Host':'demo.example.ts.net'})[0])
+        self.assertNotIn(self.app.token,json.dumps(ticket))
 
     def test_visibility_mismatch_does_not_import_private_card(self):
         self.file.write_text(json.dumps({**card(),'visibility':'private'}));self.app.refresh()
