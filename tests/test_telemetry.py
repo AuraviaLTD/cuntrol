@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from worksignal.telemetry import MachineTelemetry, empty_machine, finite, local_sample, memory_sample
+from cuntrol.telemetry import MachineTelemetry, empty_machine, finite, local_sample, memory_sample
 
 
 class LocalTelemetryTests(unittest.TestCase):
@@ -148,7 +148,7 @@ class MachineTelemetryTests(unittest.TestCase):
 
     def test_disabled_monitor_does_not_start_a_thread_or_expose_rows(self):
         monitor = MachineTelemetry({**self.config, 'enabled': False})
-        with patch('worksignal.telemetry.threading.Thread') as thread:
+        with patch('cuntrol.telemetry.threading.Thread') as thread:
             monitor.tick()
             thread.assert_not_called()
         self.assertEqual([], monitor.snapshot()['machines'])
@@ -157,7 +157,7 @@ class MachineTelemetryTests(unittest.TestCase):
         local = self.good()
         clusters = [self.good('b-node', 'cluster'), self.good('a-node', 'cluster')]
         monitor = MachineTelemetry(self.config, lambda _: clusters)
-        with patch('worksignal.telemetry.local_sample', return_value=local):
+        with patch('cuntrol.telemetry.local_sample', return_value=local):
             monitor.collect()
         rows = monitor.snapshot()['machines']
         self.assertEqual(['local', 'a-node', 'b-node'], [row['id'] for row in rows])
@@ -168,7 +168,7 @@ class MachineTelemetryTests(unittest.TestCase):
         cluster = self.good('a-node', 'cluster')
         reader = Mock(side_effect=[[cluster], OSError('unreachable')])
         monitor = MachineTelemetry(self.config, reader)
-        with patch('worksignal.telemetry.local_sample', side_effect=[self.good(), self.good()]):
+        with patch('cuntrol.telemetry.local_sample', side_effect=[self.good(), self.good()]):
             monitor.collect()
             monitor.collect()
         row = monitor.snapshot()['machines'][1]
@@ -180,7 +180,7 @@ class MachineTelemetryTests(unittest.TestCase):
 
     def test_first_cluster_failure_preserves_configured_rows_as_unavailable(self):
         monitor = MachineTelemetry(self.config, Mock(side_effect=OSError('unreachable')))
-        with patch('worksignal.telemetry.local_sample', return_value=self.good()):
+        with patch('cuntrol.telemetry.local_sample', return_value=self.good()):
             monitor.collect()
         rows = monitor.snapshot()['machines']
         self.assertEqual(['local', 'a-node', 'b-node'], [row['id'] for row in rows])
@@ -196,7 +196,7 @@ class MachineTelemetryTests(unittest.TestCase):
         unavailable = empty_machine('a-node', 'a-node', 'cluster', 'Node is unreachable.')
         reader = Mock(side_effect=[[previous, self.good('b-node', 'cluster')], [unavailable, healthy]])
         monitor = MachineTelemetry(self.config, reader)
-        with patch('worksignal.telemetry.local_sample', return_value=self.good()):
+        with patch('cuntrol.telemetry.local_sample', return_value=self.good()):
             monitor.collect()
             monitor.collect()
         rows = monitor.snapshot()['machines']
@@ -214,7 +214,7 @@ class MachineTelemetryTests(unittest.TestCase):
         previous = self.good(age=10)
         reader = Mock(side_effect=[[self.good('a-node', 'cluster')], [self.good('b-node', 'cluster')]])
         monitor = MachineTelemetry(self.config, reader)
-        with patch('worksignal.telemetry.local_sample', side_effect=[previous, ValueError('malformed host data')]):
+        with patch('cuntrol.telemetry.local_sample', side_effect=[previous, ValueError('malformed host data')]):
             monitor.collect()
             monitor.running = True
             monitor.collect()
@@ -241,20 +241,20 @@ class MachineTelemetryTests(unittest.TestCase):
 
     def test_tick_throttles_sampling_and_cannot_start_concurrent_collectors(self):
         monitor = MachineTelemetry(self.config)
-        with patch('worksignal.telemetry.time.monotonic', return_value=100), \
-                patch('worksignal.telemetry.threading.Thread') as thread:
+        with patch('cuntrol.telemetry.time.monotonic', return_value=100), \
+                patch('cuntrol.telemetry.threading.Thread') as thread:
             monitor.tick()
             monitor.tick()
             thread.assert_called_once()
             thread.return_value.start.assert_called_once()
             self.assertTrue(monitor.running)
         monitor.running = False
-        with patch('worksignal.telemetry.time.monotonic', return_value=114), \
-                patch('worksignal.telemetry.threading.Thread') as thread:
+        with patch('cuntrol.telemetry.time.monotonic', return_value=114), \
+                patch('cuntrol.telemetry.threading.Thread') as thread:
             monitor.tick()
             thread.assert_not_called()
-        with patch('worksignal.telemetry.time.monotonic', return_value=115), \
-                patch('worksignal.telemetry.threading.Thread') as thread:
+        with patch('cuntrol.telemetry.time.monotonic', return_value=115), \
+                patch('cuntrol.telemetry.threading.Thread') as thread:
             monitor.tick()
             thread.assert_called_once()
 
@@ -266,7 +266,7 @@ class MachineTelemetryTests(unittest.TestCase):
                 raise TimeoutError('test reader was not released')
             return [self.good('a-node', 'cluster')]
         monitor = MachineTelemetry(self.config, cluster_reader)
-        with patch('worksignal.telemetry.local_sample', return_value=self.good()):
+        with patch('cuntrol.telemetry.local_sample', return_value=self.good()):
             worker = threading.Thread(target=monitor.collect)
             worker.start()
             try:

@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from worksignal.action_events import ActionEvents
-from worksignal.store import Store
+from cuntrol.action_events import ActionEvents
+from cuntrol.store import Store
 
 
 class ActionEventPersistenceTests(unittest.TestCase):

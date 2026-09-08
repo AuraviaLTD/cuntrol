@@ -155,7 +155,7 @@ class Desktop:
     def discover(self, thread_id, s):
         if thread_id not in self.allowed:
             raise DeliveryError('Für diese Aufgabe ist noch keine Zustellung eingerichtet.')
-        init = self.request(s, 'initialize', {'clientType': 'worksignal'})
+        init = self.request(s, 'initialize', {'clientType': 'cuntrol'})
         client = init.get('result', {}).get('clientId')
         if not client:
             raise DeliveryError('Codex Desktop hat die Verbindung nicht angenommen.')

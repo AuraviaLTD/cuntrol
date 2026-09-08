@@ -7,8 +7,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from worksignal.server import App, handler_for
-from worksignal.store import Store
+from cuntrol.server import App, handler_for
+from cuntrol.store import Store
 
 
 def card(**updates):
@@ -33,12 +33,12 @@ class ArchiveStoreTests(unittest.TestCase):
         before = self.store.snapshot()[0]
         self.assertIs(False, before['archived'])
         self.assertIsNone(before['archived_at'])
-        with patch('worksignal.store.time.time', return_value=1234):
+        with patch('cuntrol.store.time.time', return_value=1234):
             self.store.set_archived(self.source['id'], self.revision, True)
         archived = self.store.snapshot()[0]
         self.assertIs(True, archived['archived'])
         self.assertEqual(1234, archived['archived_at'])
-        with patch('worksignal.store.time.time', return_value=2345):
+        with patch('cuntrol.store.time.time', return_value=2345):
             self.store.set_archived(self.source['id'], self.revision, True)
         self.assertEqual(archived, self.store.snapshot()[0])
         self.assertEqual((self.source, self.revision), self.store.get(self.source['id']))
@@ -112,7 +112,7 @@ class ArchiveHTTPTests(unittest.TestCase):
         self.server.daemon_threads = True
         self.origin = f'http://127.0.0.1:{self.server.server_port}'
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.cookie = f'worksignal={self.app.session}'
+        self.cookie = f'cuntrol={self.app.session}'
         current = self.app.store.snapshot()[0]
         self.body = dict(card=current['id'], revision=current['revision'], archived=True)
 
@@ -125,7 +125,7 @@ class ArchiveHTTPTests(unittest.TestCase):
 
     def request(self, body, headers=None):
         request_headers = dict(Origin=self.origin, Cookie=self.cookie)
-        request_headers.update({'Content-Type': 'application/json', 'X-Worksignal-CSRF': self.app.csrf})
+        request_headers.update({'Content-Type': 'application/json', 'X-Cuntrol-CSRF': self.app.csrf})
         request_headers.update(headers or {})
         connection = HTTPConnection('127.0.0.1', self.server.server_port, timeout=3)
         connection.request('POST', '/api/archive', json.dumps(body), request_headers)
@@ -160,7 +160,7 @@ class ArchiveHTTPTests(unittest.TestCase):
     def test_auth_csrf_origin_host_and_body_size_guards(self):
         before = self.app.store.snapshot()
         version = self.app.version
-        for headers in ({'Cookie': ''}, {'X-Worksignal-CSRF': ''},
+        for headers in ({'Cookie': ''}, {'X-Cuntrol-CSRF': ''},
                         {'Origin': 'https://evil.invalid'}, {'Host': 'evil.invalid'}):
             with self.subTest(headers=headers):
                 self.assertEqual(403, self.request(self.body, headers)[0])

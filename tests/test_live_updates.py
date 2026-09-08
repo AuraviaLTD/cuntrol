@@ -10,7 +10,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from worksignal.server import App, FRONTEND_ASSETS, handler_for
+from cuntrol.server import App, FRONTEND_ASSETS, handler_for
 
 
 class LiveUpdateTests(unittest.TestCase):
@@ -127,7 +127,7 @@ class LiveUpdateTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         connection = HTTPConnection('127.0.0.1', server.server_port, timeout=2)
         try:
-            connection.request('GET', '/api/events', headers={'Cookie': f'worksignal={self.app.session}',
+            connection.request('GET', '/api/events', headers={'Cookie': f'cuntrol={self.app.session}',
                                'Last-Event-ID': 'previous-process:1'})
             response = connection.getresponse()
             self.assertEqual(200, response.status)
@@ -171,21 +171,21 @@ class LiveUpdateTests(unittest.TestCase):
         web.mkdir()
         for name in FRONTEND_ASSETS:
             (web / name).write_text('initial ' + name)
-        with patch('worksignal.server.WEB', web):
+        with patch('cuntrol.server.WEB', web):
             self.app._asset_signature = self.app.asset_signature()
             self.app.frontend_version = self.app.asset_digest()
             before = self.app.snapshot()
             asset = web / 'app.js'
             asset.write_text('new JavaScript')
-            with patch('worksignal.server.time.monotonic', return_value=10): self.app.poll_assets()
-            with patch('worksignal.server.time.monotonic', return_value=12.9): self.app.poll_assets()
+            with patch('cuntrol.server.time.monotonic', return_value=10): self.app.poll_assets()
+            with patch('cuntrol.server.time.monotonic', return_value=12.9): self.app.poll_assets()
             self.assertEqual(before['frontend_version'], self.app.frontend_version)
             self.assertEqual(before['version'], self.app.version)
             asset.write_text('finished JavaScript')
-            with patch('worksignal.server.time.monotonic', return_value=13): self.app.poll_assets()
-            with patch('worksignal.server.time.monotonic', return_value=15.9): self.app.poll_assets()
+            with patch('cuntrol.server.time.monotonic', return_value=13): self.app.poll_assets()
+            with patch('cuntrol.server.time.monotonic', return_value=15.9): self.app.poll_assets()
             self.assertEqual(before['version'], self.app.version)
-            with patch('worksignal.server.time.monotonic', return_value=16): self.app.poll_assets()
+            with patch('cuntrol.server.time.monotonic', return_value=16): self.app.poll_assets()
             self.assertNotEqual(before['frontend_version'], self.app.frontend_version)
             self.assertEqual(before['version'] + 1, self.app.version)
             self.app.poll_assets()

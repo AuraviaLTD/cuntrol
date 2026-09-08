@@ -9,8 +9,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from worksignal.desktop import Desktop, DeliveryError
-from worksignal.server import App, handler_for
+from cuntrol.desktop import Desktop, DeliveryError
+from cuntrol.server import App, handler_for
 
 
 OWNER = str(uuid.UUID(int=100))
@@ -44,7 +44,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
         config = dict(sources=[dict(path=str(self.source), visibility='team')],
                       desktop=dict(state_db=str(self.metadata)),
                       actions=dict(unlock=dict(kind='unlock_bitwarden', label='Entsperren')))
-        self.app = App(config, self.root / 'worksignal-state')
+        self.app = App(config, self.root / 'cuntrol-state')
         self.server = None
 
     def tearDown(self):
@@ -75,8 +75,8 @@ class LifecycleIntegrationTests(unittest.TestCase):
         current = self.app.store.snapshot()[0]
         body = dict(card=current['id'], revision=current['revision'], **fields)
         port = self.server.server_port
-        headers = {'Origin': f'http://127.0.0.1:{port}', 'Cookie': 'worksignal=' + self.app.session,
-                   'Content-Type': 'application/json', 'X-Worksignal-CSRF': self.app.csrf}
+        headers = {'Origin': f'http://127.0.0.1:{port}', 'Cookie': 'cuntrol=' + self.app.session,
+                   'Content-Type': 'application/json', 'X-Cuntrol-CSRF': self.app.csrf}
         connection = HTTPConnection('127.0.0.1', port, timeout=4)
         connection.request('POST', '/api/' + route, json.dumps(body), headers)
         response = connection.getresponse()
@@ -263,7 +263,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
     def test_desktop_rejects_archived_owner_before_connect_or_automatic_open(self):
         adapter = self.adapter()
         self.state(1, 12345)
-        with patch.object(adapter, 'connect') as connect, patch('worksignal.desktop.subprocess.run') as opened:
+        with patch.object(adapter, 'connect') as connect, patch('cuntrol.desktop.subprocess.run') as opened:
             with self.assertRaises(DeliveryError):
                 adapter.send(OWNER, 'Synthetic request', str(uuid.uuid4()))
             connect.assert_not_called()

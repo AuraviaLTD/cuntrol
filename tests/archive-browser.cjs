@@ -2,12 +2,12 @@
 const {chromium}=require('playwright');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),state=fs.mkdtempSync(path.join(os.tmpdir(),'cuntrol-archive-')),port=18997;
-const server=spawn('python3',['-m','worksignal.server','--config','examples/demo.json','--state',state,'--port',String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
+const server=spawn('python3',['-m','cuntrol.server','--config','examples/demo.json','--state',state,'--port',String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
 const ready=new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Server startup timeout')),10000);server.stdout.once('data',()=>{clearTimeout(timeout);resolve();});server.once('exit',code=>{clearTimeout(timeout);reject(Error('Server exited: '+code));});});
 let browser;
 (async()=>{
  await ready;
- browser=await chromium.launch({headless:true,...(process.env.WORKSIGNAL_CHROME?{executablePath:process.env.WORKSIGNAL_CHROME}:{})});
+ browser=await chromium.launch({headless:true,...(process.env.CUNTROL_CHROME?{executablePath:process.env.CUNTROL_CHROME}:{})});
  const page=await browser.newPage({viewport:{width:1440,height:1040}}),errors=[],mutations=[];
  page.on('pageerror',error=>errors.push(error.message));
  page.on('request',request=>{if(request.method()==='POST')mutations.push(new URL(request.url()).pathname);});

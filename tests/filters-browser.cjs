@@ -7,9 +7,9 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'cuntrol-filters-'));
-const port = Number(process.env.WORKSIGNAL_TEST_PORT || 18995);
+const port = Number(process.env.CUNTROL_TEST_PORT || 18995);
 const base = `http://127.0.0.1:${port}`;
-const server = spawn('python3', ['-m', 'worksignal.server', '--config', 'examples/demo.json', '--state', state, '--port', String(port)],
+const server = spawn('python3', ['-m', 'cuntrol.server', '--config', 'examples/demo.json', '--state', state, '--port', String(port)],
   {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
 const ready = new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(Error('Server startup timeout')), 10000);
@@ -20,7 +20,7 @@ let browser;
 
 (async () => {
   await ready;
-  browser = await chromium.launch({headless: true, ...(process.env.WORKSIGNAL_CHROME ? {executablePath: process.env.WORKSIGNAL_CHROME} : {})});
+  browser = await chromium.launch({headless: true, ...(process.env.CUNTROL_CHROME ? {executablePath: process.env.CUNTROL_CHROME} : {})});
   const page = await browser.newPage({viewport: {width: 1440, height: 1040}});
   page.setDefaultTimeout(10000);
   const errors = [], unexpected = [];

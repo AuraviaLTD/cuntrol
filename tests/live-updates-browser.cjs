@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
-const root=path.resolve(__dirname,'..'),web=path.join(root,'worksignal/web'),port=Number(process.env.WORKSIGNAL_TEST_PORT||0);
+const root=path.resolve(__dirname,'..'),web=path.join(root,'cuntrol/web'),port=Number(process.env.CUNTROL_TEST_PORT||0);
 const make=(id,project,fields={})=>({id,project,title:'Karte '+id,revision:'revision-'+id,thread_id:'owner-'+id,kind:'Execution',status:'In Progress',visibility:'team',needs_owner:false,unread:false,urgency:'normal',due_at:null,archived:false,archived_at:null,outcome:'Synthetischer Ausgangsstand',next:'Nächster synthetischer Schritt',waiting_on:'',verified_at:new Date().toISOString(),source:'Live update fixture',evidence:'Synthetic evidence',changes:[],replies:[],actions:[],action_results:[],attachments:[],choices:[],depends_on:[],...fields});
 const fixture={cards:[
  make('task:archive','Alpha',{status:'BLOCKER',needs_owner:true}),
@@ -44,7 +44,7 @@ const server=http.createServer(async(req,res)=>{
 });
 (async()=>{
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve);});
- browser=await chromium.launch({headless:true,...(process.env.WORKSIGNAL_CHROME?{executablePath:process.env.WORKSIGNAL_CHROME}:{})});
+ browser=await chromium.launch({headless:true,...(process.env.CUNTROL_CHROME?{executablePath:process.env.CUNTROL_CHROME}:{})});
  const page=await browser.newPage({viewport:{width:1440,height:1040},serviceWorkers:'block'}),errors=[];
  page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));page.on('domcontentloaded',()=>navigations++);
  const settled=()=>page.waitForFunction(()=>!refreshPromise);

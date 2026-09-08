@@ -54,7 +54,7 @@ function updateTimes(){document.querySelectorAll('time[datetime]:not([data-deadl
 setInterval(updateTimes,30000);
 
 function notify(text){ $('#toast').textContent=text; $('#toast').hidden=false; clearTimeout(notify.timer); notify.timer=setTimeout(()=>$('#toast').hidden=true,5000); }
-async function api(path, body){ const r = await fetch('/api/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Worksignal-CSRF':data.csrf||''}:{},body:body?JSON.stringify(body):undefined}); const result=await r.json(); if(!r.ok) throw new Error(result.error||'Die Verbindung ist unterbrochen.'); return result; }
+async function api(path, body){ const r = await fetch('/api/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Cuntrol-CSRF':data.csrf||''}:{},body:body?JSON.stringify(body):undefined}); const result=await r.json(); if(!r.ok) throw new Error(result.error||'Die Verbindung ist unterbrochen.'); return result; }
 let refreshPromise=null,refreshQueued=false,loadedFrontendVersion=null,pendingFrontendVersion=null,reloadTimer=null,reloading=false;
 function saveViewForReload(){
  disposeGraph?.();disposeGraph=null;
@@ -309,8 +309,8 @@ async function sendAnswer(id,revision,text,fromForm=true,retryId=null){
 $('#reply-form').onsubmit=e=>{e.preventDefault();sendAnswer(selected,selectedRevision,$('#reply').value);};
 $('#detail-body').addEventListener('click',e=>{const dep=e.target.closest('.dependency-link');if(dep){openDetail(dep.dataset.id);return;}const retry=e.target.closest('button[data-action-retry]');if(retry){retryActionResult(retry.dataset.id,retry.dataset.actionRetry);return;}const action=e.target.closest('button[data-action]');if(action){runDirectAction(action.dataset.id,action.dataset.action);return;}const b=e.target.closest('.retry-reply');if(!b)return;const c=data.cards.find(c=>c.id===selected),r=c?.replies.find(r=>r.id===b.dataset.reply);if(r?.state==='blocked'&&r.revision===c.revision)sendAnswer(c.id,c.revision,r.body,false,r.id);});
 
-function applyTheme(theme, persist=false){const dark=theme!=='light';document.body.classList.toggle('dark',dark);$('#theme').setAttribute('aria-pressed',String(dark));$('#theme-label').textContent=dark?'Violett':'Hell';$('#theme').title=dark?'Zum hellen Design wechseln':'Zum dunkelvioletten Design wechseln';if(persist){try{localStorage.setItem('worksignal-theme',dark?'dark':'light');}catch{}}}
-let savedTheme='dark';try{savedTheme=localStorage.getItem('worksignal-theme')||'dark';}catch{}
+function applyTheme(theme, persist=false){const dark=theme!=='light';document.body.classList.toggle('dark',dark);$('#theme').setAttribute('aria-pressed',String(dark));$('#theme-label').textContent=dark?'Violett':'Hell';$('#theme').title=dark?'Zum hellen Design wechseln':'Zum dunkelvioletten Design wechseln';if(persist){try{localStorage.setItem('cuntrol-theme',dark?'dark':'light');}catch{}}}
+let savedTheme='dark';try{savedTheme=localStorage.getItem('cuntrol-theme')||'dark';}catch{}
 applyTheme(savedTheme);
 $('#theme').onclick=()=>applyTheme(document.body.classList.contains('dark')?'light':'dark',true);
 // Explicitly chosen work motion overrides the system preference only for these small indicators.

@@ -3,9 +3,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from worksignal.sources import read_records
-from worksignal.server import App
-from worksignal.store import Store, revision
+from cuntrol.sources import read_records
+from cuntrol.server import App
+from cuntrol.store import Store, revision
 
 
 class SourceTests(unittest.TestCase):
@@ -78,7 +78,7 @@ class TimingSourceTests(unittest.TestCase):
         self.assertNotIn('priority', record)
         state = self.root / 'state'
         state.mkdir()
-        store = Store(state / 'worksignal.sqlite3')
+        store = Store(state / 'cuntrol.sqlite3')
         store.import_cards([record])
         store.mark_seen(record['id'], revision(record))
         app = App(self.config, state)

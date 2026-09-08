@@ -13,11 +13,11 @@ external scripts, paid service, or background inference.
 From this checkout:
 
 ```sh
-python3 -m worksignal.server --config examples/demo.json --state /tmp/worksignal-demo --port 18882
+python3 -m cuntrol.server --config examples/demo.json --state /tmp/cuntrol-demo --port 18882
 ```
 
 Open `http://127.0.0.1:18882`, and enter the key from
-`/tmp/worksignal-demo/access-token`. Demo answers are explicitly simulated and
+`/tmp/cuntrol-demo/access-token`. Demo answers are explicitly simulated and
 never reach an agent. Use a private persistent directory for real work.
 
 ## What works
@@ -94,24 +94,25 @@ not proof of active work. Runtime-wide failure ingestion is follow-up work, not 
 
 ```sh
 python3 -m unittest discover -s tests -v
-node --check worksignal/web/app.js
+node --check cuntrol/web/app.js
 ```
 
 Keep fixtures fictional and machine-specific configuration outside Git. See
 [reuse decisions](docs/reuse.md) and [architecture](docs/architecture.md).
 MIT licensed; working product name, not a trademark clearance.
 
-The product is named Cuntrol; existing `worksignal` module, command and state
-identifiers remain compatible. Launcher artwork lives in
-`worksignal/web/icon.svg`; regenerate both PNG sizes with
+The distribution, Python package, command and runtime identifiers are named
+`cuntrol`. Install from a checkout with `python3 -m pip install .`; the primary
+command is `cuntrol`. Launcher artwork lives in
+`cuntrol/web/icon.svg`; regenerate both PNG sizes with
 `python3 tools/render-icons.py` using system PyGObject, GdkPixbuf and librsvg.
 
 The optional browser suite uses Playwright from your development environment:
-`node tests/browser.cjs`. Set `WORKSIGNAL_CHROME` to an existing Chromium binary
+`node tests/browser.cjs`. Set `CUNTROL_CHROME` to an existing Chromium binary
 if desired. It starts and cleans up a separate demo server and saves fictional
 screenshots under ignored `output/`.
 
-For a convenient private launch, run `python3 -m worksignal.launch --state
+For a convenient private launch, run `python3 -m cuntrol.launch --state
 /path/to/private/state` and open its two-minute, single-use link. The normal
 localhost URL works in that browser afterward. No long-lived key goes in the URL.
 

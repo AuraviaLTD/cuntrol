@@ -46,8 +46,8 @@ class App:
                     or self.remote_origin != f'https://{remote.netloc}'):
                 raise ValueError('remote_origin muss eine genaue HTTPS-Tailscale-Adresse ohne Pfad sein.')
         self.state = state
-        self.store = Store(state / 'worksignal.sqlite3')
-        os.chmod(state / 'worksignal.sqlite3', 0o600)
+        self.store = Store(state / 'cuntrol.sqlite3')
+        os.chmod(state / 'cuntrol.sqlite3', 0o600)
         token_file = state / 'access-token'
         if not token_file.exists():
             token_file.write_text(secrets.token_urlsafe(32))
@@ -311,11 +311,11 @@ def handler_for(app):
 
         def session_cookie(self):
             secure = '; Secure' if app.remote_origin and self.headers.get('Host') == urlsplit(app.remote_origin).netloc else ''
-            return f'worksignal={app.session}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/{secure}'
+            return f'cuntrol={app.session}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/{secure}'
 
         def authorized(self):
             cookies = self.headers.get('Cookie', '').split(';')
-            return any(hmac.compare_digest(c.strip(), 'worksignal=' + app.session) for c in cookies)
+            return any(hmac.compare_digest(c.strip(), 'cuntrol=' + app.session) for c in cookies)
 
         def origin_ok(self):
             host = self.headers.get('Host')
@@ -451,7 +451,7 @@ def handler_for(app):
                     if not isinstance(body.get('token'), str) or not hmac.compare_digest(body['token'], app.token):
                         return self.json(401, {'error': 'Dieser Zugangslink ist ungültig.'})
                     return self.json(200, {'ok': True}, self.session_cookie())
-                if not self.authorized() or not hmac.compare_digest(self.headers.get('X-Worksignal-CSRF', ''), app.csrf):
+                if not self.authorized() or not hmac.compare_digest(self.headers.get('X-Cuntrol-CSRF', ''), app.csrf):
                     return self.json(403, {'error': 'Bitte den privaten Zugangslink erneut öffnen.'})
                 if route == '/api/pair':
                     if not app.remote_origin:

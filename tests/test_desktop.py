@@ -5,7 +5,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
-from worksignal.desktop import Desktop, DeliveryError, MAX_FRAME_BYTES, SNAPSHOT_TIMEOUT_SECONDS
+from cuntrol.desktop import Desktop, DeliveryError, MAX_FRAME_BYTES, SNAPSHOT_TIMEOUT_SECONDS
 
 
 class Context:
@@ -138,7 +138,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
         # A stream of unrelated frames must not extend the snapshot budget.
         wire=Wire([{'type':'broadcast','method':'other'}]*3,fragment=4096)
-        with patch('worksignal.desktop.time.monotonic',side_effect=[0,1,2,SNAPSHOT_TIMEOUT_SECONDS+1]):
+        with patch('cuntrol.desktop.time.monotonic',side_effect=[0,1,2,SNAPSHOT_TIMEOUT_SECONDS+1]):
             with self.assertRaises(DeliveryError):adapter.runtime_state(wire,'a','client','owner')
         self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
         self.assertEqual(18,wire.timeout)
@@ -158,7 +158,7 @@ class DesktopTests(unittest.TestCase):
                      Wire([{'requestId':'expected','resultType':'success'}],fragment=1)):
             with self.subTest(fragment=wire.fragment):
                 wire.timeout=9
-                with patch('worksignal.desktop.time.monotonic',side_effect=[0,1,2,19]):
+                with patch('cuntrol.desktop.time.monotonic',side_effect=[0,1,2,19]):
                     with self.assertRaises(TimeoutError):Desktop.request(wire,'initialize',{})
                 self.assertEqual(9,wire.timeout)
                 self.assertEqual(1,len(wire.sent))
@@ -166,7 +166,7 @@ class DesktopTests(unittest.TestCase):
     def test_request_accepts_matching_fragmented_reply_and_restores_timeout(self):
         wire=Wire([{'requestId':'other'},{'requestId':'expected','resultType':'success'}])
         wire.timeout=9
-        with patch('worksignal.desktop.uuid.uuid4',return_value='expected'):
+        with patch('cuntrol.desktop.uuid.uuid4',return_value='expected'):
             result=Desktop.request(wire,'initialize',{})
         self.assertEqual('success',result['resultType']);self.assertEqual(9,wire.timeout)
 
@@ -205,7 +205,7 @@ class DesktopTests(unittest.TestCase):
     def test_unloaded_task_opens_before_any_prompt(self):
         adapter=Desktop('unused',['a'],open_unloaded=True)
         responses=iter([{'result':{'clientId':'client'}},{'resultType':'error','error':'no-client-found'}, {'resultType':'success','handledByClientId':'owner'}])
-        with patch.object(adapter,'request',side_effect=lambda *a,**k:next(responses)) as request, patch.object(adapter,'open_thread') as opened, patch('worksignal.desktop.time.sleep'):
+        with patch.object(adapter,'request',side_effect=lambda *a,**k:next(responses)) as request, patch.object(adapter,'open_thread') as opened, patch('cuntrol.desktop.time.sleep'):
             self.assertEqual(('client','owner'),adapter.discover('a',None))
             opened.assert_called_once_with('a')
             self.assertTrue(all(c.args[1] in {'initialize','thread-owner-discovery'} for c in request.call_args_list))

@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from worksignal.thread_lifecycle import ThreadLifecycle, MAX_OWNERS, QUERY_BATCH
+from cuntrol.thread_lifecycle import ThreadLifecycle, MAX_OWNERS, QUERY_BATCH
 
 
 OWNER = str(uuid.UUID(int=1))
@@ -123,7 +123,7 @@ class ThreadLifecycleTests(unittest.TestCase):
         owners = [str(uuid.UUID(int=n)) for n in range(1, 5)]
         with sqlite3.connect(self.path) as db:
             db.executemany('INSERT OR IGNORE INTO threads(id,archived) VALUES(?,0)', [(owner,) for owner in owners])
-        with patch('worksignal.thread_lifecycle.MAX_OWNERS', 3):
+        with patch('cuntrol.thread_lifecycle.MAX_OWNERS', 3):
             self.monitor.refresh([card(owner) for owner in owners[:3]])
             self.monitor.refresh([card(owners[3])])
             saved = json.loads(self.cache.read_text())['owners']

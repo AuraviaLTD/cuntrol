@@ -5,7 +5,7 @@ const {chromium}=require('playwright');
 let browser;
 const close=(actual,expected,message)=>assert.ok(Math.abs(actual-expected)<.03,`${message}: ${actual} != ${expected}`);
 (async()=>{
- browser=await chromium.launch({headless:true,...(process.env.WORKSIGNAL_CHROME?{executablePath:process.env.WORKSIGNAL_CHROME}:{})});
+ browser=await chromium.launch({headless:true,...(process.env.CUNTROL_CHROME?{executablePath:process.env.CUNTROL_CHROME}:{})});
  const page=await browser.newPage({viewport:{width:1200,height:900},hasTouch:true});
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.setContent(`<style>body{margin:0;padding:30px;font:14px sans-serif}.graph-container{position:relative;width:1000px}.graph-container svg{display:block;width:1000px;height:600px;touch-action:none}.graph-controls{height:32px}.graph-node text{font-size:12px}.graph-hit,.graph-label-hit{fill:transparent}.graph-node:focus{outline:none}</style><div id="graph" class="graph-container"><div class="graph-controls"><button data-graph="in">+</button><button data-graph="out">-</button><button data-graph="reset">Fit</button><button data-graph="expand">Expand</button><span class="graph-zoom"></span></div><svg><g class="graph-layer"></g></svg><span class="graph-selection"></span><button class="graph-show-project" hidden>Project</button></div>`);
@@ -13,7 +13,7 @@ const close=(actual,expected,message)=>assert.ok(Math.abs(actual-expected)<.03,`
   {id:'project:alpha',kind:'Project',project:'Alpha',title:'Alpha',visibility:'team',status:'To-Do'},
   {id:'task:one',kind:'Execution',project:'Alpha',title:'First task',visibility:'team',status:'To-Do'},
   {id:'task:two',kind:'Execution',project:'Beta',title:'Second task',visibility:'team',status:'To-Do'}];});
- await page.addScriptTag({path:path.resolve(__dirname,'../worksignal/web/graph.js')});
+ await page.addScriptTag({path:path.resolve(__dirname,'../cuntrol/web/graph.js')});
  await page.evaluate(()=>{window.originalGraphMarkup=document.querySelector('#graph').innerHTML;window.unmountGraph=mountGraph(document.querySelector('#graph'),fixture,id=>opened.push(id),()=>{},'gesture-test');});
  await page.waitForFunction(()=>document.querySelector('.graph-layer').getAttribute('transform'));
  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
