@@ -51,7 +51,12 @@ let browser;
     card('p:news', 'PRIVATE DONE NEWS', {status: 'Done', unread: true}),
     card('p:quiet', 'PRIVATE QUIET')
   ].map(c => ({...c, project: 'Personal', visibility: 'private'}));
-  const fixture = {cards: [...team, ...privateCards], version: 940001, local_action: null, source_error: null,
+  // A shared decision deduplicates within its visibility, never across private/team.
+  team[0].attention_group = privateCards[0].attention_group = 'shared-synthetic-decision';
+  Object.assign(team[9], {needs_owner: true, attention_group: 'shared-synthetic-decision'});
+  const archived = [card('a:team', 'ARCHIVED TEAM', {archived: true, archived_at: now.getTime()/1000, status: 'BLOCKER', needs_owner: true, unread: true, urgency: 'critical', due_at: now.toISOString()}),
+    card('a:private', 'ARCHIVED PRIVATE', {archived: true, archived_at: now.getTime()/1000, visibility: 'private', project: 'Personal archive', status: 'In Progress', unread: true})];
+  const fixture = {cards: [...team, ...privateCards, ...archived], version: 940001, local_action: null, source_error: null,
     title: 'Synthetic filter test', demo: true, csrf: 'synthetic-csrf', delivery_enabled: false, pairing_enabled: false};
   await page.route('**/api/**', route => {
     const request = route.request(), endpoint = new URL(request.url()).pathname;
@@ -69,7 +74,8 @@ let browser;
     assert.equal(await page.locator('#metrics button[aria-pressed="true"]').count(), 1, 'Exactly one status filter must be active');
     const params = new URL(page.url()).searchParams;
     assert.equal(params.get('view'), view, 'Selected view missing from URL');
-    assert.equal(params.get('scope'), scope === 'private' ? 'private' : null, 'Selected scope missing from URL');
+    assert.equal(params.get('scope'), scope === 'team' ? null : scope, 'Selected scope missing from URL');
+    assert.equal(await page.locator(`[data-scope="${scope}"]`).getAttribute('aria-pressed'), 'true', 'Visible scope selection differs from its URL');
     if (value === 'all') assert.ok([null, 'all'].includes(params.get('filter')), 'Cleared filter remains in URL');
     else assert.equal(params.get('filter'), value, 'Selected status filter missing from URL');
   };
@@ -82,13 +88,13 @@ let browser;
       const number = (await chip(filter).innerText()).match(/\d+/);
       assert.equal(number ? Number(number[0]) : null, expected, `${filter} counter is not based on the full scope/search/project subset`);
     }
-    for (const [scope, expected] of [['team', 2], ['private', 1]]) {
+    for (const [scope, expected] of [['team', 2], ['private', 1], ['all', 3]]) {
       assert.equal(Number(await page.locator(`[data-scope="${scope}"] .scope-count`).innerText()), expected,
         'Scope attention badges must remain independent of status/search/project filters');
     }
   };
   const navigate = async view => {
-    if (['projects', 'answered', 'changes'].includes(view) && !await page.locator('#more-nav').evaluate(el => el.open)) await page.locator('#more-nav summary').click();
+    if (['projects', 'answered', 'changes', 'archived'].includes(view) && !await page.locator('#more-nav').evaluate(el => el.open)) await page.locator('#more-nav summary').click();
     await page.locator(`[data-view="${view}"]`).click();
   };
   const teamCounts = {attention: 2, working: 2, waiting: 2, unread: 4};
@@ -97,6 +103,9 @@ let browser;
   const normalInbox = [...teamMatches.attention, ...teamMatches.unread];
   assert.equal(await page.locator('.scope-filter-bar .scope-bar').count(), 1, 'Scope switch is not in the combined bar');
   assert.equal(await page.locator('.scope-filter-bar #metrics').count(), 1, 'Status counters are not in the combined bar');
+  assert.equal(await page.locator('.scope-filter-bar .toolbar #search').count(), 1, 'Search is not in the shared scope/status row');
+  assert.equal(await page.locator('.scope-filter-bar #result-count').count(), 0, 'Result count takes space inside the shared filter row');
+  assert.ok((await page.locator('#scope-all').innerText()).includes('Projekte & Privat'), 'Combined scope label is missing');
   assert.equal(await page.locator('#metrics button[data-status-filter]').count(), 5);
   for (const [filter, label] of Object.entries({all: 'Alle', attention: 'Braucht mich', working: 'In Arbeit', waiting: 'Wartet', unread: 'Ungesehen'})) {
     assert.ok((await chip(filter).innerText()).includes(label), `Status label ${label} missing`);
@@ -138,6 +147,37 @@ let browser;
   await page.locator('[data-scope="team"]').click(); await assertFilter('waiting'); await assertCards(teamMatches.waiting);
   await assertCounts(teamCounts);
 
+  const combinedCounts = {attention: 3, working: 3, waiting: 3, unread: 5};
+  const combinedWorking = [...teamMatches.working, 'p:working'];
+  await page.locator('#scope-all').click(); await assertFilter('waiting', 'inbox', 'all');
+  await assertCards([...teamMatches.waiting, 'p:waiting']); await assertCounts(combinedCounts);
+  await chip('working').click(); await assertFilter('working', 'inbox', 'all'); await assertCards(combinedWorking);
+  await page.reload(); await page.locator('#workspace').waitFor({state: 'visible'});
+  await assertFilter('working', 'inbox', 'all'); await assertCards(combinedWorking);
+  await page.locator('[data-scope="private"]').click(); await assertFilter('working', 'inbox', 'private');
+  await page.goBack(); await assertFilter('working', 'inbox', 'all'); await assertCards(combinedWorking);
+  await page.goForward(); await assertFilter('working', 'inbox', 'private'); await assertCards(['p:working']);
+  await page.locator('#scope-all').click(); await chip('attention').click(); await assertFilter('attention', 'inbox', 'all');
+  await assertCards([...teamMatches.attention, 'p:needs']); await assertCounts(combinedCounts);
+  assert.equal(Number(await page.locator('#nav-count').innerText()), 3, 'Combined attention count merged a private decision into a team decision');
+  await chip('working').click(); await page.locator('#search').fill('WORKING');
+  await assertCards(combinedWorking); await assertCounts({attention: 0, working: 3, waiting: 0, unread: 1});
+  await page.locator('#project-filter').selectOption('Personal');
+  await assertCards(['p:working']); await assertCounts({attention: 0, working: 1, waiting: 0, unread: 0});
+  await page.locator('#search').fill(''); await page.locator('#project-filter').selectOption('');
+  await chip('all').click(); await navigate('kanban'); await assertFilter('all', 'kanban', 'all');
+  await assertCards([...team, ...privateCards].map(c => c.id));
+  await navigate('projects');
+  assert.deepEqual(await page.locator('.project-row').evaluateAll(rows => rows.map(row => row.dataset.project).sort()), ['Alpha', 'Beta', 'Personal'], 'Combined project list omits a scope or includes archive-only work');
+  await navigate('archived'); await assertCards(archived.map(c => c.id));
+  assert.equal(await page.locator('#metrics').isVisible(), false, 'Archive status chips should stay hidden in the combined scope');
+  assert.equal(new URL(page.url()).searchParams.get('scope'), 'all');
+  await page.reload(); await page.locator('#workspace').waitFor({state: 'visible'}); await assertCards(archived.map(c => c.id));
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'archived', 'Combined archive view was lost on reload');
+  await page.locator('[data-scope="team"]').click(); await assertCards(['a:team']);
+  await page.locator('[data-scope="private"]').click(); await assertCards(['a:private']);
+  await page.locator('[data-scope="team"]').click(); await navigate('inbox'); await chip('waiting').click();
+
   await chip('working').click();
   for (const [internal, external] of [['kanban', 'kanban'], ['mindmap', 'graph'], ['projects', 'projects'], ['inbox', 'inbox']]) {
     await navigate(internal); await assertFilter('working', external);
@@ -164,6 +204,14 @@ let browser;
   await assertFilter('waiting', 'graph');
   assert.deepEqual(await graphIds(), teamMatches.waiting.map(id => 'card:' + id).sort());
 
+  await page.locator('#scope-all').click(); await assertFilter('waiting', 'graph', 'all');
+  assert.deepEqual(await graphIds(), [...teamMatches.waiting, 'p:waiting'].map(id => 'card:' + id).sort());
+  await chip('all').click(); await assertFilter('all', 'graph', 'all');
+  assert.deepEqual(await graphIds(), [...team, ...privateCards].map(c => 'card:' + c.id).sort(), 'Combined graph must contain all 15 active cards, with no archived cards');
+  await chip('working').click();
+  assert.deepEqual(await graphIds(), combinedWorking.map(id => 'card:' + id).sort(), 'Combined graph status filter lost a visibility');
+  await page.locator('[data-scope="team"]').click();
+
   await navigate('inbox'); await chip('all').click();
   const desktop = await page.evaluate(() => ({heading: parseFloat(getComputedStyle(document.querySelector('#view-title')).fontSize),
     chipHeights: [...document.querySelectorAll('#metrics button[data-status-filter]')].map(el => el.getBoundingClientRect().height)}));
@@ -182,11 +230,35 @@ let browser;
   await chip('working').click(); await assertFilter('working', 'inbox', 'private'); await assertCards(['p:working']);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, 'Private scope controls overflow 375px');
   await page.screenshot({path: path.join(root, 'output/filters-compact-mobile.png')});
+  await page.locator('#scope-all').click(); await assertFilter('working', 'inbox', 'all'); await assertCards(combinedWorking);
+  for (const width of [1280, 1440, 375]) {
+    await page.setViewportSize({width, height: 900});
+    for (const dark of [true, false]) {
+      await page.evaluate(dark => document.body.classList.toggle('dark', dark), dark);
+      const layout = await page.evaluate(() => {
+        const rect = selector => {const r = document.querySelector(selector).getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom};};
+        const scope = getComputedStyle(document.querySelector('[data-scope="all"]'));
+        const status = getComputedStyle(document.querySelector('#metrics [aria-pressed="true"]'));
+        return {scope:rect('.scope-bar'),metrics:rect('#metrics'),search:rect('.toolbar .search'),toolbar:rect('.scope-filter-bar .toolbar'),bar:rect('.scope-filter-bar'),scopeBg:scope.backgroundColor,scopeImage:scope.backgroundImage,statusBg:status.backgroundColor,statusImage:status.backgroundImage,overflow:document.documentElement.scrollWidth>innerWidth+1};
+      });
+      assert.equal(layout.overflow, false, `${width}px ${dark?'dark':'light'} shared controls overflow the page`);
+      assert.ok(layout.scopeBg !== 'transparent' && layout.scopeBg !== 'rgba(0, 0, 0, 0)' || layout.scopeImage !== 'none', 'Selected scope has no visible fill');
+      assert.ok(layout.scopeBg !== layout.statusBg || layout.scopeImage !== layout.statusImage, 'Scope selection looks identical to the neutral status filter');
+      if (width > 375) {
+        assert.ok(layout.search.top < layout.scope.bottom && layout.search.bottom > layout.scope.top, `Search wraps below scope at ${width}px`);
+        assert.ok(layout.search.top < layout.metrics.bottom && layout.search.bottom > layout.metrics.top, `Search wraps below status filters at ${width}px`);
+        assert.ok(layout.search.left >= layout.metrics.right - 1, `Search is not to the right of the status filters at ${width}px`);
+        assert.ok(Math.abs(layout.toolbar.right-layout.bar.right) < 18, `Search controls are not aligned right at ${width}px`);
+      }
+      await page.locator('.scope-filter-bar').screenshot({path:path.join(root,`output/filters-shared-row-${width}-${dark?'dark':'light'}.png`)});
+    }
+  }
   assert.deepEqual(unexpected, [], 'Status navigation called an unexpected API or mutation');
   assert.deepEqual(errors, [], 'Browser JavaScript errors');
   console.log(JSON.stringify({passed: true, checks: ['scoped counters and exact inbox filters', 'answered blocker and due-critical distinction',
     'search/project counters without changing scope badges', 'keyboard activation and clear', 'URL reload/back/forward',
-    'scope and broad-view filter continuity', 'answered/changes navigation reset', 'default full graph and distinct filtered cameras', 'compact desktop and 375px controls']}));
+    'scope and broad-view filter continuity', 'combined scope union with visibility-aware decision deduplication', 'combined scope reload/history/search/project/graph/archive',
+    'answered/changes navigation reset', 'default full graph and distinct filtered cameras', 'right-aligned shared search row at 1280/1440', 'distinct filled scopes and neutral statuses in dark/light', 'compact desktop and 375px controls']}));
 })().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {

@@ -277,3 +277,16 @@ Timeouts or other uncertain responses never cause an automatic duplicate send.
 An explicit turn receipt is required before showing accepted delivery. Historical
 failures replaced by a separately verified later answer may be marked superseded;
 this does not label the failed original send as successful.
+
+
+## Combined scope and search row
+
+The segmented area switch contains **Projekte & Privat**, **Projekte** and
+**Privat**. Combined scope uses `scope=all` in the URL and includes both sources;
+opening the app without a scope still selects Projects. Status filters, search,
+project selection and the archive work in the combined scope as well. Attention
+counts remain distinct across private/team visibility even if source groups match.
+
+Area tabs have a filled selected state. Neutral status filters sit beside them,
+separated by a divider, with project selection and search aligned to the right in
+the same desktop row. Narrow screens wrap the groups and keep all controls usable.

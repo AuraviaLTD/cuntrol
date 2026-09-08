@@ -241,3 +241,33 @@ body[data-work-motion="off"] .working-spinner{animation:none!important}
  .sidebar .primary-nav .nav-label{font-size:10px}.sidebar #nav-count{right:calc(50% - 25px);top:1px}
  .sidebar .nav-icon{width:19px;height:19px;flex-basis:19px}.sidebar .secondary-nav .nav-icon{flex-basis:20px}
 }
+
+/* Areas are segmented tabs; status filters are quieter controls beside them. */
+.scope-filter-bar{column-gap:14px;margin-bottom:18px;align-items:center}
+.scope-filter-bar .scope-bar [role=group]{display:flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--nav)}
+.scope-filter-bar .scope-bar button{min-height:36px;padding:7px 9px;border:1px solid transparent;background:transparent;color:var(--muted);font-weight:550;white-space:nowrap}
+.scope-filter-bar .scope-bar button:hover{background:var(--surface);color:var(--ink)}
+.scope-filter-bar .scope-bar button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--surface);box-shadow:0 1px 4px #0002}
+.scope-filter-bar .scope-bar button[aria-pressed=true] .scope-critical-count{color:inherit}
+.scope-filter-bar #metrics{flex:0 1 auto;gap:4px;padding-left:14px;border-left:1px solid var(--line)}
+.scope-filter-bar #metrics .metric{padding:6px 7px;border-color:transparent;background:transparent;gap:5px}
+.scope-filter-bar #metrics .metric[aria-pressed=true]{border-color:var(--line);background:var(--surface);color:var(--ink)}
+.scope-filter-bar #metrics .metric[aria-pressed=true] b{background:var(--soft);color:var(--accent)}
+.scope-filter-bar .toolbar{display:flex;flex:1 1 280px;min-width:250px;margin:0 0 0 auto;justify-content:flex-end}
+.scope-filter-bar .toolbar .filters{display:flex;flex:1;flex-wrap:nowrap;justify-content:flex-end;gap:8px;min-width:0}
+.scope-filter-bar .toolbar select{min-width:90px;max-width:140px;width:120px;min-height:36px;padding:7px 9px}
+.scope-filter-bar .toolbar .search{display:flex;flex:1 1 160px;width:auto;max-width:220px;min-width:130px;min-height:36px}
+.scope-filter-bar .toolbar .search input{width:100%;min-width:0;min-height:34px;padding:7px 9px}
+.page-heading #result-count{margin-left:auto}
+@media(max-width:740px){
+ .scope-filter-bar{gap:10px;margin-bottom:14px}
+ .scope-filter-bar .scope-bar button{min-height:44px;padding:8px}
+ .scope-filter-bar .scope-bar .scope-count{right:-5px}
+ .scope-filter-bar #metrics{flex:1 1 100%;padding-left:0;border-left:0;gap:3px}
+ .scope-filter-bar #metrics .metric{min-height:44px;padding:8px 7px}
+ .scope-filter-bar .toolbar{flex:1 1 100%;min-width:0;width:100%;margin:0}
+ .scope-filter-bar .toolbar select{min-height:44px;max-width:125px;width:115px}
+ .scope-filter-bar .toolbar .search{max-width:none;flex:1 1 130px;min-width:0}
+ .scope-filter-bar .toolbar .search input{min-height:42px}
+ .page-heading #result-count{font-size:10px;margin-top:0}
+}
