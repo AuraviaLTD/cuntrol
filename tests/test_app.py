@@ -8,9 +8,9 @@ from pathlib import Path
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 
-from worksignal.server import App, handler_for
-from worksignal.store import Store
-from worksignal.access import deliver_action_results
+from cuntrol.server import App, handler_for
+from cuntrol.store import Store
+from cuntrol.access import deliver_action_results
 
 
 def card(**kwargs):
@@ -81,7 +81,7 @@ class HTTPTests(unittest.TestCase):
     def tearDown(self):
         self.app.closed.set();self.server.shutdown();self.server.server_close();self.app.instance_lock.close();self.tmp.cleanup()
     def request(self,path,body=None,headers=None):
-        h={'Origin':self.origin,'Cookie':self.cookie,'Content-Type':'application/json','X-Worksignal-CSRF':self.app.csrf}
+        h={'Origin':self.origin,'Cookie':self.cookie,'Content-Type':'application/json','X-Cuntrol-CSRF':self.app.csrf}
         h.update(headers or {})
         conn=HTTPConnection('127.0.0.1',self.port,timeout=3)
         conn.request('POST' if body is not None else 'GET',path,json.dumps(body) if body is not None else None,h)
@@ -97,7 +97,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(403,self.request('/api/snapshot',headers={'Host':'evil.invalid'})[0])
         c=self.app.store.snapshot()[0]
         body={'card':c['id'],'revision':c['revision']}
-        self.assertEqual(403,self.request('/api/seen',body,{'X-Worksignal-CSRF':''})[0])
+        self.assertEqual(403,self.request('/api/seen',body,{'X-Cuntrol-CSRF':''})[0])
         self.file.write_text('{malformed')
         self.assertEqual(409,self.request('/api/seen',body)[0])
         self.assertEqual(1,len(self.app.store.snapshot()))
@@ -128,6 +128,18 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(1,len(replies));self.assertEqual('demo',replies[0]['state'])
         self.assertEqual(c['revision'],replies[0]['revision'])
         self.assertEqual('BLOCKER',self.app.store.snapshot()[0]['status'])
+
+    def test_legacy_browser_session_and_csrf_remain_valid(self):
+        self.cookie='worksignal='+self.app.session
+        self.assertEqual(200,self.request('/api/snapshot')[0])
+        c=self.app.store.snapshot()[0]
+        body={'card':c['id'],'revision':c['revision']}
+        headers={'X-Cuntrol-CSRF':'','X-Worksignal-CSRF':self.app.csrf}
+        self.assertEqual(200,self.request('/api/seen',body,headers)[0])
+        self.assertEqual(403,self.request('/api/seen',body,{'X-Cuntrol-CSRF':'','X-Worksignal-CSRF':'wrong'})[0])
+        self.assertEqual(401,self.request('/api/snapshot',headers={'Cookie':'worksignal=wrong'})[0])
+        self.login()
+        self.assertTrue(self.cookie.startswith('cuntrol='))
     def test_tailnet_exact_origin_still_requires_auth_and_secure_cookie(self):
         self.app.remote_origin='https://demo.example.ts.net'
         remote={'Host':'demo.example.ts.net','Origin':self.app.remote_origin}
@@ -140,7 +152,7 @@ class HTTPTests(unittest.TestCase):
         c=self.app.store.snapshot()[0]
         body={'card':c['id'],'revision':c['revision']}
         self.assertEqual(403,self.request('/api/seen',body,{**remote,'Origin':self.origin})[0])
-        self.assertEqual(403,self.request('/api/seen',body,{**remote,'X-Worksignal-CSRF':''})[0])
+        self.assertEqual(403,self.request('/api/seen',body,{**remote,'X-Cuntrol-CSRF':''})[0])
         self.assertEqual(403,self.request('/api/snapshot',headers={'Host':'other.example.ts.net'})[0])
         self.assertEqual(200,self.request('/api/seen',body,remote)[0])
 
@@ -150,7 +162,7 @@ class HTTPTests(unittest.TestCase):
         self.login();c=self.app.store.snapshot()[0]
         body={'card':c['id'],'revision':c['revision'],'action':'unlock'}
         with patch.object(self.app.actions,'unlock') as unlock:
-            self.assertEqual(403,self.request('/api/action',body,{'X-Worksignal-CSRF':''})[0])
+            self.assertEqual(403,self.request('/api/action',body,{'X-Cuntrol-CSRF':''})[0])
             self.assertEqual(409,self.request('/api/action',{**body,'action':'unlisted'})[0])
             self.assertEqual(409,self.request('/api/action',{**body,'revision':'old'})[0])
             self.assertEqual('demo',self.request('/api/action',body)[1]['state'])
@@ -171,7 +183,7 @@ class HTTPTests(unittest.TestCase):
     def test_native_result_reaches_original_chat_after_source_changes_once(self):
         body=self.action_fixture()
         process=Mock();process.poll.return_value=None
-        with patch('worksignal.actions.subprocess.Popen',return_value=process) as launch, patch.object(self.app,'wake_deliveries'):
+        with patch('cuntrol.actions.subprocess.Popen',return_value=process) as launch, patch.object(self.app,'wake_deliveries'):
             code,result,_=self.request('/api/action',body)
             self.assertEqual(200,code);self.assertEqual('running',result['state'])
             self.request('/api/action',body)
@@ -207,21 +219,21 @@ class HTTPTests(unittest.TestCase):
 
     def test_launch_failure_is_saved_and_reported_without_success(self):
         body=self.action_fixture()
-        with patch('worksignal.actions.subprocess.Popen',side_effect=OSError('no rbw')), patch.object(self.app,'wake_deliveries'):
+        with patch('cuntrol.actions.subprocess.Popen',side_effect=OSError('no rbw')), patch.object(self.app,'wake_deliveries'):
             self.assertEqual('failed',self.request('/api/action',body)[1]['state'])
             deliver_action_results(self.app.action_events,self.app.desktop)
             self.assertIn('keinen bestätigten Erfolg',self.app.desktop.send.call_args.args[1])
             self.assertEqual('delivered',self.app.snapshot()['cards'][0]['action_results'][0]['delivery_state'])
 
     def test_retry_only_saved_blocked_notification_without_reopening(self):
-        from worksignal.desktop import DeliveryError
+        from cuntrol.desktop import DeliveryError
         body=self.action_fixture('open_task')
         with patch.object(self.app,'wake_deliveries'):
             self.assertEqual('opened',self.request('/api/action',body)[1]['state'])
             self.app.desktop.send.side_effect=DeliveryError('Desktop unavailable')
             deliver_action_results(self.app.action_events,self.app.desktop)
             retry=dict(card=body['card'],revision=body['revision'],event_id=body['id'])
-            self.assertEqual(403,self.request('/api/action-retry',retry,{'X-Worksignal-CSRF':''})[0])
+            self.assertEqual(403,self.request('/api/action-retry',retry,{'X-Cuntrol-CSRF':''})[0])
             self.assertEqual(200,self.request('/api/action-retry',retry)[0])
             self.app.desktop.send.side_effect=None
             deliver_action_results(self.app.action_events,self.app.desktop)
@@ -233,7 +245,7 @@ class HTTPTests(unittest.TestCase):
         self.app.remote_origin='https://demo.example.ts.net'
         self.assertEqual(403,self.request('/api/pair',{})[0])
         self.login()
-        self.assertEqual(403,self.request('/api/pair',{}, {'X-Worksignal-CSRF':''})[0])
+        self.assertEqual(403,self.request('/api/pair',{}, {'X-Cuntrol-CSRF':''})[0])
         code,ticket,_=self.request('/api/pair',{})
         self.assertEqual(200,code)
         path=ticket['url'].removeprefix(self.app.remote_origin)
@@ -247,7 +259,7 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(403,self.request(path,headers={'Host':'demo.example.ts.net'})[0])
         _,ticket,_=self.request('/api/pair',{})
         path=ticket['url'].removeprefix(self.app.remote_origin)
-        with patch('worksignal.server.time.time',return_value=ticket['expires_at']+1):
+        with patch('cuntrol.server.time.time',return_value=ticket['expires_at']+1):
             self.assertEqual(403,self.request(path,headers={'Host':'demo.example.ts.net'})[0])
         self.assertNotIn(self.app.token,json.dumps(ticket))
 

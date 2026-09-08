@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from worksignal.desktop import Desktop, DeliveryError
+from cuntrol.desktop import Desktop, DeliveryError
 
 
 class Context:
@@ -30,7 +30,7 @@ class DesktopTests(unittest.TestCase):
     def test_unloaded_task_opens_before_any_prompt(self):
         adapter=Desktop('unused',['a'],open_unloaded=True)
         responses=iter([{'result':{'clientId':'client'}},{'resultType':'error','error':'no-client-found'}, {'resultType':'success','handledByClientId':'owner'}])
-        with patch.object(adapter,'request',side_effect=lambda *a,**k:next(responses)) as request, patch.object(adapter,'open_thread') as opened, patch('worksignal.desktop.time.sleep'):
+        with patch.object(adapter,'request',side_effect=lambda *a,**k:next(responses)) as request, patch.object(adapter,'open_thread') as opened, patch('cuntrol.desktop.time.sleep'):
             self.assertEqual(('client','owner'),adapter.discover('a',None))
             opened.assert_called_once_with('a')
             self.assertTrue(all(c.args[1] in {'initialize','thread-owner-discovery'} for c in request.call_args_list))

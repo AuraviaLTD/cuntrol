@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock, patch
-from worksignal.actions import LocalActions, public_actions
+from cuntrol.actions import LocalActions, public_actions
 
 
 class ActionTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class ActionTests(unittest.TestCase):
     def test_unlock_is_immediate_deduplicated_and_uses_native_pinentry(self):
         process=Mock();process.poll.return_value=None
         runner=LocalActions()
-        with patch('worksignal.actions.subprocess.Popen',return_value=process) as launch:
+        with patch('cuntrol.actions.subprocess.Popen',return_value=process) as launch:
             self.assertEqual('running',runner.unlock()['state'])
             self.assertEqual('running',runner.unlock()['state'])
             launch.assert_called_once()
@@ -26,14 +26,14 @@ class ActionTests(unittest.TestCase):
     def test_cancel_does_not_report_unlocked(self):
         process=Mock();process.poll.return_value=None
         runner=LocalActions()
-        with patch('worksignal.actions.subprocess.Popen',return_value=process):runner.unlock()
+        with patch('cuntrol.actions.subprocess.Popen',return_value=process):runner.unlock()
         process.poll.return_value=1;process.returncode=1
         runner.poll();self.assertEqual('cancelled',runner.snapshot()['state'])
 
     def test_second_click_cannot_consume_finished_event_before_watcher(self):
         process=Mock();process.poll.return_value=None
         runner=LocalActions()
-        with patch('worksignal.actions.subprocess.Popen',return_value=process) as launch:
+        with patch('cuntrol.actions.subprocess.Popen',return_value=process) as launch:
             runner.unlock('first')
             process.poll.return_value=0;process.returncode=0
             self.assertEqual('first',runner.unlock('second')['event_id'])

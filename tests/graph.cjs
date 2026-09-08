@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync('worksignal/web/graph.js','utf8'),ctx);
+const ctx={};vm.createContext(ctx);vm.runInContext(fs.readFileSync('cuntrol/web/graph.js','utf8'),ctx);
 const cards=[
  {id:'master:a',kind:'Project',project:'A',title:'A master',thread_id:'shared'},
  {id:'task:a',project:'A',title:'A task',thread_id:'shared',depends_on:['task:b','task:b','missing']},

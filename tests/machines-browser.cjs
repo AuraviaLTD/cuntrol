@@ -5,13 +5,13 @@ const os=require('node:os');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),state=fs.mkdtempSync(path.join(os.tmpdir(),'cuntrol-machines-'));
-const port=Number(process.env.WORKSIGNAL_TEST_PORT||18993);
-const server=spawn('python3',['-m','worksignal.server','--config','examples/demo.json','--state',state,'--port',String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
+const port=Number((process.env.CUNTROL_TEST_PORT||process.env.WORKSIGNAL_TEST_PORT)||18993);
+const server=spawn('python3',['-m','cuntrol.server','--config','examples/demo.json','--state',state,'--port',String(port)],{cwd:root,stdio:['ignore','pipe','pipe']});
 const ready=new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Server startup timeout')),10000);server.stdout.once('data',()=>{clearTimeout(timeout);resolve();});server.once('exit',code=>{clearTimeout(timeout);reject(Error('Server exited: '+code));});});
 let browser;
 (async()=>{
  await ready;
- browser=await chromium.launch({headless:true,...(process.env.WORKSIGNAL_CHROME?{executablePath:process.env.WORKSIGNAL_CHROME}:{})});
+ browser=await chromium.launch({headless:true,...((process.env.CUNTROL_CHROME||process.env.WORKSIGNAL_CHROME)?{executablePath:(process.env.CUNTROL_CHROME||process.env.WORKSIGNAL_CHROME)}:{})});
  const page=await browser.newPage({viewport:{width:1440,height:1040}}),errors=[];
  page.on('pageerror',error=>errors.push(error.message));
  const gib=1073741824,observed=new Date().toISOString();

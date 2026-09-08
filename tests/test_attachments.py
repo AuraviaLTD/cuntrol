@@ -10,10 +10,10 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from worksignal.attachments import MAX_IMAGE_BYTES, attachment_bytes
-from worksignal.server import App, handler_for
-from worksignal.sources import read_records
-from worksignal.store import Store
+from cuntrol.attachments import MAX_IMAGE_BYTES, attachment_bytes
+from cuntrol.server import App, handler_for
+from cuntrol.sources import read_records
+from cuntrol.store import Store
 
 
 def png(red=80, width=1, height=1):
@@ -181,7 +181,7 @@ class AttachmentHTTPTests(unittest.TestCase):
         self.port = self.server.server_port
         self.origin = f'http://127.0.0.1:{self.port}'
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.cookie = 'worksignal=' + self.app.session
+        self.cookie = 'cuntrol=' + self.app.session
 
     def tearDown(self):
         self.app.closed.set()

@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from worksignal import cluster_metrics as metrics
+from cuntrol import cluster_metrics as metrics
 
 
 class ClusterMetricsTests(unittest.TestCase):

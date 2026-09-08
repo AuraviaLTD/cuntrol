@@ -74,6 +74,7 @@ class Desktop:
     def discover(self, thread_id, s):
         if thread_id not in self.allowed:
             raise DeliveryError('Für diese Aufgabe ist noch keine Zustellung eingerichtet.')
+        # Keep the established wire identifier; the public package is cuntrol.
         init = self.request(s, 'initialize', {'clientType': 'worksignal'})
         client = init.get('result', {}).get('clientId')
         if not client:

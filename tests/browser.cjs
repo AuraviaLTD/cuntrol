@@ -5,10 +5,10 @@ const os = require('node:os');
 const path = require('node:path');
 const {spawn} = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-const state = fs.mkdtempSync(path.join(os.tmpdir(), 'worksignal-browser-'));
-const port = Number(process.env.WORKSIGNAL_TEST_PORT || 18990);
+const state = fs.mkdtempSync(path.join(os.tmpdir(), 'cuntrol-browser-'));
+const port = Number((process.env.CUNTROL_TEST_PORT||process.env.WORKSIGNAL_TEST_PORT) || 18990);
 fs.mkdirSync(path.join(root, 'output'), {recursive: true});
-const server = spawn('python3', ['-m', 'worksignal.server', '--config', 'examples/demo.json', '--state', state, '--port', String(port)], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
+const server = spawn('python3', ['-m', 'cuntrol.server', '--config', 'examples/demo.json', '--state', state, '--port', String(port)], {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
 let browser;
 const ready = new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(Error('Server startup timeout')), 10000);
@@ -100,7 +100,7 @@ async function testActionResults(page,snapshot){
 }
 (async () => {
   await ready;
-  browser = await chromium.launch({headless: true, ...(process.env.WORKSIGNAL_CHROME ? {executablePath: process.env.WORKSIGNAL_CHROME} : {})});
+  browser = await chromium.launch({headless: true, ...((process.env.CUNTROL_CHROME||process.env.WORKSIGNAL_CHROME) ? {executablePath: (process.env.CUNTROL_CHROME||process.env.WORKSIGNAL_CHROME)} : {})});
   const page = await browser.newPage({viewport: {width: 1440, height: 1040}});
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -109,7 +109,7 @@ async function testActionResults(page,snapshot){
   await page.locator('#access').fill(fs.readFileSync(path.join(state, 'access-token'), 'utf8').trim());
   await page.getByRole('button', {name: 'Arbeitsraum öffnen'}).click();
   await page.locator('#workspace').waitFor({state: 'visible'});
-  if(process.env.WORKSIGNAL_TEST_CASE==='action-results'){
+  if((process.env.CUNTROL_TEST_CASE||process.env.WORKSIGNAL_TEST_CASE)==='action-results'){
     const snapshot=await page.evaluate(async()=>await(await fetch('/api/snapshot')).json());
     await testActionResults(page,snapshot);
     if(errors.length)throw Error(errors.join('; '));

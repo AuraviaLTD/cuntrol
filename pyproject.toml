@@ -3,17 +3,20 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "worksignal"
+name = "cuntrol"
 version = "0.1.0"
 description = "An actionable local cockpit for existing agent work"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}
 
 [tool.setuptools]
-packages = ["worksignal"]
+packages = ["cuntrol", "worksignal"]
 
 [tool.setuptools.package-data]
-worksignal = ["web/*.html", "web/*.js", "web/*.css", "web/*.png", "web/*.webmanifest"]
+cuntrol = ["web/*.html", "web/*.js", "web/*.css", "web/*.png", "web/*.svg", "web/*.webmanifest"]
 
 [project.scripts]
-worksignal = "worksignal.server:main"
+cuntrol = "cuntrol.server:main"
+
+# Compatibility for existing local launch scripts.
+worksignal = "cuntrol.server:main"

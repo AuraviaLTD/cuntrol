@@ -6,10 +6,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from worksignal.access import deliver_action_results
-from worksignal.action_events import ActionEvents
-from worksignal.desktop import DeliveryError
-from worksignal.store import Store
+from cuntrol.access import deliver_action_results
+from cuntrol.action_events import ActionEvents
+from cuntrol.desktop import DeliveryError
+from cuntrol.store import Store
 
 
 class ActionResultDeliveryTests(unittest.TestCase):
