@@ -26,7 +26,17 @@ def read_records(config):
                 raise ValueError('Die Sichtbarkeit einer Quelldatei stimmt nicht mit der Quelle überein.')
             if visibility == 'team' and raw.get('team_safe') is not True:
                 continue
+            if source.get('kinds') and raw.get('kind') not in source['kinds']:
+                continue
             card = {k: raw[k] for k in FIELDS if k in raw}
+            hint = config.get('dependency_hints', {}).get(card['id'], {})
+            waiting_hash = hashlib.sha256(str(raw.get('waiting_on', '')).encode()).hexdigest()
+            if hint.get('waiting_sha256') == waiting_hash:
+                existing = card.get('depends_on', [])
+                card['depends_on'] = (existing if isinstance(existing, list) else []) + hint.get('ids', [])
+            if 'depends_on' in card:
+                deps = card['depends_on']
+                card['depends_on'] = list(dict.fromkeys(d for d in deps if isinstance(d, str) and d and d != card['id']))[:50] if isinstance(deps, list) else []
             if card.get('status') not in STATUSES:
                 card['status'] = 'To-Do'
             presentation = config.get('presentation', {}).get(card['id'], {})

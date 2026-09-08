@@ -81,3 +81,37 @@ including when clicked on a phone. A second click shares the pending dialog.
 Do not present opening a dialog as authentication, delivery or task completion.
 Keep action IDs current with the blocker; remove obsolete unlock/login actions.
 No model inference occurs on these immediate action paths.
+
+
+## Dependencies and attention
+
+`depends_on` contains prerequisite **record IDs**, never task-owner IDs or prose.
+An arrow runs from the prerequisite to the dependent task. Shared project
+membership is a different edge; sharing a Desktop owner creates no dependency.
+Update or remove these IDs when the waiting reason changes. Unknown targets and
+self-links do not create graph edges. Cycles are displayed without recursive traversal.
+The graph merges a project's sole `kind: Project` checkpoint into its project node;
+multiple genuine project-level records remain separate rather than being guessed away.
+
+For existing records, deployment config can seed `dependency_hints` by record ID:
+`{"waiting_sha256": "SHA256 of the exact UTF-8 waiting_on text", "ids": ["prerequisite-id"]}`.
+Hints expire when that waiting text changes. Source `depends_on` is preferred for
+ongoing maintenance. No dependencies are inferred from shared owners or keywords.
+
+The rotating border means the last published status is `In Progress`, not a live
+agent heartbeat. Publish `Waiting` when execution pauses. Motion respects the
+browser's reduced-motion setting. Connected open dependencies group blockers in
+the inbox; red graph nodes and directional arrows identify blocked paths.
+
+Unanswered, unread attention cards open automatically once per question in the
+current scope. Changes to outcomes or timestamps alone do not repeat a popup.
+An open dialog, draft for that card or active text editing defers interruption.
+The owner can turn automatic opening off. Delivery still does not mark a task Done.
+
+Private sources are shown under **Privat · Mail & Alltag**, with separate filters,
+counts, graph and automatic attention. This is visual separation within a single
+owner account, not multiuser authorization. All configured records are accessible
+to that authenticated owner. A source may use `kinds: ["Mail", "Execution"]` to
+load current assistant records without historical decision mirrors. Future triage
+questions use the same stable private records, `needs_owner`, `waiting_on` and
+real `choices`; no additional scheduler or model is needed.

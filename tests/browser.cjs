@@ -19,6 +19,7 @@ const ready = new Promise((resolve, reject) => {
   await ready;
   browser = await chromium.launch({headless: true, ...(process.env.WORKSIGNAL_CHROME ? {executablePath: process.env.WORKSIGNAL_CHROME} : {})});
   const page = await browser.newPage({viewport: {width: 1440, height: 1040}});
+  await page.addInitScript(()=>localStorage.setItem('worksignal-auto-blockers','off'));
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(`http://127.0.0.1:${port}`);
@@ -115,13 +116,14 @@ const ready = new Promise((resolve, reject) => {
   if(await page.locator('.graph-zoom').innerText()!=='125%')throw Error('Graph zoom failed');
   await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
   await page.locator('.graph-node.project').filter({hasText:'Luma Studio'}).click();
+  if(await page.locator('#detail').isVisible())await page.getByRole('button',{name:'Details schließen'}).click();
   await page.locator('.graph-node.task').filter({hasText:'Verpackung'}).click();
   await page.locator('#detail').waitFor({state:'visible'});
   await page.getByRole('button',{name:'Details schließen'}).click();
   await page.getByRole('button', {name: 'Alle Aufgaben', exact: true}).click();
   if (await page.locator('.lane').count() !== 5) throw Error('Missing lanes');
   await page.locator('#more-nav summary').click();
-  await page.getByRole('button', {name: 'Projekte', exact: true}).click();
+  await page.locator('[data-view=projects]').click();
   await page.locator('.project-row').filter({hasText: 'Luma Studio'}).click();
   if (await page.locator('.card').count() !== 2) throw Error('Project drilldown failed');
   await page.locator('#project-filter').selectOption('');
@@ -132,8 +134,67 @@ const ready = new Promise((resolve, reject) => {
   if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error('Mobile overflow');
   await page.getByRole('button', {name: 'Farbschema wechseln'}).click();
   await page.screenshot({path: path.join(root, 'output/demo-mobile-dark.png'), fullPage: true});
+  // Exercise the new behavior with synthetic private mail, a merged master and real dependency IDs.
+  await page.setViewportSize({width:1440,height:1040});
+  const fixture=JSON.parse(JSON.stringify(snapshot));fixture.version=900001;
+  fixture.cards=fixture.cards.map(c=>({...c,status:'Done',needs_owner:false,unread:false,replies:[]}));
+  const sample=fixture.cards[0];
+  fixture.cards.push(
+   {...sample,id:'p:alpha',title:'Alpha master',project:'Alpha',kind:'Project',status:'In Progress',unread:true},
+   {...sample,id:'t:work',title:'Lieferbestand prüfen',project:'Alpha',kind:'Execution',status:'In Progress',unread:true,needs_owner:false},
+   {...sample,id:'t:block',title:'Angebot freigeben',project:'Alpha',kind:'Execution',status:'BLOCKER',unread:true,needs_owner:true,depends_on:['t:work'],waiting_on:'Deine Angebotsfreigabe',choices:['Freigeben']},
+   {...sample,id:'m:private',title:'PRIVATE MAIL FIXTURE',project:'Privater Alltag',kind:'Mail',visibility:'private',status:'BLOCKER',needs_owner:true,unread:true,waiting_on:'Private Auswahl',depends_on:['t:work']}
+  );
+  await page.route('**/api/snapshot',route=>route.fulfill({json:fixture}));
+  await page.evaluate(()=>refresh());
+  await page.getByRole('button',{name:'Alle Aufgaben',exact:true}).click();
+  if(await page.locator('#board').innerText().then(t=>t.includes('PRIVATE MAIL FIXTURE')))throw Error('Private mail leaked into team view');
+  if(await page.locator('#project-filter').innerText().then(t=>t.includes('Privater Alltag')))throw Error('Private project leaked into team filter');
+  if(!await page.locator('.card.working').count())throw Error('Working border missing');
+  if(!await page.locator('.dependency-link').filter({hasText:'Lieferbestand prüfen'}).count())throw Error('Dependency title missing from card');
+  await page.getByRole('button',{name:'Für mich'}).click();
+  if(!await page.locator('.blocker-group').count())throw Error('Connected blocker group missing');
+  await page.locator('#auto-blockers').check();
+  await page.locator('#detail').waitFor({state:'visible'});
+  if(!await page.locator('#detail-body h2').innerText().then(t=>t==='Angebot freigeben'))throw Error('Wrong automatic blocker');
+  await page.getByRole('button',{name:'Details schließen'}).click();
+  fixture.version++;fixture.cards.find(c=>c.id==='t:block').outcome='New progress, same question';
+  await page.evaluate(()=>refresh());
+  if(await page.locator('#detail').isVisible())throw Error('Same question popped up again after status update');
+  await page.evaluate(()=>openDetail('t:work',true));
+  await page.locator('#reply').fill('Entwurf behalten');
+  fixture.version++;fixture.cards.find(c=>c.id==='t:block').waiting_on='Neue konkrete Frage';
+  await page.evaluate(()=>refresh());
+  if(await page.locator('#reply').inputValue()!=='Entwurf behalten')throw Error('New blocker interrupted draft');
+  if(await page.locator('#detail-body h2').innerText()!=='Lieferbestand prüfen')throw Error('New blocker stole open dialog');
+  await page.getByRole('button',{name:'Details schließen'}).click();
+  await page.evaluate(()=>maybePopup());
+  await page.locator('#detail').waitFor({state:'visible'});
+  await page.getByRole('button',{name:'Details schließen'}).click();
+  await page.locator('#scope-private').click();
+  await page.locator('#detail').waitFor({state:'visible'});
+  if(await page.locator('#detail-body h2').innerText()!=='PRIVATE MAIL FIXTURE')throw Error('Private mail question did not surface in private scope');
+  if(await page.locator('#detail .dependency-link').count())throw Error('Cross-scope dependency label leaked');
+  await page.getByRole('button',{name:'Details schließen'}).click();
+  await page.locator('[data-scope=team]').click();
+  await page.getByRole('button',{name:'Mindmap',exact:true}).click();
+  if(await page.locator('[data-node="card:p:alpha"]').count())throw Error('Duplicate project master node');
+  const node=page.locator('[data-node="project:Alpha"]');
+  if(await node.locator('text').first().evaluate(el=>getComputedStyle(el).opacity)!=='1')throw Error('Graph labels require hovering');
+  const edge=page.locator('.graph-edge.dependency[data-from="card:t:work"][data-to="card:t:block"]');
+  if(!await edge.count()||!await edge.getAttribute('marker-end'))throw Error('Missing directional dependency arrow');
+  await page.locator('[aria-label="Projekt im Netz finden"]').selectOption('project:Alpha');
+  await page.screenshot({path:path.join(root,'output/graph-dependencies.png')});
+  await page.getByRole('button',{name:'Alle Aufgaben',exact:true}).click();
+  if(await page.locator('.card.working').first().evaluate(el=>getComputedStyle(el,'::before').animationName)!=='none')throw Error('Reduced-motion ignored for working border');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  if(await page.locator('.card.working').first().evaluate(el=>getComputedStyle(el,'::before').animationName)!=='work-orbit')throw Error('Working border does not animate');
+  await page.setViewportSize({width:375,height:812});
+  if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('New controls overflow mobile');
+  await page.screenshot({path:path.join(root,'output/dependencies-mobile.png'),fullPage:true});
+
   if (errors.length) throw Error(errors.join('; '));
-  console.log(JSON.stringify({passed: true, checks: ['private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode'], pageErrors: errors}));
+  console.log(JSON.stringify({passed: true, checks: ['private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope and popup', 'one popup per question', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion'], pageErrors: errors}));
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {
