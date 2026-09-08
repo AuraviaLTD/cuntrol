@@ -235,3 +235,17 @@ source; they are never inferred from VM size or application metrics. Measurement
 are cached independently of card revisions and served only by authenticated
 `GET /api/machines`. The UI polls every 15 seconds while visible; cluster reads run
 at most every 30 seconds. Browser timeouts and stale source timestamps stay visible.
+
+## Scope and status filters
+
+A compact control strip combines Projects/Private with clickable counts for
+attention, in-progress work, waiting tasks and unread updates. Counts follow the
+selected scope plus the current search/project selection. The red scope badges
+continue to show the entire scope's pending attention, even when a filter is active.
+Click a selected status again, or choose **Alle**, to remove the status filter.
+Scope changes retain the selected status. View, scope and status (`filter`) survive
+reloads and browser back/forward in the URL. Answered/Changes have their own fixed
+meaning and clear a status filter when opened; selecting a status there returns
+to the inbox. Explicit inbox status filters show every matching card without the
+usual additional news section. Graphs retain all tasks by default and clearly
+identify an explicitly filtered view.

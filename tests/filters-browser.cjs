@@ -1,0 +1,197 @@
+// Isolated status-filter regression: synthetic cards and intercepted APIs, no live sends.
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawn} = require('node:child_process');
+const root = path.resolve(__dirname, '..');
+const state = fs.mkdtempSync(path.join(os.tmpdir(), 'cuntrol-filters-'));
+const port = Number(process.env.WORKSIGNAL_TEST_PORT || 18995);
+const base = `http://127.0.0.1:${port}`;
+const server = spawn('python3', ['-m', 'worksignal.server', '--config', 'examples/demo.json', '--state', state, '--port', String(port)],
+  {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
+const ready = new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(Error('Server startup timeout')), 10000);
+  server.stdout.once('data', () => {clearTimeout(timer); resolve();});
+  server.once('exit', code => {clearTimeout(timer); reject(Error('Server exited: ' + code));});
+});
+let browser;
+
+(async () => {
+  await ready;
+  browser = await chromium.launch({headless: true, ...(process.env.WORKSIGNAL_CHROME ? {executablePath: process.env.WORKSIGNAL_CHROME} : {})});
+  const page = await browser.newPage({viewport: {width: 1440, height: 1040}});
+  page.setDefaultTimeout(10000);
+  const errors = [], unexpected = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const now = new Date(), revision = 'synthetic-filter-revision';
+  const answer = id => [{id, revision, state: 'delivered', body: 'Synthetic prior answer', receipt: 'Synthetic receipt', at: now.getTime()/1000}];
+  const card = (id, title, fields={}) => ({id, title, revision, kind: 'Execution', project: 'Alpha',
+    status: 'To-Do', visibility: 'team', thread_id: 'synthetic-owner-' + id, needs_owner: false,
+    unread: false, urgency: 'normal', due_at: null, outcome: '', next: '', waiting_on: '',
+    verified_at: now.toISOString(), source: 'Isolated browser fixture', changes: [{summary: 'Synthetic update', at: now.getTime()/1000}],
+    replies: [], actions: [], action_results: [], attachments: [], choices: [], depends_on: [], ...fields});
+  const team = [
+    card('t:needs', 'TEAM NEEDS', {status: 'BLOCKER', needs_owner: true}),
+    card('t:answered', 'TEAM ANSWERED NORMAL', {status: 'BLOCKER', needs_owner: true, replies: answer('answer-normal')}),
+    card('t:due', 'TEAM DUE ANSWERED', {project: 'Beta', urgency: 'critical', due_at: new Date(now.getTime()-86400000).toISOString(), replies: answer('answer-critical')}),
+    card('t:working', 'TEAM WORKING', {status: 'In Progress'}),
+    card('t:working-news', 'TEAM WORKING NEWS', {project: 'Beta', status: 'In Progress', unread: true}),
+    card('t:waiting', 'TEAM WAITING', {status: 'Waiting'}),
+    card('t:waiting-news', 'TEAM WAITING NEWS', {project: 'Beta', status: 'Waiting', unread: true}),
+    card('t:done-news', 'TEAM DONE NEWS', {project: 'Beta', status: 'Done', unread: true}),
+    card('t:todo-news', 'TEAM TODO NEWS', {unread: true}),
+    card('t:quiet', 'TEAM QUIET')
+  ];
+  const privateCards = [
+    card('p:needs', 'PRIVATE NEEDS', {status: 'BLOCKER', needs_owner: true}),
+    card('p:working', 'PRIVATE WORKING', {status: 'In Progress'}),
+    card('p:waiting', 'PRIVATE WAITING', {status: 'Waiting'}),
+    card('p:news', 'PRIVATE DONE NEWS', {status: 'Done', unread: true}),
+    card('p:quiet', 'PRIVATE QUIET')
+  ].map(c => ({...c, project: 'Personal', visibility: 'private'}));
+  const fixture = {cards: [...team, ...privateCards], version: 940001, local_action: null, source_error: null,
+    title: 'Synthetic filter test', demo: true, csrf: 'synthetic-csrf', delivery_enabled: false, pairing_enabled: false};
+  await page.route('**/api/**', route => {
+    const request = route.request(), endpoint = new URL(request.url()).pathname;
+    if (request.method() === 'GET' && endpoint === '/api/snapshot') return route.fulfill({json: fixture});
+    if (request.method() === 'GET' && endpoint === '/api/machines') return route.fulfill({json: {enabled: false, interval_seconds: 30, machines: []}});
+    if (request.method() === 'GET' && endpoint === '/api/events') return route.fulfill({contentType: 'text/event-stream', body: `retry: 60000\n\ndata: ${fixture.version}\n\n`});
+    unexpected.push(request.method() + ' ' + endpoint);
+    return route.fulfill({status: 409, json: {error: 'Unexpected mutation in isolated filter test'}});
+  });
+  await page.goto(base + '/?view=inbox');
+  await page.locator('#workspace').waitFor({state: 'visible'});
+  const chip = value => page.locator(`#metrics button[data-status-filter="${value}"]`);
+  const assertFilter = async (value, view='inbox', scope='team') => {
+    await page.waitForFunction(value => document.querySelector(`#metrics button[data-status-filter="${value}"]`)?.getAttribute('aria-pressed') === 'true', value);
+    assert.equal(await page.locator('#metrics button[aria-pressed="true"]').count(), 1, 'Exactly one status filter must be active');
+    const params = new URL(page.url()).searchParams;
+    assert.equal(params.get('view'), view, 'Selected view missing from URL');
+    assert.equal(params.get('scope'), scope === 'private' ? 'private' : null, 'Selected scope missing from URL');
+    if (value === 'all') assert.ok([null, 'all'].includes(params.get('filter')), 'Cleared filter remains in URL');
+    else assert.equal(params.get('filter'), value, 'Selected status filter missing from URL');
+  };
+  const assertCards = async ids => {
+    const actual = await page.locator('#board .card .open[data-id]').evaluateAll(items => items.map(item => item.dataset.id).sort());
+    assert.deepEqual(actual, [...ids].sort(), 'Visible cards differ from the explicitly selected set');
+  };
+  const assertCounts = async values => {
+    for (const [filter, expected] of Object.entries(values)) {
+      const number = (await chip(filter).innerText()).match(/\d+/);
+      assert.equal(number ? Number(number[0]) : null, expected, `${filter} counter is not based on the full scope/search/project subset`);
+    }
+    for (const [scope, expected] of [['team', 2], ['private', 1]]) {
+      assert.equal(Number(await page.locator(`[data-scope="${scope}"] .scope-count`).innerText()), expected,
+        'Scope attention badges must remain independent of status/search/project filters');
+    }
+  };
+  const navigate = async view => {
+    if (['projects', 'answered', 'changes'].includes(view) && !await page.locator('#more-nav').evaluate(el => el.open)) await page.locator('#more-nav summary').click();
+    await page.locator(`[data-view="${view}"]`).click();
+  };
+  const teamCounts = {attention: 2, working: 2, waiting: 2, unread: 4};
+  const teamMatches = {attention: ['t:needs', 't:due'], working: ['t:working', 't:working-news'],
+    waiting: ['t:waiting', 't:waiting-news'], unread: ['t:working-news', 't:waiting-news', 't:done-news', 't:todo-news']};
+  const normalInbox = [...teamMatches.attention, ...teamMatches.unread];
+  assert.equal(await page.locator('.scope-filter-bar .scope-bar').count(), 1, 'Scope switch is not in the combined bar');
+  assert.equal(await page.locator('.scope-filter-bar #metrics').count(), 1, 'Status counters are not in the combined bar');
+  assert.equal(await page.locator('#metrics button[data-status-filter]').count(), 5);
+  for (const [filter, label] of Object.entries({all: 'Alle', attention: 'Braucht mich', working: 'In Arbeit', waiting: 'Wartet', unread: 'Ungesehen'})) {
+    assert.ok((await chip(filter).innerText()).includes(label), `Status label ${label} missing`);
+  }
+  await assertFilter('all'); await assertCounts(teamCounts); await assertCards(normalInbox);
+  for (const [filter, ids] of Object.entries(teamMatches)) {
+    await chip(filter).click(); await assertFilter(filter); await assertCards(ids); await assertCounts(teamCounts);
+    await chip(filter).click(); await assertFilter('all'); await assertCards(normalInbox);
+  }
+  // Native buttons must work with both keyboard activation keys, including clearing.
+  await chip('working').focus(); await chip('working').press('Space'); await assertFilter('working'); await assertCards(teamMatches.working);
+  await chip('working').focus(); await chip('working').press('Enter'); await assertFilter('all');
+  await chip('waiting').focus(); await chip('waiting').press('Enter'); await assertFilter('waiting');
+  await chip('all').click(); await assertFilter('all'); await assertCards(normalInbox);
+  await chip('working').focus(); fixture.version++; await page.evaluate(() => refresh());
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.statusFilter), 'working', 'Snapshot refresh lost focused status chip');
+  await chip('working').press('Space'); await assertFilter('working'); await assertCards(teamMatches.working);
+  await page.locator('#board .card .open[data-id="t:working"]').click();
+  await page.locator('#reply').fill('Synthetic draft survives status-counter refresh');
+  fixture.version++; await page.evaluate(() => refresh());
+  assert.equal(await page.locator('#reply').inputValue(), 'Synthetic draft survives status-counter refresh', 'Status-counter refresh lost the open draft');
+  await page.locator('#reply').press('Escape'); await chip('all').click(); await assertFilter('all');
+
+  await chip('unread').click();
+  await page.locator('#search').fill('NEWS');
+  await assertCounts({attention: 0, working: 1, waiting: 1, unread: 4}); await assertCards(teamMatches.unread);
+  await page.locator('#project-filter').selectOption('Alpha');
+  await assertCounts({attention: 0, working: 0, waiting: 0, unread: 1}); await assertCards(['t:todo-news']);
+  await page.locator('#search').fill(''); await page.locator('#project-filter').selectOption('');
+  await chip('working').click();
+  await page.locator('[data-scope="private"]').click();
+  await assertFilter('working', 'inbox', 'private'); await assertCounts({attention: 1, working: 1, waiting: 1, unread: 1});
+  await assertCards(['p:working']);
+  await page.reload(); await page.locator('#workspace').waitFor({state: 'visible'});
+  await assertFilter('working', 'inbox', 'private'); await assertCards(['p:working']);
+  await chip('waiting').click(); await assertFilter('waiting', 'inbox', 'private'); await assertCards(['p:waiting']);
+  await page.goBack(); await assertFilter('working', 'inbox', 'private'); await assertCards(['p:working']);
+  await page.goForward(); await assertFilter('waiting', 'inbox', 'private'); await assertCards(['p:waiting']);
+  await page.locator('[data-scope="team"]').click(); await assertFilter('waiting'); await assertCards(teamMatches.waiting);
+  await assertCounts(teamCounts);
+
+  await chip('working').click();
+  for (const [internal, external] of [['kanban', 'kanban'], ['mindmap', 'graph'], ['projects', 'projects'], ['inbox', 'inbox']]) {
+    await navigate(internal); await assertFilter('working', external);
+    if (internal === 'inbox' || internal === 'kanban') await assertCards(teamMatches.working);
+  }
+  await navigate('answered'); await assertFilter('all', 'answered'); await assertCards(['t:answered', 't:due']);
+  await chip('attention').click(); await assertFilter('attention'); await assertCards(teamMatches.attention);
+  await navigate('changes'); await assertFilter('all', 'changes'); await assertCards(teamMatches.unread);
+  await chip('waiting').click(); await assertFilter('waiting'); await assertCards(teamMatches.waiting);
+
+  // The unfiltered graph includes quiet/read work; filtered graphs have independent cameras.
+  await chip('all').click(); await navigate('mindmap'); await assertFilter('all', 'graph');
+  const graphIds = () => page.locator('#board .graph-node.task').evaluateAll(items => items.map(item => item.dataset.node).sort());
+  assert.deepEqual(await graphIds(), team.map(c => 'card:' + c.id).sort(), 'Default graph lost tasks to inbox status logic');
+  await page.locator('[data-graph="in"]').click(); await page.locator('[data-graph="in"]').click();
+  const allCamera = await page.locator('.graph-layer').getAttribute('transform');
+  await chip('working').click(); await assertFilter('working', 'graph');
+  assert.deepEqual(await graphIds(), teamMatches.working.map(id => 'card:' + id).sort());
+  assert.notEqual(await page.locator('.graph-layer').getAttribute('transform'), allCamera, 'Filtered graph reused the unrelated full-graph camera');
+  await chip('working').click(); await assertFilter('all', 'graph');
+  assert.deepEqual(await graphIds(), team.map(c => 'card:' + c.id).sort());
+  assert.equal(await page.locator('.graph-layer').getAttribute('transform'), allCamera, 'Clearing graph status filter lost its prior manual camera');
+  await chip('waiting').click(); await page.reload(); await page.locator('#workspace').waitFor({state: 'visible'});
+  await assertFilter('waiting', 'graph');
+  assert.deepEqual(await graphIds(), teamMatches.waiting.map(id => 'card:' + id).sort());
+
+  await navigate('inbox'); await chip('all').click();
+  const desktop = await page.evaluate(() => ({heading: parseFloat(getComputedStyle(document.querySelector('#view-title')).fontSize),
+    chipHeights: [...document.querySelectorAll('#metrics button[data-status-filter]')].map(el => el.getBoundingClientRect().height)}));
+  assert.ok(desktop.heading <= 24, `Heading still oversized: ${desktop.heading}px`);
+  assert.ok(desktop.chipHeights.every(height => height <= 48), `Status chips still oversized: ${desktop.chipHeights.join(', ')}px`);
+  fs.mkdirSync(path.join(root, 'output'), {recursive: true});
+  await page.locator('.scope-filter-bar').screenshot({path: path.join(root, 'output/filters-compact-bar.png')});
+  await page.screenshot({path: path.join(root, 'output/filters-compact-desktop.png')});
+  await page.setViewportSize({width: 375, height: 812});
+  for (const filter of ['attention', 'working', 'waiting', 'unread', 'all']) {
+    await chip(filter).click(); await assertFilter(filter);
+    assert.ok(await chip(filter).isVisible(), `Mobile filter ${filter} is not visible`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, 'Combined status/scope controls overflow 375px');
+  }
+  await page.locator('[data-scope="private"]').click();
+  await chip('working').click(); await assertFilter('working', 'inbox', 'private'); await assertCards(['p:working']);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, 'Private scope controls overflow 375px');
+  await page.screenshot({path: path.join(root, 'output/filters-compact-mobile.png')});
+  assert.deepEqual(unexpected, [], 'Status navigation called an unexpected API or mutation');
+  assert.deepEqual(errors, [], 'Browser JavaScript errors');
+  console.log(JSON.stringify({passed: true, checks: ['scoped counters and exact inbox filters', 'answered blocker and due-critical distinction',
+    'search/project counters without changing scope badges', 'keyboard activation and clear', 'URL reload/back/forward',
+    'scope and broad-view filter continuity', 'answered/changes navigation reset', 'default full graph and distinct filtered cameras', 'compact desktop and 375px controls']}));
+})().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {
+  await browser?.close();
+  if (server.exitCode === null) {
+    const stopped = new Promise(resolve => server.once('exit', resolve));
+    server.kill('SIGTERM'); await stopped;
+  }
+  fs.rmSync(state, {recursive: true, force: true});
+});
