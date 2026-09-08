@@ -11,6 +11,17 @@ def revision(record):
     return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def receipt_turn(receipt):
+    """Return only the exact acknowledged turn, never infer one from message text."""
+    try:
+        value = json.loads(receipt)
+        result = value.get('reply', {}).get('result', {})
+        turn = result.get('turnId') or result.get('turn', {}).get('id')
+        return turn if isinstance(turn, str) and turn else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 class Store:
     def __init__(self, path):
         self.path = str(path)
@@ -106,6 +117,34 @@ class Store:
             if not r:
                 raise ValueError('Diese Karte existiert nicht mehr.')
             return json.loads(r['body']), r['revision']
+
+    def feedback_turns(self):
+        """Bind feedback to cards using durable acknowledgements, not shared owners.
+
+        Reply history is intentionally not limited to the five visible receipts:
+        a long active turn can keep handling the same earlier instruction.
+        """
+        bindings = {}
+        with self.db() as db:
+            for row in db.execute("SELECT r.card,r.receipt FROM replies r JOIN cards c ON c.id=r.card WHERE r.state='delivered'"):
+                turn = receipt_turn(row['receipt'])
+                if turn:
+                    bindings.setdefault(row['card'], set()).add(turn)
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if {'action_targets', 'action_deliveries', 'action_events'} <= tables:
+                rows = db.execute("SELECT t.card,t.thread,d.receipt,c.body FROM action_targets t "
+                                  "JOIN action_deliveries d ON d.event=t.event AND d.thread=t.thread "
+                                  "JOIN action_events e ON e.id=t.event "
+                                  "JOIN cards c ON c.id=t.card WHERE d.state='delivered' "
+                                  "AND (t.origin=1 OR e.state='completed')")
+                for row in rows:
+                    card = json.loads(row['body'])
+                    if card.get('thread_id') != row['thread'] or card.get('host_id', 'local') != 'local':
+                        continue
+                    turn = receipt_turn(row['receipt'])
+                    if turn:
+                        bindings.setdefault(row['card'], set()).add(turn)
+        return bindings
 
     def mark_seen(self, card_id, expected, viewer='owner'):
         with self.db() as db:

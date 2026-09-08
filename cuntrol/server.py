@@ -19,9 +19,9 @@ from .access import deliver_action_results
 from .action_events import ActionEvents
 from .attachments import attachment_bytes
 from .sources import RecordFieldError, read_records
-from .store import Store
+from .store import Store, receipt_turn
 from .codex_requests import NativeResponses
-from .runtime import RuntimeObserver
+from .runtime import RuntimeObserver, scope_runtime
 from .thread_lifecycle import ThreadLifecycle
 from .telemetry import MachineTelemetry
 from .cluster_metrics import collect_cluster
@@ -34,12 +34,7 @@ def reply_progress(reply, runtime):
     if reply.get('state') != 'delivered':
         return None
     accepted = dict(state='accepted', label='Von Codex angenommen')
-    try:
-        receipt = json.loads(reply.get('receipt', ''))
-        result = receipt.get('reply', {}).get('result', {})
-        turn_id = result.get('turnId') or result.get('turn', {}).get('id')
-    except (ValueError, AttributeError, TypeError):
-        return accepted
+    turn_id = receipt_turn(reply.get('receipt', ''))
     if not turn_id or runtime.get('stale') or turn_id != runtime.get('turn_id'):
         return accepted
     status = runtime.get('turn_status')
@@ -332,6 +327,7 @@ class App:
         cards = self.store.snapshot()
         action_results = self.action_events.snapshot()
         native_responses = self.native_responses.snapshot()
+        feedback_turns = self.store.feedback_turns()
         with self.lock:
             cards = self.thread_lifecycle.project(cards)
             metadata['thread_error'] = self.thread_lifecycle.error
@@ -347,9 +343,9 @@ class App:
             card['action_results'] = action_results.get(card['id'], [])
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
             if self.runtime and not card['archived'] and card.get('host_id', 'local') == 'local':
-                card['codex'] = self.runtime.project([card])[0].get('codex')
+                card['codex'] = scope_runtime(self.runtime.project([card])[0].get('codex'), feedback_turns.get(card['id'], set()))
                 if card['codex']:
-                    for request in card['codex'].get('requests', []):
+                    for request in card['codex'].get('requests', []) + card['codex'].get('owner_requests', []):
                         response = native_responses.get((card.get('thread_id'), str(request['id']), request['revision']))
                         if response:
                             request['response'] = response

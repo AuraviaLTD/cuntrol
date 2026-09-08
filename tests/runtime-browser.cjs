@@ -4,10 +4,10 @@ const {chromium}=require('playwright');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const root=path.resolve(__dirname,'..'),web=path.join(root,'cuntrol/web');
 const now=new Date().toISOString();
-const runtime=(state,fields={})=>({state,stale:false,observed_at:now,last_activity_at:now,turn_id:'synthetic-turn',turn_status:state==='active'?'inProgress':'completed',activity:{kind:'commentary',text:'Synthetische aktuelle Aktivität'},plan:[],requests:[],result:null,error:null,...fields});
+const runtime=(state,fields={})=>({state,stale:false,content_scope:'card',active_for_card:state==='active',observed_at:now,last_activity_at:now,turn_id:'synthetic-turn',turn_status:state==='active'?'inProgress':'completed',activity:{kind:'commentary',text:'Synthetische aktuelle Aktivität'},plan:[],requests:[],owner_requests:[],result:null,error:null,...fields});
 const make=(id,codex,fields={})=>({id,title:'Laufzeit '+id,project:'Runtime fixture',revision:'revision-'+id,thread_id:'owner-'+id,kind:'Execution',status:'In Progress',visibility:'team',needs_owner:false,unread:false,urgency:'normal',due_at:null,archived:false,archived_at:null,outcome:'Veröffentlichter Projektstand bleibt erhalten.',next:'Veröffentlichter nächster Schritt',waiting_on:'',verified_at:now,source:'Synthetic runtime fixture',evidence:'Synthetic evidence',changes:[],replies:[],actions:[],action_results:[],attachments:[],choices:[],depends_on:[],codex,...fields});
-const inputRequest={id:'native-input-one',revision:'a'.repeat(64),kind:'user_input',title:'Synthetische native Rückfrage',details:'Es wird nur die lokale Fixture beantwortet.',questions:[{id:'route',header:'Route',question:'Welcher synthetische Weg soll geprüft werden?',isSecret:false,options:[{label:'Synthetischer Weg A',description:'Erste Testoption'},{label:'Synthetischer Weg B',description:'Zweite Testoption'}]}],choices:[],can_respond:true};
-const approvalRequest={id:'native-approval-one',revision:'b'.repeat(64),kind:'command_approval',title:'Synthetische native Freigabe',details:'printf synthetic-command — kein echter Aufruf',questions:[],choices:[{value:'accept',label:'Einmal erlauben'},{value:'decline',label:'Ablehnen'}],can_respond:true};
+const inputRequest={id:'native-input-one',revision:'a'.repeat(64),request_scope:'card',kind:'user_input',title:'Synthetische native Rückfrage',details:'Es wird nur die lokale Fixture beantwortet.',questions:[{id:'route',header:'Route',question:'Welcher synthetische Weg soll geprüft werden?',isSecret:false,options:[{label:'Synthetischer Weg A',description:'Erste Testoption'},{label:'Synthetischer Weg B',description:'Zweite Testoption'}]}],choices:[],can_respond:true};
+const approvalRequest={id:'native-approval-one',revision:'b'.repeat(64),request_scope:'card',kind:'command_approval',title:'Synthetische native Freigabe',details:'printf synthetic-command — kein echter Aufruf',questions:[],choices:[{value:'accept',label:'Einmal erlauben'},{value:'decline',label:'Ablehnen'}],can_respond:true};
 const shared=runtime('active',{activity:{kind:'tool',text:'Synthetische Browserprüfung läuft'},plan:[{step:'Fixture vorbereiten',status:'completed'},{step:'Laufzeitanzeige prüfen',status:'in_progress'},{step:'Ergebnis prüfen',status:'pending'}]});
 const fixture={cards:[
  make('active',shared,{thread_id:'shared-owner',needs_owner:true}),
@@ -179,7 +179,100 @@ const server=http.createServer(async(request,response)=>{
  assert.equal(await reduced.evaluate(()=>localStorage.getItem('cuntrol-work-motion')),null,'Reduced-motion test unexpectedly inherited a stored switch');
  const reducedSpinner=reduced.locator('.graph-node[data-node="card:active"] .working-spinner'),staticBefore=await reducedSpinner.evaluate(element=>getComputedStyle(element).transform);await reduced.waitForTimeout(180);
  assert.equal(await reducedSpinner.evaluate(element=>getComputedStyle(element).transform),staticBefore,'Automatic reduced motion still rotates a runtime spinner');await reduced.close();
+
+ // One owner can work on several cards; only an exact card-to-turn binding attributes content.
+ const ownerId='synthetic-stripe-order-mail-owner',boundTurn='synthetic-order-mail-turn';
+ const attributedText='Synthetische bestätigte Rückmeldung zum gebundenen Order-und-Mail-Turn';
+ const attributionRequest={...inputRequest,id:'attributed-order-mail-request',revision:'d'.repeat(64),title:'Rückfrage zum gebundenen Auftrag',details:'Diese Testfrage gehört zum Order-und-Mail-Turn.'};
+ const ownerRequest={...attributionRequest,request_scope:'owner'};
+ const boundContent=runtime('waiting_input',{turn_id:boundTurn,title:'Gemeinsame synthetische Codex-Aufgabe',activity:{kind:'commentary',text:attributedText},plan:[{step:'Gebundenen Order-und-Mail-Schritt prüfen',status:'completed'}],requests:[attributionRequest],result:{text:attributedText,files:[]}});
+ const ownerContent={...structuredClone(boundContent),content_scope:'owner',active_for_card:false,requests:[],owner_requests:[ownerRequest],error:{message:'Fremder synthetischer Orderfehler',will_retry:false}};
+ fixture.cards=[
+  make('attribution:stripe',ownerContent,{thread_id:ownerId,project:'Attribution fixture',title:'Stripe ohne Turn-Zuordnung',outcome:'Veröffentlichte Stripe-Projektmeldung bleibt die maßgebliche Karteninformation.'}),
+  make('attribution:order',structuredClone(boundContent),{thread_id:ownerId,project:'Attribution fixture',title:'Order mit exakter Turn-Zuordnung',outcome:'Veröffentlichte Order-Projektmeldung bleibt zuerst sichtbar.'}),
+  make('attribution:mail',structuredClone(boundContent),{thread_id:ownerId,project:'Attribution fixture',title:'Mail mit derselben exakten Turn-Zuordnung',outcome:'Veröffentlichte Mail-Projektmeldung bleibt zuerst sichtbar.'})
+ ];await publish();
+ assert.equal(await page.locator('#nav-count').innerText(),'1','An unrelated owner question inflated the deduplicated inbox count');
+ assert.equal(await page.locator('[data-status-filter="attention"] b').innerText(),'1');
+ assert.equal(await page.locator('[data-status-filter="waiting"] b').innerText(),'2','Unbound owner state classified Stripe as a waiting card');
+ assert.equal(await page.locator('[data-status-filter="working"] b').innerText(),'0');
+ assert.equal(await graph('attribution:stripe').getAttribute('data-symbol'),'task','An owner-only request became Stripe’s card question symbol');
+ const expectNeutralOwnerGraph=async verb=>{
+  for(const [surface,text] of [['tooltip',await graph('attribution:stripe').locator(':scope > title').textContent()],['aria-label',await graph('attribution:stripe').getAttribute('aria-label')]]){
+   assert.ok(text.includes('Gemeinsame synthetische Codex-Aufgabe '+verb),'Graph '+surface+' omits the neutral owner status');
+   assert.equal(/Codex hat eine Rückfrage|Codex wartet auf Freigabe/.test(text),false,'Graph '+surface+' attributes an owner-only request to Stripe');
+  }
+ };
+ await expectNeutralOwnerGraph('wartet');
+ for(const id of ['attribution:order','attribution:mail'])assert.equal(await graph(id).getAttribute('data-symbol'),'question');
+ for(const id of ['attribution:stripe','attribution:order','attribution:mail'])assert.equal(await graph(id).locator('.working-spinner').count(),0);
+ await page.locator('[data-view="inbox"]').click();
+ assert.equal(await card('attribution:stripe').count(),0,'Für mich contains a Stripe card only because its owner has another question');
+ assert.equal(await card('attribution:order').count()+await card('attribution:mail').count(),1,'The exact-bound shared native question is missing or duplicated in Für mich');
+ await page.locator('[data-view="kanban"]').click();
+ assert.equal(await card('attribution:stripe').evaluate(element=>element.classList.contains('needs')),false);
+ assert.equal(await card('attribution:stripe').locator('.codex-status').count(),1,'Unbound card lost its compact owner status');
+ assert.equal(await card('attribution:stripe').locator('.working-spinner').count(),0);
+ await page.locator('[data-view="mindmap"]').click();await open('attribution:stripe');
+ const expectPrimaryPublished=async()=>{
+  await hasText(page.locator('#detail .detail-summary'),item(await page.evaluate(()=>selected)).outcome);
+  assert.equal(await page.evaluate(()=>Boolean(document.querySelector('#detail .detail-summary').compareDocumentPosition(document.querySelector('#detail .codex-runtime'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'Runtime content precedes the card’s primary published message');
+ };
+ const expectNoOwnerContent=async()=>{
+  for(const selector of ['.codex-result','.codex-activity','.codex-plan','.codex-error'])assert.equal(await page.locator('#detail '+selector).count(),0,'Unbound owner content leaked onto Stripe: '+selector);
+  const text=await page.locator('#detail').innerText();
+  for(const foreign of [attributedText,'Gebundenen Order-und-Mail-Schritt prüfen','Fremder synthetischer Orderfehler'])assert.equal(text.includes(foreign),false,'Unrelated content is visible on Stripe: '+foreign);
+ };
+ await expectPrimaryPublished();await expectNoOwnerContent();
+ const ownerDetails=page.locator('#detail details.codex-owner-requests[data-detail-section="owner-requests"]');
+ assert.equal(await ownerDetails.count(),1);assert.equal(await ownerDetails.evaluate(details=>details.open),false,'Owner-only prompts opened as primary card content');
+ await hasText(ownerDetails.locator('summary'),'Weitere Rückfragen der zuständigen Codex-Aufgabe');
+ const ownerForm=ownerDetails.locator('.codex-request[data-request-id="attributed-order-mail-request"]');
+ assert.equal(await ownerForm.isVisible(),false);assert.equal(await page.locator('[data-detail-block="codex-requests"] .codex-request').count(),0,'Unbound owner request entered the card request region');
+ await page.locator('#detail').evaluate(dialog=>dialog.scrollTop=0);await page.locator('#detail').screenshot({path:path.join(root,'output/runtime-attribution-owner.png')});
+ await ownerDetails.locator('summary').click();await hasText(ownerDetails,'Nicht dieser Karte zugeordnet');
+ assert.equal(await ownerForm.isVisible(),true,'Owner-only question is no longer reachable');
+ assert.equal(await ownerForm.locator('[type="submit"]').isEnabled(),true,'Reachable owner-only question cannot be answered explicitly');
+ const ownerDraft='Ungesendete Antwort auf die weitere Owner-Rückfrage';await ownerForm.locator('textarea').fill(ownerDraft);
+ await ownerForm.locator('textarea').evaluate(element=>{element.focus();element.setSelectionRange(3,19,'backward');window.__attributionOwnerAnswer=element;});
+ // The compatibility shape must keep the same secondary form, draft and expansion.
+ item('attribution:stripe').codex.requests=[ownerRequest];item('attribution:stripe').codex.owner_requests=[];await publish();
+ assert.equal(await ownerDetails.evaluate(details=>details.open),true);
+ assert.deepEqual(await ownerForm.locator('textarea').evaluate(element=>({same:element===window.__attributionOwnerAnswer,value:element.value,focused:element===document.activeElement,start:element.selectionStart,end:element.selectionEnd,direction:element.selectionDirection})),{same:true,value:ownerDraft,focused:true,start:3,end:19,direction:'backward'});
+ await expectNoOwnerContent();assert.equal(await page.locator('#nav-count').innerText(),'1');assert.equal(posts.length,2,'Showing or refreshing an owner-only request submitted it');await close();
+ for(const id of ['attribution:order','attribution:mail']){
+  await open(id);await expectPrimaryPublished();
+  await hasText(page.locator('#detail .codex-runtime'),'Rückmeldung zu dieser Karte');
+  assert.equal(await page.locator('#detail .codex-result h4').innerText(),'Codex-Antwort auf die zugeordnete Anweisung');
+  await hasText(page.locator('#detail .codex-result'),attributedText);
+  assert.equal((await page.locator('#detail').innerText()).split(attributedText).length-1,1,'Identical bound activity and result are shown twice');
+  assert.equal(await page.locator('[data-detail-block="codex-requests"] .codex-request[data-request-id="attributed-order-mail-request"]').isVisible(),true,'Exact turn-bound request is not in its card’s primary request region');
+  assert.equal(await page.locator('details.codex-owner-requests .codex-request').count(),0,'Bound request was demoted to owner-only content');
+  if(id==='attribution:order'){await page.locator('#detail').evaluate(dialog=>dialog.scrollTop=0);await page.locator('#detail').screenshot({path:path.join(root,'output/runtime-attribution-bound.png')});}
+  await close();
+ }
+ // A later owner turn must not reactivate cards whose previous bound result remains valid.
+ for(const id of ['attribution:stripe','attribution:order','attribution:mail'])Object.assign(item(id).codex,{state:'active',turn_id:'synthetic-unrelated-new-owner-turn',active_for_card:false,requests:[],owner_requests:[],turn_status:'inProgress'});
+ await publish();
+ assert.equal(await page.locator('#nav-count').innerText(),'0');assert.equal(await page.locator('[data-status-filter="working"] b').innerText(),'0','Unrelated active owner turn counts as active card work');
+ assert.equal(await page.locator('[data-status-filter="waiting"] b').innerText(),'0');
+ await expectNeutralOwnerGraph('arbeitet');
+ for(const id of ['attribution:stripe','attribution:order','attribution:mail']){
+  assert.equal(await graph(id).locator('.working-spinner').count(),0,'Unrelated owner turn reactivated a card spinner');
+  assert.equal(await graph(id).evaluate(element=>element.classList.contains('working')),false);
+ }
+ await page.locator('[data-view="kanban"]').click();
+ for(const id of ['attribution:stripe','attribution:order','attribution:mail']){
+  assert.equal(await card(id).locator('.working-spinner').count(),0,'Unrelated owner work leaked into a card spinner');
+  assert.equal(await card(id).evaluate(element=>element.classList.contains('working')),false);
+ }
+ await page.locator('[data-view="mindmap"]').click();
+ await open('attribution:order');await expectPrimaryPublished();await hasText(page.locator('#detail .codex-result'),attributedText);
+ assert.equal(await page.locator('#detail-status .working-spinner').count(),0);assert.equal(await page.locator('#detail .codex-status').getAttribute('data-codex-state'),'active','Unrelated owner state itself was discarded');
+ assert.equal((await page.locator('#detail').innerText()).split(attributedText).length-1,1);await close();
+ await open('attribution:stripe');await expectNoOwnerContent();assert.equal(await page.locator('#detail-status .working-spinner').count(),0);await close();
+ await unchangedPublished();
  assert.deepEqual(unexpected,[],'Runtime rendering issued an unexpected API request');assert.deepEqual(errors,[],'Browser JavaScript errors');
  assert.equal(posts.length,2,'Only the two explicit synthetic native responses may POST');
- console.log(JSON.stringify({passed:true,checks:['runtime state controls spinner independently of published status','shared owner runtime propagation without inferred completion','semantic graph symbols and centered rotating rings','open detail runtime sections preserve main draft/focus/camera','native drafts survive SSE and mobile layout','native input/approval exact schema and duplicate-send protection','stale native requests remain disabled','accepted receipt remains distinct from runtime completion','automatic reduced-motion follows system preference'],snapshotReads,nativePosts:posts.length,pageErrors:errors}));
+ console.log(JSON.stringify({passed:true,checks:['runtime state controls spinner independently of published status','explicit card-bound runtime propagation without inferred completion','semantic graph symbols and centered rotating rings','open detail runtime sections preserve main draft/focus/camera','native drafts survive SSE and mobile layout','native input/approval exact schema and duplicate-send protection','stale native requests remain disabled','accepted receipt remains distinct from runtime completion','automatic reduced-motion follows system preference','shared owner does not attribute foreign content, prompts or counts','neutral owner wording in graph tooltip and aria-label','collapsed owner requests remain reachable and retain drafts','exact-bound result shown once after primary published message','previous bound result survives an unrelated active owner turn without spinner'],snapshotReads,nativePosts:posts.length,pageErrors:errors}));
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{releaseNative?.();await browser?.close();for(const response of streams)response.end();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});

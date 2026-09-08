@@ -21,6 +21,7 @@ REQUEST_REVISION = 'a' * 64
 
 def native_request(private=False):
     return dict(id='approval-1', revision=REQUEST_REVISION, kind='command_approval',
+                turn_id='synthetic-private-turn' if private else 'synthetic-turn',
                 title='Private native question' if private else 'Run a synthetic check',
                 details='PRIVATE-RUNTIME-DETAIL' if private else 'Synthetic command', questions=[],
                 choices=[dict(value='accept', label='Erlauben'), dict(value='decline', label='Ablehnen')],
@@ -50,7 +51,7 @@ class RuntimeIntegrationTests(unittest.TestCase):
             db.executemany('INSERT INTO threads VALUES(?,0,NULL)', [(OWNER,), (PRIVATE_OWNER,)])
         self.states = {
             owner: dict(state='waiting_input', label='Rückfrage', stale=False, requests=[native_request(private)],
-                        observed_at=12345, active_turn_id='synthetic-turn')
+                        observed_at=12345, turn_id='synthetic-private-turn' if private else 'synthetic-turn')
             for owner, private in ((OWNER, False), (PRIVATE_OWNER, True))}
         self.desktop = Mock()
         self.desktop.respond.return_value = {'confirmed': True}
@@ -101,13 +102,50 @@ class RuntimeIntegrationTests(unittest.TestCase):
         with self.app.store.db() as db:
             return [dict(row) for row in db.execute('SELECT id,card,thread,request,revision,state FROM codex_responses')]
 
+    def add_card(self, card_id, title, owner=OWNER):
+        record = dict(self.records['team-main'], id=card_id, title=title, thread_id=owner)
+        path = self.root / 'team' / (card_id + '.json')
+        path.write_text(json.dumps(record))
+        self.records[card_id], self.paths[card_id] = record, path
+        self.app.refresh()
+
+    def record_reply(self, card_id, turn_id, state='delivered'):
+        _, revision = self.app.store.get(card_id)
+        reply_id = str(uuid.uuid4())
+        self.app.store.begin_reply(reply_id, card_id, revision, 'Synthetic instruction ' + reply_id)
+        self.app.store.finish_reply(reply_id, state, json.dumps({'reply': {'result': {'turnId': turn_id}}}))
+        return reply_id
+
+    def record_action(self, card_id, turn_id):
+        card, revision = self.app.store.get(card_id)
+        event_id = str(uuid.uuid4())
+        self.app.action_events.begin(event_id, card, revision, dict(id='unlock', kind='unlock_bitwarden', label='Unlock'),
+                                     [(card, revision, True)])
+        self.app.action_events.finish(event_id, 'completed', 'Synthetic access confirmed')
+        self.assertTrue(self.app.action_events.claim(event_id, card['thread_id']))
+        self.app.action_events.delivered(event_id, card['thread_id'], 'delivered',
+                                        json.dumps({'reply': {'result': {'turn': {'id': turn_id}}}}))
+        return event_id
+
+    def owner_view(self, turn_id='shared-turn', previous_result_turn=None):
+        return dict(state='waiting_input', stale=False, observed_at=12345, turn_id=turn_id, turn_status='in_progress',
+                    activity=dict(kind='commentary', text='ORDER-COMMERCE-ACTIVITY', turn_id=turn_id),
+                    plan=[dict(step='ORDER-COMMERCE-PLAN', status='in_progress')], plan_turn_id=turn_id,
+                    result=dict(text='ORDER-COMMERCE-RESULT', files=[], turn_id=previous_result_turn or turn_id),
+                    error=dict(message='ORDER-COMMERCE-ERROR', turn_id=turn_id),
+                    requests=[dict(native_request(), turn_id=turn_id)])
+
+    def set_owner_view(self, view, owner=OWNER):
+        with self.runtime._lock:
+            self.runtime._views[owner] = view
+
     def test_runtime_is_mapped_to_exact_owner_without_rewriting_source_status(self):
         before = self.app.store.snapshot()
         snapshot = self.app.snapshot()['cards']
         public = [c for c in snapshot if c['visibility'] == 'team']
         private = next(c for c in snapshot if c['visibility'] == 'private')
-        self.assertTrue(all(c['codex']['requests'][0]['title'] == 'Run a synthetic check' for c in public))
-        self.assertEqual('Private native question', private['codex']['requests'][0]['title'])
+        self.assertTrue(all(c['codex']['owner_requests'][0]['title'] == 'Run a synthetic check' for c in public))
+        self.assertEqual('Private native question', private['codex']['owner_requests'][0]['title'])
         self.assertNotIn('PRIVATE-RUNTIME-DETAIL', json.dumps(public))
         self.assertTrue(all(c['status'] == 'Waiting' for c in snapshot))
         self.assertEqual(before, self.app.store.snapshot())
@@ -137,7 +175,7 @@ class RuntimeIntegrationTests(unittest.TestCase):
         self.assertTrue(public['codex']['private_details'])
         self.assertNotIn('requests', public['codex'])
         self.assertNotIn('PRIVATE-RUNTIME-DETAIL', json.dumps(public))
-        self.assertEqual('Private native question', self.card('private-card')['codex']['requests'][0]['title'])
+        self.assertEqual('Private native question', self.card('private-card')['codex']['owner_requests'][0]['title'])
         private = self.card('private-card')
         self.app.store.set_archived(private['id'], private['revision'], True)
         self.app.refresh()
@@ -184,6 +222,7 @@ class RuntimeIntegrationTests(unittest.TestCase):
         self.assertEqual([], self.ledger())
 
     def test_same_native_response_across_sibling_cards_is_delivered_once(self):
+        self.record_reply('team-main', 'synthetic-turn')
         before = self.app.store.snapshot()
         body = self.payload()
         code, accepted = self.post(body)
@@ -199,11 +238,11 @@ class RuntimeIntegrationTests(unittest.TestCase):
         for card_id in ('team-main', 'team-sibling'):
             current = self.card(card_id)
             self.assertEqual('Waiting', current['status'])
-            request = current['codex']['requests'][0]
+            request = current['codex']['requests' if card_id == 'team-main' else 'owner_requests'][0]
             self.assertEqual('delivered', request['response']['state'])
             self.assertFalse(request['can_respond'])
             self.assertNotIn('answer', request['response'])
-        other = self.card('private-card')['codex']['requests'][0]
+        other = self.card('private-card')['codex']['owner_requests'][0]
         self.assertNotIn('response', other)
         self.assertTrue(other['can_respond'])
         self.desktop.send.assert_not_called()
@@ -225,14 +264,14 @@ class RuntimeIntegrationTests(unittest.TestCase):
         self.assertEqual('unknown', self.post(self.payload('team-sibling'))[1]['state'])
         self.desktop.respond.assert_called_once()
         self.assertEqual('unknown', self.ledger()[0]['state'])
-        self.assertFalse(self.card()['codex']['requests'][0]['can_respond'])
+        self.assertFalse(self.card()['codex']['owner_requests'][0]['can_respond'])
         self.assertEqual('Waiting', self.card()['status'])
 
     def test_confirmed_pre_dispatch_block_can_retry_without_an_extra_ledger_entry(self):
         self.desktop.respond.side_effect = DeliveryError('Synthetic task not loaded')
         body = self.payload()
         self.assertEqual('blocked', self.post(body)[1]['state'])
-        self.assertTrue(self.card()['codex']['requests'][0]['can_respond'])
+        self.assertTrue(self.card()['codex']['owner_requests'][0]['can_respond'])
         self.desktop.respond.side_effect = None
         self.assertEqual('delivered', self.post(self.payload('team-sibling'))[1]['state'])
         self.assertEqual(2, self.desktop.respond.call_count)
@@ -262,6 +301,110 @@ class RuntimeIntegrationTests(unittest.TestCase):
         self.assertEqual('delivered', self.post(corrected)[1]['state'])
         self.assertEqual(2, self.desktop.respond.call_count)
         self.assertEqual(409, self.post(original)[0])
+
+    def test_shared_owner_does_not_put_order_or_mail_content_on_unrelated_stripe_card(self):
+        for card_id, title in (('stripe', 'Stripe-Einrichtung'), ('order', 'Bestellung prüfen'), ('mail', 'Mail bearbeiten')):
+            self.add_card(card_id, title)
+        self.record_reply('order', 'shared-turn')
+        self.record_action('mail', 'shared-turn')
+        self.set_owner_view(self.owner_view())
+        before = self.app.store.snapshot()
+        bindings = self.app.store.feedback_turns()
+        self.assertEqual({'shared-turn'}, bindings['order'])
+        self.assertEqual({'shared-turn'}, bindings['mail'])
+        self.assertFalse(bindings.get('stripe'))
+        stripe = self.card('stripe')['codex']
+        self.assertEqual('waiting_input', stripe['state'])
+        self.assertEqual('shared-turn', stripe['turn_id'])
+        self.assertEqual(12345, stripe['observed_at'])
+        self.assertFalse(stripe['active_for_card'])
+        self.assertNotIn('ORDER-COMMERCE-', json.dumps(stripe))
+        self.assertFalse(stripe.get('activity'))
+        self.assertFalse(stripe.get('plan'))
+        self.assertFalse(stripe.get('result'))
+        self.assertFalse(stripe.get('error'))
+        self.assertFalse(stripe.get('requests'))
+        self.assertEqual(1, len(stripe['owner_requests']))
+        for card_id in ('order', 'mail'):
+            runtime = self.card(card_id)['codex']
+            self.assertEqual('card', runtime['content_scope'])
+            self.assertTrue(runtime['active_for_card'])
+            self.assertEqual('ORDER-COMMERCE-ACTIVITY', runtime['activity']['text'])
+            self.assertEqual('ORDER-COMMERCE-RESULT', runtime['result']['text'])
+            self.assertEqual('ORDER-COMMERCE-PLAN', runtime['plan'][0]['step'])
+            self.assertEqual('ORDER-COMMERCE-ERROR', runtime['error']['message'])
+            self.assertEqual(1, len(runtime['requests']))
+            self.assertFalse(runtime.get('owner_requests'))
+        self.assertEqual(before, self.app.store.snapshot())
+        self.desktop.send.assert_not_called()
+        self.desktop.respond.assert_not_called()
+
+    def test_previous_result_uses_its_own_binding_instead_of_the_new_turn(self):
+        self.record_reply('team-main', 'new-turn')
+        self.record_reply('team-sibling', 'old-turn')
+        self.set_owner_view(self.owner_view('new-turn', previous_result_turn='old-turn'))
+        current = self.card()['codex']
+        previous = self.card('team-sibling')['codex']
+        self.assertTrue(current['active_for_card'])
+        self.assertEqual('new-turn', current['activity']['turn_id'])
+        self.assertFalse(current.get('result'))
+        self.assertFalse(previous['active_for_card'])
+        self.assertFalse(previous.get('activity'))
+        self.assertFalse(previous.get('plan'))
+        self.assertEqual('old-turn', previous['result']['turn_id'])
+
+    def test_unconfirmed_delivery_never_binds_runtime_content(self):
+        for state in ('unknown', 'blocked', 'queued', 'sending'):
+            with self.subTest(state=state):
+                self.record_reply('team-main', 'shared-turn', state=state)
+                self.set_owner_view(self.owner_view())
+                self.assertFalse(self.app.store.feedback_turns().get('team-main'))
+                self.assertNotIn('ORDER-COMMERCE-', json.dumps(self.card()['codex']))
+
+    def test_action_binding_is_invalidated_when_the_card_owner_changes(self):
+        self.record_action('team-main', 'shared-turn')
+        self.assertEqual({'shared-turn'}, self.app.store.feedback_turns()['team-main'])
+        self.records['team-main']['thread_id'] = PRIVATE_OWNER
+        self.paths['team-main'].write_text(json.dumps(self.records['team-main']))
+        self.app.refresh()
+        self.assertFalse(self.app.store.feedback_turns().get('team-main'))
+
+    def test_failed_or_unknown_action_feedback_binds_only_the_origin_card(self):
+        origin, origin_revision = self.app.store.get('team-main')
+        dependent, dependent_revision = self.app.store.get('team-sibling')
+        for state in ('failed', 'unknown', 'completed'):
+            with self.subTest(state=state):
+                event_id = str(uuid.uuid4())
+                turn_id = 'action-' + state
+                self.app.action_events.begin(event_id, origin, origin_revision,
+                                             dict(id='unlock', kind='unlock_bitwarden', label='Unlock'),
+                                             [(origin, origin_revision, True), (dependent, dependent_revision, False)])
+                self.app.action_events.finish(event_id, state, 'Synthetic action result')
+                self.assertTrue(self.app.action_events.claim(event_id, OWNER))
+                self.app.action_events.delivered(event_id, OWNER, 'delivered',
+                                                json.dumps({'reply': {'result': {'turnId': turn_id}}}))
+                bindings = self.app.store.feedback_turns()
+                self.assertIn(turn_id, bindings.get('team-main', set()))
+                self.assertEqual(state == 'completed', turn_id in bindings.get('team-sibling', set()))
+                self.set_owner_view(self.owner_view(turn_id))
+                self.assertEqual('ORDER-COMMERCE-RESULT', self.card()['codex']['result']['text'])
+                sibling_runtime = self.card('team-sibling')['codex']
+                if state == 'completed':
+                    self.assertEqual('ORDER-COMMERCE-RESULT', sibling_runtime['result']['text'])
+                else:
+                    self.assertNotIn('ORDER-COMMERCE-', json.dumps(sibling_runtime))
+        self.desktop.send.assert_not_called()
+
+    def test_confirmed_turn_binding_survives_the_last_five_replies_display_limit(self):
+        original_id = self.record_reply('team-main', 'shared-turn')
+        for number in range(6):
+            self.record_reply('team-main', 'unconfirmed-turn-' + str(number), state='unknown')
+        self.set_owner_view(self.owner_view())
+        card = self.card()
+        self.assertEqual(5, len(card['replies']))
+        self.assertNotIn(original_id, {reply['id'] for reply in card['replies']})
+        self.assertEqual({'shared-turn'}, self.app.store.feedback_turns()['team-main'])
+        self.assertEqual('ORDER-COMMERCE-RESULT', card['codex']['result']['text'])
 
 
 if __name__ == '__main__':

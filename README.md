@@ -288,17 +288,24 @@ this does not label the failed original send as successful.
 Configured, referenced local owners are observed through one read-only Desktop IPC
 connection. The bounded observer applies owner-validated snapshots and versioned
 patches, reconnects after interruptions, and marks unavailable evidence stale.
-It adds execution state, open native questions/approvals, plan steps, recent public
-activity, final responses, file references and reported errors to the existing
-cards. It neither persists conversation history nor starts a model or a second
-owner. Mixed private/team owner details remain confined to the private cards.
+It adds execution state and confirmed card feedback to the existing cards. It
+neither persists conversation history nor starts a model or a second owner.
+Mixed private/team owner details remain confined to the private cards.
 
-The runtime badge and working indicator describe the responsible Codex task, which
-can own multiple cards. They never turn project checkpoints into completed work.
-The graph uses semantic symbols with a legend; actual running owners get a centered
-animated indicator. When live data is present, the working filter uses that data.
-Reply progress is correlated with its exact acknowledged turn; unrelated later
-activity is not treated as processing that reply.
+One Codex task can own several unrelated cards. Activity, plans, final responses,
+file references and errors therefore retain their originating turn ID and appear
+on a card only when a delivered reply or immediate-action receipt binds that exact
+turn to the card. Older results keep their own turn ID. Shared ownership or similar
+wording never establishes this association. Identical activity and result text is
+shown once. The published card remains the primary description of its work.
+
+Unbound task state appears as a compact owner status. Unbound native questions are
+available separately under the responsible task's questions and do not mark the
+card as requiring attention. The graph uses semantic symbols with a legend; the
+working filter and animated indicator require a current, confirmed card-bound
+turn when live data is available. Neither owner activity nor a finished turn turns
+a project checkpoint into completed work. Reply progress likewise follows its
+exact acknowledged turn.
 
 `POST /api/codex-request` answers a native question or approval using its exact ID
 and revision, along with the current card revision and a client UUID. The adapter

@@ -160,7 +160,7 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   const textBox=text.getBBox();
   const labelHit=element('rect',{x:textBox.x-4,y:textBox.y-3,width:textBox.width+8,height:textBox.height+6,rx:4,class:'graph-label-hit'},n.el);n.el.insertBefore(labelHit,text);
   const status=n.card?({'BLOCKER':'Blockiert','Waiting':'Wartet','In Progress':'In Arbeit','Done':'Erledigt','To-Do':'Als Nächstes'}[n.card.status]||''):'';
-  const runtimeLabel=runtimeLabels[runtimeState(n.card)]||'',description=n.label+' · '+symbolLabels[symbol]+(status?' · Projektstand: '+status:'')+(runtimeLabel?' · '+runtimeLabel:'')+(n.card&&isDueCritical(n.card)?' · Heute kritisch':n.card?.urgency==='critical'?' · Kritisch':n.card?.urgency==='urgent'?' · Dringend':'');
+  const runtimeText=runtimeLabel(n.card),description=n.label+' · '+symbolLabels[symbol]+(status?' · Projektstand: '+status:'')+(runtimeText?' · '+runtimeText:'')+(n.card&&isDueCritical(n.card)?' · Heute kritisch':n.card?.urgency==='critical'?' · Kritisch':n.card?.urgency==='urgent'?' · Dringend':'');
   const title=element('title',{},n.el);title.textContent=description+(n.card?.waiting_on?' — '+n.card.waiting_on:'');
   n.el.setAttribute('aria-label',description);
   const box=n.el.getBBox(),boxLeft=Math.floor(box.x)-5,boxTop=Math.floor(box.y)-5;

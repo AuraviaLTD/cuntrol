@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from cuntrol.desktop import Desktop, DeliveryError
 from cuntrol.runtime import (RuntimeObserver, normalize_request, request_revision, response_parameters,
-                             project_state, compact_state, apply_patches)
+                             project_state, scope_runtime, compact_state, apply_patches)
 
 
 def user_request():
@@ -38,7 +38,9 @@ class ProjectionTests(unittest.TestCase):
         active = project_state(source, 100)
         self.assertEqual('active', active['state']); self.assertIsNone(active['result'])
         self.assertEqual('commentary', active['activity']['kind'])
+        self.assertEqual('turn-1', active['activity']['turn_id'])
         self.assertEqual([dict(step='Prüfen', status='in_progress')], active['plan'])
+        self.assertEqual('turn-1', active['plan_turn_id'])
         self.assertEqual(dict(total=dict(totalTokens=123)), active['usage'])
         source['requests'] = [user_request()]
         self.assertEqual('waiting_input', project_state(source)['state'])
@@ -49,9 +51,11 @@ class ProjectionTests(unittest.TestCase):
         source['turns'][0].update(status='completed', items=[dict(type='agentMessage', text='Ergebnis [Datei](/tmp/result.csv)')])
         done = project_state(source)
         self.assertEqual('idle', done['state']);self.assertEqual('/tmp/result.csv', done['result']['files'][0]['path'])
+        self.assertEqual('turn-1', done['result']['turn_id']);self.assertIsNone(done['activity'])
         source['turns'][0].update(status='failed', error=dict(message='Befehl fehlgeschlagen'))
         self.assertEqual('failed', project_state(source)['state'])
         self.assertFalse(project_state(source)['error']['will_retry'])
+        self.assertEqual('turn-1', project_state(source)['error']['turn_id'])
 
     def test_canonical_history_is_used_when_turns_array_is_empty(self):
         source = state();latest = source['turns'].pop()
@@ -62,6 +66,7 @@ class ProjectionTests(unittest.TestCase):
     def test_pending_native_request_is_bounded_and_has_stable_revision(self):
         source = user_request();normalized = normalize_request(source)
         self.assertTrue(normalized['can_respond']);self.assertEqual('17', normalized['id'])
+        self.assertEqual('turn-1', normalized['turn_id'])
         self.assertEqual(normalized['revision'], request_revision(copy.deepcopy(source)))
         method, params = response_parameters(source, {'answers':{'choice':['Blau']}}, normalized['revision'])
         self.assertEqual('thread-follower-submit-user-input', method)
@@ -115,6 +120,69 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual('Ich prüfe den Zustand.',project_state(compact)['activity']['text'])
         apply_patches(compact, [dict(op='replace', path=['turns', 0, 'items', 3, 'summary', 0], value='discard me')])
         self.assertNotIn('discard me', json.dumps(compact))
+
+
+class RuntimeScopeTests(unittest.TestCase):
+    def test_shared_owner_content_requires_exact_binding_for_each_card(self):
+        source = state(); source['requests'] = [user_request()]
+        source['turns'][0]['items'].append(dict(type='error', message='Owner error'))
+        raw = project_state(source); before = copy.deepcopy(raw)
+        related = scope_runtime(raw, {'turn-1'})
+        unrelated = scope_runtime(raw, {'another-turn'})
+        self.assertEqual('card', related['content_scope']); self.assertTrue(related['active_for_card'])
+        self.assertIsNotNone(related['activity']); self.assertTrue(related['plan']); self.assertIsNotNone(related['error'])
+        self.assertEqual(1, len(related['requests'])); self.assertEqual([], related['owner_requests'])
+        self.assertEqual('owner', unrelated['content_scope']); self.assertFalse(unrelated['active_for_card'])
+        for key in ('activity', 'result', 'error'): self.assertIsNone(unrelated[key])
+        self.assertEqual([], unrelated['plan']); self.assertIsNone(unrelated['plan_turn_id'])
+        self.assertEqual([], unrelated['requests']); self.assertEqual(1, len(unrelated['owner_requests']))
+        for key in ('state', 'turn_id', 'turn_status', 'observed_at', 'last_activity_at'):
+            self.assertEqual(raw[key], unrelated[key])
+        related['requests'][0]['questions'][0]['question'] = 'Local edit'
+        self.assertEqual(before, raw)
+
+    def test_previous_turn_fallback_keeps_its_own_provenance_and_cannot_leak(self):
+        source = state()
+        source['turns'].insert(0, dict(turnId='older-turn', status='completed', items=[dict(type='agentMessage', text='Different task result')]))
+        raw = project_state(source)
+        self.assertEqual('older-turn', raw['result']['turn_id'])
+        current = scope_runtime(raw, {'turn-1'})
+        self.assertIsNone(current['result']); self.assertIsNotNone(current['activity']); self.assertTrue(current['active_for_card'])
+        previous = scope_runtime(raw, {'older-turn'})
+        self.assertEqual('Different task result', previous['result']['text'])
+        self.assertIsNone(previous['activity']); self.assertFalse(previous['active_for_card'])
+
+    def test_missing_provenance_never_inherits_current_turn_and_requests_stay_owner_scoped(self):
+        raw = project_state(state())
+        raw['activity'].pop('turn_id'); raw['plan_turn_id'] = None
+        raw['result'] = dict(text='Unattributed result', files=[])
+        request = user_request(); request['params'].pop('turnId')
+        raw['requests'] = [normalize_request(request)]
+        scoped = scope_runtime(raw, {'turn-1', None, ''})
+        self.assertEqual('owner', scoped['content_scope']); self.assertIsNone(scoped['activity']); self.assertIsNone(scoped['result'])
+        self.assertEqual([], scoped['requests']); self.assertEqual(1, len(scoped['owner_requests']))
+        self.assertIsNone(scoped['owner_requests'][0]['turn_id'])
+        self.assertEqual(scoped, scope_runtime(scoped, {'turn-1'}))
+
+    def test_final_is_not_also_activity_and_completed_or_stale_turn_is_not_active(self):
+        source = state(); source['turns'][0]['items'] = [dict(type='agentMessage', text='Same response'), dict(type='agentMessage', phase='final_answer', text='Same response')]
+        raw = project_state(source)
+        self.assertIsNone(raw['activity']); self.assertEqual('Same response', raw['result']['text'])
+        source['threadRuntimeStatus']['type'] = 'idle'; source['turns'][0]['status'] = 'completed'
+        scoped = scope_runtime(project_state(source), {'turn-1'})
+        self.assertEqual('card', scoped['content_scope']); self.assertFalse(scoped['active_for_card'])
+        raw['stale'] = True
+        self.assertFalse(scope_runtime(raw, {'turn-1'})['active_for_card'])
+
+    def test_identical_text_on_different_turns_does_not_erase_bound_current_activity(self):
+        source = state(); source['turns'].insert(0, dict(turnId='older-turn', status='completed', items=[dict(type='agentMessage', text='Ich prüfe den Zustand.')]))
+        scoped = scope_runtime(project_state(source), {'turn-1'})
+        self.assertEqual('Ich prüfe den Zustand.', scoped['activity']['text']); self.assertIsNone(scoped['result'])
+
+    def test_redacted_runtime_does_not_reintroduce_private_request_fields(self):
+        scoped = scope_runtime(dict(state='active', stale=False, private_details=True), {'turn-1'})
+        self.assertNotIn('requests', scoped); self.assertNotIn('owner_requests', scoped)
+        self.assertFalse(scoped['active_for_card']); self.assertEqual('owner', scoped['content_scope'])
 
 
 class ObserverTests(unittest.TestCase):

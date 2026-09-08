@@ -43,6 +43,7 @@ def normalize_request(request):
         return None
     kind, _ = REQUEST_METHODS.get(request.get('method'), ('unsupported', None))
     result = dict(id=str(request['id']), revision=request_revision(request), kind=kind,
+                  turn_id=params.get('turnId') if isinstance(params.get('turnId'), str) else None,
                   title={'user_input': 'Rückfrage', 'command_approval': 'Befehl freigeben',
                          'file_approval': 'Dateiänderung freigeben', 'permissions': 'Zugriff freigeben',
                          'mcp_elicitation': 'Bestätigung erforderlich'}.get(kind, 'In Codex beantworten'),
@@ -150,6 +151,7 @@ def project_state(state, observed_at=None):
     observed_at = observed_at or time.time()
     recent = turns(state)[-20:]
     last = recent[-1] if recent else {}
+    turn_id = last.get('turnId') if isinstance(last.get('turnId'), str) else None
     status = (state.get('threadRuntimeStatus') or {}).get('type', 'unknown')
     requests = [r for raw in state.get('requests', [])[:40] if (r := normalize_request(raw))]
     flags = (state.get('threadRuntimeStatus') or {}).get('activeFlags') or []
@@ -167,17 +169,18 @@ def project_state(state, observed_at=None):
             plan = [dict(step=text(p.get('step'), 1000), status='in_progress' if p.get('status') == 'inProgress' else p.get('status')) for p in item['plan'][:40]
                     if isinstance(p, dict) and p.get('status') in ('pending', 'in_progress', 'inProgress', 'completed')]
         elif kind == 'agentMessage' and isinstance(item.get('text'), str):
-            activity = dict(kind='commentary', text=text(item['text']))
             if item.get('phase') == 'final_answer' or last.get('status') == 'completed':
                 content = text(item['text'], 16000)
                 files = [dict(label=label[:150], path=path) for label, path in re.findall(r'\[([^\]]+)\]\((/[^)\n]+)\)', content)[:20]]
-                result = dict(text=content, files=files)
+                result = dict(text=content, files=files, turn_id=turn_id)
+            else:
+                activity = dict(kind='commentary', text=text(item['text']), turn_id=turn_id)
         elif kind in ('commandExecution', 'mcpToolCall', 'fileChange') and item.get('status') in ('inProgress', 'running'):
-            activity = dict(kind=kind, text={'commandExecution': 'Befehl läuft', 'mcpToolCall': 'Werkzeug arbeitet', 'fileChange': 'Dateien werden geändert'}[kind])
+            activity = dict(kind=kind, text={'commandExecution': 'Befehl läuft', 'mcpToolCall': 'Werkzeug arbeitet', 'fileChange': 'Dateien werden geändert'}[kind], turn_id=turn_id)
         elif kind == 'error':
-            error = dict(message=text(item.get('message'), 2000), will_retry=bool(item.get('willRetry')))
+            error = dict(message=text(item.get('message'), 2000), will_retry=bool(item.get('willRetry')), turn_id=turn_id)
     if isinstance(last.get('error'), dict):
-        error = dict(message=text(last['error'].get('message'), 2000), will_retry=False)
+        error = dict(message=text(last['error'].get('message'), 2000), will_retry=False, turn_id=turn_id)
     # Keep a previous completed answer while a later turn is active, but never
     # label the active commentary as a completed result.
     if result is None:
@@ -185,14 +188,58 @@ def project_state(state, observed_at=None):
             if previous.get('status') == 'completed':
                 messages = [i for i in previous.get('items', []) if isinstance(i, dict) and i.get('type') == 'agentMessage']
                 if messages:
-                    result = dict(text=text(messages[-1].get('text'), 16000), files=[])
+                    result = dict(text=text(messages[-1].get('text'), 16000), files=[],
+                                  turn_id=previous.get('turnId') if isinstance(previous.get('turnId'), str) else None)
                     break
+    if activity and result and activity['turn_id'] == result['turn_id'] and activity['text'].strip() == result['text'].strip():
+        activity = None
     updated = state.get('updatedAt')
     updated = updated / 1000 if isinstance(updated, (int, float)) and updated > 1e11 else updated
     return dict(state=status, stale=state.get('resumeState') != 'resumed', observed_at=observed_at,
                 last_activity_at=updated if isinstance(updated, (int, float)) else None,
-                turn_id=last.get('turnId'), turn_status=last.get('status'), activity=activity, plan=plan,
+                turn_id=turn_id, turn_status=last.get('status'), activity=activity, plan=plan, plan_turn_id=turn_id if plan else None,
                 requests=requests, result=result, error=error, usage=numeric_usage(state.get('latestTokenUsageInfo')))
+
+
+def scope_runtime(runtime, bound_turn_ids):
+    """Expose card content only for exact, externally confirmed turn bindings.
+
+    Shared-owner state remains neutral. Pending questions without a card binding
+    remain available separately as owner_requests, never as the card's questions.
+    This function neither infers associations nor changes the observer's cache.
+    """
+    scoped = copy.deepcopy(runtime) if isinstance(runtime, dict) else {}
+    bound = {value for value in bound_turn_ids if isinstance(value, str) and value} if isinstance(bound_turn_ids, (list, tuple, set, frozenset)) else set()
+
+    def matches(value):
+        return isinstance(value, str) and bool(value) and value in bound
+
+    matched_content = False
+    for key in ('activity', 'result', 'error'):
+        content = scoped.get(key)
+        if isinstance(content, dict) and matches(content.get('turn_id')):
+            matched_content = True
+        elif key in scoped:
+            scoped[key] = None
+    if scoped.get('plan') and matches(scoped.get('plan_turn_id')):
+        matched_content = True
+    else:
+        if 'plan' in scoped:
+            scoped['plan'] = []
+        if 'plan_turn_id' in scoped:
+            scoped['plan_turn_id'] = None
+    if 'requests' in scoped or 'owner_requests' in scoped:
+        requests = [request for key in ('requests', 'owner_requests') for request in (scoped.get(key) or []) if isinstance(request, dict)]
+        scoped['requests'] = [request for request in requests if matches(request.get('turn_id'))]
+        scoped['owner_requests'] = [request for request in requests if not matches(request.get('turn_id'))]
+        matched_content = matched_content or bool(scoped['requests'])
+    activity, result = scoped.get('activity'), scoped.get('result')
+    if activity and result and text(activity.get('text'), 16000).strip() == text(result.get('text'), 16000).strip():
+        scoped['activity'] = None
+    scoped['content_scope'] = 'card' if matched_content else 'owner'
+    scoped['active_for_card'] = bool(matches(scoped.get('turn_id')) and not scoped.get('stale')
+                                   and scoped.get('state') in ('active', 'waiting_input', 'waiting_approval'))
+    return scoped
 
 
 def numeric_usage(value, depth=0):
