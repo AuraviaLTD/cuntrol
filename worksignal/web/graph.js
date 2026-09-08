@@ -1,5 +1,41 @@
 'use strict';
 const graphCameras=new Map(),surfacedBlockers=new Map();
+// Project names are presentation, not card identity. Normalize only browser
+// snapshots: source revisions, receipts, owners and visibility remain untouched.
+const projectName=value=>String(value??'').normalize('NFKC').trim().replace(/\s+/g,' ');
+const projectKey=value=>projectName(value).toLowerCase();
+function canonicalProjectCards(cards){
+ const publicCards=cards.filter(c=>c.visibility!=='private'),publicKeys=new Set(publicCards.map(c=>projectKey(c.project)));
+ function aliasesFor(masters,knownMasters){
+  const aliases=new Map(),masterKeys=new Set(knownMasters.map(c=>projectKey(c.project)));
+  // Explicit project IDs resolve source slugs; prefixes and owners never do.
+  for(const c of masters){
+   if(!String(c.id).startsWith('project:'))continue;
+   const alias=projectKey(c.id.slice('project:'.length)),key=projectKey(c.project);
+   if(!alias||!key||alias===key||masterKeys.has(alias))continue;
+   if(!aliases.has(alias))aliases.set(alias,new Set());aliases.get(alias).add(key);
+  }
+  return aliases;
+ }
+ const masters=cards.filter(c=>c.kind==='Project'),publicMasters=masters.filter(c=>c.visibility!=='private');
+ const publicAliases=aliasesFor(publicMasters,publicMasters),privateAliases=aliasesFor(masters.filter(c=>c.visibility==='private'),masters);
+ const identity=c=>{
+  const key=projectKey(c.project);
+  // Private metadata must never rename or regroup team cards, even in a combined snapshot.
+  const targets=publicAliases.get(key)||(c.visibility==='private'&&!publicKeys.has(key)?privateAliases.get(key):null);
+  return targets?.size===1?[...targets][0]:key;
+ };
+ const groups=new Map();
+ for(const c of cards){const key=identity(c);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(c);}
+ const labels=new Map();
+ for(const [key,items] of groups){
+  // Prefer the project record's spelling; deterministic fallbacks keep labels
+  // stable when input order or status changes. A private item cannot rename a team master.
+  const ranked=[...items].sort((a,b)=>Number(a.visibility==='private')-Number(b.visibility==='private')||Number(b.kind==='Project')-Number(a.kind==='Project')||String(a.id).localeCompare(String(b.id)));
+  labels.set(key,projectName(ranked[0].project));
+ }
+ return cards.map(c=>{const project=labels.get(identity(c));return project===c.project?c:{...c,project};});
+}
 // Only recorded dependencies create cross-project edges. An owner is not a dependency.
 function graphModel(cards){
  const nodes=[],edges=[],aliases=new Map();
@@ -162,10 +198,19 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
  }
  function point(e){const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return{x:p.x,y:p.y};}
  function scaleAt(f,p={x:(svg.clientWidth||1000)/2,y:(svg.clientHeight||660)/2}){fitted=false;const next=Math.max(.08,Math.min(3,zoom*f));pan={x:p.x-(p.x-pan.x)*next/zoom,y:p.y-(p.y-pan.y)*next/zoom};zoom=next;draw();}
- svg.addEventListener('wheel',e=>{e.preventDefault();scaleAt(Math.exp(-e.deltaY*.0015),point(e));},{passive:false});
+ svg.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const unitX=e.deltaMode===1?16:e.deltaMode===2?svg.clientWidth:1,unitY=e.deltaMode===1?16:e.deltaMode===2?svg.clientHeight:1;
+  let dx=e.deltaX*unitX,dy=e.deltaY*unitY;
+  // Trackpad pinch arrives as Ctrl+wheel; ordinary scrolling moves the canvas.
+  if(e.ctrlKey){scaleAt(Math.exp(-dy*.003),point(e));return;}
+  if(e.shiftKey&&!dx){dx=e.deltaY*unitX;dy=0;}
+  const origin=point({clientX:0,clientY:0}),offset=point({clientX:dx,clientY:dy});
+  fitted=false;pan.x-=offset.x-origin.x;pan.y-=offset.y-origin.y;draw();
+ },{passive:false});
  const pointers=new Map();let pinch=null;
- svg.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,point(e));svg.setPointerCapture(e.pointerId);if(pointers.size===2){const[a,b]=[...pointers.values()];pinch=Math.hypot(a.x-b.x,a.y-b.y);drag=null;return;}const el=e.target.closest('[data-node]');drag={node:el?byId.get(el.dataset.node):null,start:point(e),last:point(e),moved:0};});
- svg.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;const p=point(e);pointers.set(e.pointerId,p);if(pointers.size===2){const[a,b]=[...pointers.values()],distance=Math.hypot(a.x-b.x,a.y-b.y);if(pinch)scaleAt(distance/pinch,{x:(a.x+b.x)/2,y:(a.y+b.y)/2});pinch=distance;return;}if(!drag)return;const dx=p.x-drag.last.x,dy=p.y-drag.last.y;drag.moved+=Math.hypot(dx,dy);fitted=false;if(drag.node){drag.node.x+=dx/zoom;drag.node.y+=dy/zoom;drag.node.vx=drag.node.vy=0;}else{pan.x+=dx;pan.y+=dy;}drag.last=p;draw();});
+ svg.addEventListener('pointerdown',e=>{pointers.set(e.pointerId,point(e));svg.setPointerCapture(e.pointerId);if(pointers.size===2){const[a,b]=[...pointers.values()];pinch={distance:Math.hypot(a.x-b.x,a.y-b.y),center:{x:(a.x+b.x)/2,y:(a.y+b.y)/2}};drag=null;return;}const el=e.target.closest('[data-node]');drag={node:el?byId.get(el.dataset.node):null,start:point(e),last:point(e),moved:0};});
+ svg.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;const p=point(e);pointers.set(e.pointerId,p);if(pointers.size===2){const[a,b]=[...pointers.values()],distance=Math.hypot(a.x-b.x,a.y-b.y),center={x:(a.x+b.x)/2,y:(a.y+b.y)/2};if(pinch?.distance&&distance){pan.x+=center.x-pinch.center.x;pan.y+=center.y-pinch.center.y;scaleAt((distance/pinch.distance)**2,center);}pinch={distance,center};return;}if(!drag)return;const dx=p.x-drag.last.x,dy=p.y-drag.last.y;drag.moved+=Math.hypot(dx,dy);fitted=false;if(drag.node){drag.node.x+=dx/zoom;drag.node.y+=dy/zoom;drag.node.vx=drag.node.vy=0;}else{pan.x+=dx;pan.y+=dy;}drag.last=p;draw();});
  svg.addEventListener('pointerup',e=>{pointers.delete(e.pointerId);if(drag?.node&&drag.moved<5)activate(drag.node);drag=null;pinch=null;});
  svg.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);drag=null;pinch=null;});
  container.querySelector('[data-graph="in"]').onclick=()=>scaleAt(1.25);

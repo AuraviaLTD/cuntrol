@@ -290,3 +290,17 @@ counts remain distinct across private/team visibility even if source groups matc
 Area tabs have a filled selected state. Neutral status filters sit beside them,
 separated by a divider, with project selection and search aligned to the right in
 the same desktop row. Narrow screens wrap the groups and keep all controls usable.
+
+Project groups use one canonical spelling across team and private cards. Case and
+extra whitespace do not create separate hubs, project filters or project rows.
+The project record supplies its display name; its explicit `project:` ID can
+resolve a source slug such as `infrastructure` to `Infrastruktur`. Ambiguous aliases
+and distinct named projects stay separate. This is a browser projection: source
+records, revisions, read state, replies, owners and visibility are unchanged. All
+project records and tasks remain individually accessible in the shared group.
+
+Within the graph, ordinary wheel/trackpad scrolling pans vertically and
+horizontally; Shift+wheel also pans horizontally. Trackpad pinch (Ctrl+wheel)
+zooms around the pointer at twice the former sensitivity. Touch pinch also uses
+double sensitivity and follows the moving midpoint. Zoom buttons keep their
+existing steps, and scrolling or pinching preserves the camera across updates.
