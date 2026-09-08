@@ -41,6 +41,9 @@ def deliver_action_results(events, desktop):
                 uuid.NAMESPACE_URL, f'cuntrol-action:{event["event_id"]}:{event["thread"]}')))
             state = 'delivered'
         except DeliveryError as exc:
+            if not exc.ambiguous and getattr(exc, 'retryable', False):
+                events.defer(event['event_id'], event['thread'], str(exc))
+                return 'queued'
             state, receipt = ('unknown' if exc.ambiguous else 'blocked'), str(exc)
         except Exception:
             state, receipt = 'unknown', 'Zustellung nicht bestätigt. Vor erneutem Senden die Aufgabe prüfen.'

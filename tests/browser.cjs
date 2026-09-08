@@ -235,7 +235,7 @@ async function testActionResults(page,snapshot){
   await page.getByRole('button',{name:'Graph',exact:true}).click();
   const assertGraphLegend=async()=>{
    const legend=page.locator('.graph-legend');await legend.waitFor({state:'visible'});
-   for(const text of ['Großer Punkt: Projekt','Linie: gehört zum Projekt','Pfeil: Voraussetzung → Folgeaufgabe','Rot: blockiert oder heute kritisch','Ring: in Arbeit']){
+   for(const text of ['Großer Knoten: Projekt','Rückfrage / Entscheidung','Freigabe / deine Aktion','Linie: gehört zum Projekt','Pfeil: Voraussetzung → Folgeaufgabe','Rot: blockiert oder heute kritisch','Ring: Codex arbeitet']){
     if(!await legend.getByText(text,{exact:false}).isVisible())throw Error(`Graph legend does not visibly explain ${text}`);
    }
   };
@@ -453,7 +453,7 @@ async function testActionResults(page,snapshot){
   });
   await page.unroute('**/api/snapshot');await page.route('**/api/snapshot',route=>route.fulfill({json:portfolio}));
   await page.setViewportSize({width:1440,height:1040});await page.emulateMedia({reducedMotion:'reduce'});
-  const graphGeometry=()=>page.locator('.graph-container svg').evaluate(svg=>{
+  const graphGeometry=()=>page.locator('.graph-container>svg').evaluate(svg=>{
    const bounds=svg.getBoundingClientRect();
    return {viewport:{left:bounds.left,top:bounds.top,right:bounds.right,bottom:bounds.bottom},nodes:[...svg.querySelectorAll('.graph-node')].map(el=>{
     const box=el.getBoundingClientRect(),local=el.getBBox(),matrix=el.transform.baseVal.consolidate().matrix,label=el.querySelector('text'),style=label&&getComputedStyle(label);

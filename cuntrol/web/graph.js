@@ -124,19 +124,29 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
  function element(name,attrs,parent){const el=document.createElementNS(NS,name);for(const[k,v]of Object.entries(attrs))el.setAttribute(k,v);parent.append(el);return el;}
  const defs=element('defs',{},svg),marker=element('marker',{id:'dependency-arrow',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'},defs);element('path',{d:'M 0 0 L 10 5 L 0 10 z',fill:'context-stroke'},marker);
  const projects=nodes.filter(n=>n.kind==='project');
- const colors=new Map(projects.map((p,i)=>[p.project,`hsl(${Math.round(i*137.508)%360} 62% 65%)`]));
+ // Reserve red for blocked/critical work, so the legend remains unambiguous.
+ const projectHues=[255,175,210,135,285,195,235,155,270,185,220,115];
+ const colors=new Map(projects.map((p,i)=>[p.project,`hsl(${projectHues[i%projectHues.length]} 62% 65%)`]));
  edges.forEach(e=>{const blocked=byId.get(e.a).card?.status==='BLOCKER'||byId.get(e.b).card?.status==='BLOCKER';e.el=element('path',{class:'graph-edge '+e.kind+(blocked&&e.kind==='dependency'?' blocked':''),'data-from':e.a,'data-to':e.b,...(e.kind==='dependency'?{'marker-end':'url(#dependency-arrow)'}:{})},layer);if(e.kind==='project')e.el.style.setProperty('--project-color',colors.get(byId.get(e.a).project));const t=element('title',{},e.el);t.textContent=e.kind==='dependency'?'Erst '+byId.get(e.a).label+', dann '+byId.get(e.b).label:'Gehört zu '+byId.get(e.a).label;});
  nodes.forEach(n=>{
   const signalKey=JSON.stringify([n.card?.status,n.card?.needs_owner,n.card?.waiting_on,n.card?.choices]);
   if(n.card&&n.card.status!=='BLOCKER'&&!n.card.needs_owner)surfacedBlockers.delete(n.card.id);
   const signal=n.card&&(n.card.status==='BLOCKER'||n.card.needs_owner)&&n.card.unread&&surfacedBlockers.get(n.card.id)!==signalKey;
   if(signal)surfacedBlockers.set(n.card.id,signalKey);
-  n.el=element('g',{class:'graph-node '+n.kind+(n.card?.status==='BLOCKER'?' blocked':'')+(n.card&&isDueCritical(n.card)?' today-critical':'')+(n.card?.status==='In Progress'?' working':'')+(signal?' new-blocker':''),tabindex:0,role:'button','aria-label':n.label,'data-node':n.id,'data-project':n.project},layer);
+  const working=n.card&&isWorking(n.card),symbol=nodeSymbol(n.card,n.kind==='project');
+  n.el=element('g',{class:'graph-node '+n.kind+(n.card?.status==='BLOCKER'?' blocked':'')+(n.card&&isDueCritical(n.card)?' today-critical':'')+(working?' working':'')+(signal?' new-blocker':''),tabindex:0,role:'button','aria-label':n.label,'data-node':n.id,'data-project':n.project,'data-symbol':symbol,'data-codex-state':runtimeState(n.card)||'untracked'},layer);
   n.el.style.setProperty('--project-color',colors.get(n.project));
-  n.r=n.kind==='project'?13:6;
+  n.r=n.kind==='project'?15:11;
   element('circle',{r:n.r,class:'node-surface'},n.el);
-  element('circle',{r:19,class:'graph-hit'},n.el);
-  if(n.card?.status==='In Progress'){const spinner=element('g',{class:'graph-working-indicator','aria-label':'In Arbeit'},n.el);element('circle',{r:n.r+5,pathLength:100,class:'working-spinner'},spinner);}
+  element('circle',{r:22,class:'graph-hit'},n.el);
+  element('path',{d:symbolPaths[symbol]||symbolPaths.task,class:'node-symbol graph-node-symbol','aria-hidden':true,transform:n.kind==='project'?'scale(1.5)':'scale(1.2)'},n.el);
+  if(working){
+   // Each ring has its own viewport. Its rotation center remains the node's
+   // center in Chromium/Vivaldi regardless of the surrounding graph transform.
+   const extent=n.r+8,spinner=element('svg',{x:-extent,y:-extent,width:extent*2,height:extent*2,viewBox:`0 0 ${extent*2} ${extent*2}`,class:'graph-working-indicator','aria-label':codexRuntime(n.card)?'Zuständige Aufgabe arbeitet':'In Arbeit laut letzter Projektmeldung'},n.el);
+   spinner.style.width=spinner.style.height=`${extent*2}px`;
+   element('circle',{cx:extent,cy:extent,r:n.r+5,pathLength:100,class:'working-spinner'},spinner);
+  }
   const center=n.kind==='project',left=false;
   const labelX=center?0:(left?-n.r-11:n.r+11);
   const text=element('text',{'text-anchor':center?'middle':left?'end':'start'},n.el);
@@ -150,8 +160,9 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   const textBox=text.getBBox();
   const labelHit=element('rect',{x:textBox.x-4,y:textBox.y-3,width:textBox.width+8,height:textBox.height+6,rx:4,class:'graph-label-hit'},n.el);n.el.insertBefore(labelHit,text);
   const status=n.card?({'BLOCKER':'Blockiert','Waiting':'Wartet','In Progress':'In Arbeit','Done':'Erledigt','To-Do':'Als Nächstes'}[n.card.status]||''):'';
-  const title=element('title',{},n.el);title.textContent=n.label+(status?' · '+status:'')+(n.card&&isDueCritical(n.card)?' · Heute kritisch':n.card?.urgency==='critical'?' · Kritisch':n.card?.urgency==='urgent'?' · Dringend':'')+(n.card?.waiting_on?' — '+n.card.waiting_on:'');
-  n.el.setAttribute('aria-label',n.label+(status?' · '+status:'')+(n.card&&isDueCritical(n.card)?' · Heute kritisch':n.card?.urgency==='critical'?' · Kritisch':n.card?.urgency==='urgent'?' · Dringend':''));
+  const runtimeLabel=runtimeLabels[runtimeState(n.card)]||'',description=n.label+' · '+symbolLabels[symbol]+(status?' · Projektstand: '+status:'')+(runtimeLabel?' · '+runtimeLabel:'')+(n.card&&isDueCritical(n.card)?' · Heute kritisch':n.card?.urgency==='critical'?' · Kritisch':n.card?.urgency==='urgent'?' · Dringend':'');
+  const title=element('title',{},n.el);title.textContent=description+(n.card?.waiting_on?' — '+n.card.waiting_on:'');
+  n.el.setAttribute('aria-label',description);
   const box=n.el.getBBox(),boxLeft=Math.floor(box.x)-5,boxTop=Math.floor(box.y)-5;
   // Outward pixel rounding absorbs SVG font-metric jitter across viewport scales.
   n.box={x:boxLeft,y:boxTop,width:Math.ceil(box.x+box.width)+5-boxLeft,height:Math.ceil(box.y+box.height)+5-boxTop};n.baseBox={...n.box};

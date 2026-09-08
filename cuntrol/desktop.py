@@ -23,9 +23,10 @@ SNAPSHOT_TIMEOUT_SECONDS = 12
 
 
 class DeliveryError(Exception):
-    def __init__(self, message, ambiguous=False):
+    def __init__(self, message, ambiguous=False, retryable=False):
         super().__init__(message)
         self.ambiguous = ambiguous
+        self.retryable = bool(retryable and not ambiguous)
 
 
 class Desktop:
@@ -35,12 +36,15 @@ class Desktop:
         self.open_unloaded = open_unloaded
         self.delivery_guard = None
         self._send_locks = {thread: threading.Lock() for thread in self.allowed}
+        self._answered_requests = set()
 
     def open_thread(self, thread_id):
         # Load the existing Desktop task through its registered link handler.
         # No prompt, credentials, CLI agent, or permission settings are passed.
         if thread_id not in self.allowed or str(uuid.UUID(thread_id)) != thread_id:
             raise DeliveryError('Diese Aufgabe darf nicht automatisch geöffnet werden.')
+        if self.delivery_guard:
+            self.delivery_guard(thread_id)
         subprocess.run(['xdg-open', f'codex://threads/{thread_id}'], check=True,
                        timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -101,7 +105,7 @@ class Desktop:
         finally:
             s.settimeout(previous_timeout)
 
-    def runtime_state(self, s, thread_id, client, target):
+    def owner_snapshot(self, s, thread_id, client, target):
         """Read the discovered owner's current state without submitting input.
 
         Renderer turn history can retain a pending turn with no ID after the
@@ -134,12 +138,9 @@ class Desktop:
                 if (not isinstance(state, dict) or state.get('id') != thread_id
                         or state.get('hostId') != 'local' or state.get('resumeState') != 'resumed'):
                     raise ValueError('Invalid owner snapshot')
-                status = state.get('threadRuntimeStatus')
-                if not isinstance(status, dict) or status.get('type') not in ('idle', 'active'):
-                    raise ValueError('Unavailable runtime state')
-                return status['type']
+                return state
         except (OSError, ValueError) as exc:
-            raise DeliveryError('Der Zustand der Codex-Aufgabe ist gerade nicht abrufbar. Die Antwort wurde noch nicht gesendet und bleibt gespeichert.') from exc
+            raise DeliveryError('Der Zustand der Codex-Aufgabe ist gerade nicht abrufbar. Die Antwort wurde noch nicht gesendet und bleibt gespeichert.', retryable=True) from exc
         finally:
             try:
                 if subscribed:
@@ -152,13 +153,20 @@ class Desktop:
             finally:
                 s.settimeout(previous_timeout)
 
+    def runtime_state(self, s, thread_id, client, target):
+        state = self.owner_snapshot(s, thread_id, client, target)
+        status = state.get('threadRuntimeStatus')
+        if not isinstance(status, dict) or status.get('type') not in ('idle', 'active'):
+            raise DeliveryError('Der Zustand der Codex-Aufgabe ist gerade nicht abrufbar. Die Antwort wurde noch nicht gesendet und bleibt gespeichert.', retryable=True)
+        return status['type']
+
     def discover(self, thread_id, s):
         if thread_id not in self.allowed:
             raise DeliveryError('Für diese Aufgabe ist noch keine Zustellung eingerichtet.')
         init = self.request(s, 'initialize', {'clientType': 'cuntrol'})
         client = init.get('result', {}).get('clientId')
         if not client:
-            raise DeliveryError('Codex Desktop hat die Verbindung nicht angenommen.')
+            raise DeliveryError('Codex Desktop hat die Verbindung nicht angenommen.', retryable=True)
         owner = self.request(s, 'thread-owner-discovery', {'hostId': 'local', 'conversationId': thread_id}, client, 1)
         if owner.get('error') == 'no-client-found' and self.open_unloaded:
             self.open_thread(thread_id)
@@ -168,8 +176,47 @@ class Desktop:
                 if owner.get('resultType') == 'success' or owner.get('error') != 'no-client-found':
                     break
         if owner.get('resultType') != 'success':
-            raise DeliveryError('Die zuständige Aufgabe ist in Codex Desktop nicht erreichbar. Bitte dort öffnen; die Antwort bleibt hier erhalten.')
+            raise DeliveryError('Die zuständige Aufgabe ist in Codex Desktop noch nicht erreichbar. Die Antwort bleibt gespeichert und wartet auf die Verbindung.', retryable=True)
         return client, owner['handledByClientId']
+
+    def respond(self, thread_id, request_id, answer, request_revision):
+        """Answer only the exact fresh pending native request; never retry a dispatch."""
+        from .runtime import response_parameters
+        if thread_id not in self.allowed or not isinstance(request_id, str) or not isinstance(request_revision, str):
+            raise DeliveryError('Diese Rückfrage darf nicht beantwortet werden.')
+        key = (thread_id, request_id, request_revision)
+        dispatched = False
+        with self._send_locks[thread_id]:
+            try:
+                if key in self._answered_requests:
+                    raise DeliveryError('Diese Rückfrage wurde bereits beantwortet oder die Zustellung ist noch unklar.')
+                if self.delivery_guard:
+                    self.delivery_guard(thread_id)
+                with self.connect() as s:
+                    client, target = self.discover(thread_id, s)
+                    state = self.owner_snapshot(s, thread_id, client, target)
+                    pending = state.get('requests')
+                    request = next((r for r in pending if isinstance(r, dict) and str(r.get('id')) == request_id), None) if isinstance(pending, list) else None
+                    request_params = request.get('params') if request else None
+                    identifiers = [request_params[k] for k in ('threadId', 'conversationId') if k in request_params] if isinstance(request_params, dict) else []
+                    if request is None or not identifiers or any(value != thread_id for value in identifiers):
+                        raise DeliveryError('Diese Rückfrage ist nicht mehr offen. Der aktuelle Stand wird neu geladen.')
+                    method, params = response_parameters(request, answer, request_revision)
+                    if self.delivery_guard:
+                        self.delivery_guard(thread_id)
+                    params['conversationId'] = thread_id
+                    self._answered_requests.add(key)
+                    dispatched = True
+                    response = self.request(s, method, params, client, 1, target)
+                    receipt = response.get('result')
+                    if response.get('resultType') != 'success' or not isinstance(receipt, dict) or receipt.get('ok') is not True:
+                        raise DeliveryError('Codex hat den Empfang dieser Antwort nicht bestätigt. Es wird nicht erneut gesendet.', ambiguous=True)
+                    return json.dumps(dict(method=method, request_id=request_id, request_revision=request_revision, reply=receipt), ensure_ascii=False)
+            except DeliveryError:
+                raise
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+                raise DeliveryError('Die Verbindung zu Codex ist unterbrochen. Die Antwort bleibt gespeichert.',
+                                    ambiguous=dispatched, retryable=not dispatched) from exc
 
     def send(self, thread_id, text, message_id):
         if thread_id not in self.allowed:
@@ -224,4 +271,4 @@ class Desktop:
         except DeliveryError:
             raise
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-            raise DeliveryError('Die Verbindung zu Codex Desktop ist unterbrochen. Die Antwort bleibt gespeichert.', ambiguous=dispatched) from exc
+            raise DeliveryError('Die Verbindung zu Codex Desktop ist unterbrochen. Die Antwort bleibt gespeichert.', ambiguous=dispatched, retryable=not dispatched) from exc

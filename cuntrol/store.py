@@ -21,6 +21,7 @@ class Store:
               CREATE TABLE IF NOT EXISTS seen(viewer TEXT, card TEXT, revision TEXT, seq INTEGER, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS archived(viewer TEXT, card TEXT, at REAL, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, body TEXT, state TEXT, receipt TEXT, at REAL);
+              CREATE TABLE IF NOT EXISTS reply_queue(id TEXT PRIMARY KEY, thread TEXT, attempts INTEGER, next_at REAL);
             ''')
             # A crash after dispatch is ambiguous. Never resend automatically.
             db.execute("UPDATE replies SET state='unknown',receipt=? WHERE state='sending'", ('Verbindung unterbrochen. Vor erneutem Senden die Aufgabe prüfen.',))
@@ -143,7 +144,7 @@ class Store:
                     db.execute("UPDATE replies SET state='sending',receipt='',at=? WHERE id=?", (time.time(), reply_id))
                     return dict(existing), True
                 return dict(existing), False
-            duplicate = db.execute("SELECT id FROM replies WHERE card=? AND revision=? AND body=? AND state IN ('sending','unknown','delivered')", (card_id, expected, text)).fetchone()
+            duplicate = db.execute("SELECT id FROM replies WHERE card=? AND revision=? AND body=? AND state IN ('sending','queued','unknown','delivered')", (card_id, expected, text)).fetchone()
             if duplicate:
                 raise ValueError('Diese Antwort wurde bereits gesendet oder die Zustellung ist noch unklar. Bitte zuerst die Aufgabe prüfen.')
             card = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
@@ -155,3 +156,37 @@ class Store:
     def finish_reply(self, reply_id, state, receipt):
         with self.db() as db:
             db.execute('UPDATE replies SET state=?,receipt=? WHERE id=?', (state, receipt, reply_id))
+            db.execute('DELETE FROM reply_queue WHERE id=?', (reply_id,))
+
+    def queue_reply(self, reply_id, thread, message):
+        """Retry only transport failures proven to precede input dispatch."""
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM reply_queue WHERE id=?', (reply_id,)).fetchone()
+            if row and row['thread'] != thread:
+                raise ValueError('Die gespeicherte Antwort gehört zu einer anderen Aufgabe.')
+            attempts = row['attempts'] + 1 if row else 1
+            delay = min(300, 5 * 2 ** min(attempts - 1, 6))
+            db.execute('INSERT OR REPLACE INTO reply_queue VALUES(?,?,?,?)',
+                       (reply_id, thread, attempts, time.time() + delay))
+            db.execute("UPDATE replies SET state='queued',receipt=? WHERE id=?",
+                       (message + ' Cuntrol stellt die gespeicherte Antwort automatisch zu, sobald die Verbindung wieder verfügbar ist.', reply_id))
+
+    def claim_queued_reply(self):
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute("SELECT r.*,q.thread FROM replies r JOIN reply_queue q ON q.id=r.id "
+                             "WHERE r.state='queued' AND q.next_at<=? ORDER BY r.at LIMIT 1", (time.time(),)).fetchone()
+            if not row:
+                return None
+            current = db.execute('SELECT * FROM cards WHERE id=?', (row['card'],)).fetchone()
+            archived = db.execute('SELECT 1 FROM archived WHERE card=? AND viewer=?', (row['card'], 'owner')).fetchone()
+            card = json.loads(current['body']) if current else {}
+            if (not current or archived or current['revision'] != row['revision']
+                    or card.get('thread_id') != row['thread'] or card.get('host_id', 'local') != 'local'):
+                db.execute("UPDATE replies SET state='blocked',receipt=? WHERE id=?",
+                           ('Die Karte oder ihre Zuständigkeit hat sich geändert. Die gespeicherte Antwort wurde nicht automatisch gesendet.', row['id']))
+                db.execute('DELETE FROM reply_queue WHERE id=?', (row['id'],))
+                return {'invalidated': True}
+            db.execute("UPDATE replies SET state='sending',receipt='' WHERE id=?", (row['id'],))
+            return dict(row, source_card=card)

@@ -67,8 +67,8 @@ be read directly; this app does not become another Notion writer.
 
 Only explicit task IDs can receive replies. A reply steers existing work. When
 the owner explicitly reports that its active turn ended before submission, the
-adapter starts a turn in that same task with its existing settings. An unavailable
-owner is shown as a delivery blocker. Every other unconfirmed send stays unknown:
+adapter starts a turn in that same task with its existing settings. Temporary
+pre-dispatch connection failures enter a durable queue. Every ambiguous send stays unknown:
 inspect the task before resending. Receiving a reply never marks work completed.
 
 ## Privacy and release boundaries
@@ -81,14 +81,14 @@ filtered views do not create access control. A team deployment must use only
 team sources until real per-user authentication and authorization are added.
 
 The Desktop adapter uses a locally observed, version-sensitive internal IPC
-interface, not a supported public integration. It is isolated in `desktop.py`
+interface, not a supported public integration. It is isolated in `desktop.py` and `runtime.py`
 and disabled unless explicitly configured. Do not advertise compatibility with
 other releases without a canary. No proprietary app code is included.
 
-This UI shows curated checkpoints. It does not autonomously repair failed
-agents or discover every hidden provider error. Agent owners must publish a
-checkpoint when work advances or becomes blocked. Missing/stale evidence is
-not proof of active work. Runtime-wide failure ingestion is follow-up work, not a claimed feature.
+The UI keeps curated project checkpoints separate from observed owner execution.
+It does not autonomously repair failed agents or discover every hidden provider
+error. Agent owners still publish project outcomes and blockers. Missing/stale
+runtime evidence is not proof of active work.
 
 ## Development
 
@@ -147,8 +147,12 @@ On Linux, set `desktop.open_unloaded` to `true` to let Cuntrol open an existing,
 allowlisted task using the registered `codex://threads/…` desktop link when owner
 discovery explicitly reports no loaded owner. This can change the visible Desktop
 task. It never starts a separate CLI or sends a prompt until an owner is found.
-Discovery is retried for a bounded period. A definitely unsent reply has an explicit
-retry button and reuses its durable ID; ambiguous sends are never auto-retried.
+Discovery is retried for a bounded period. Temporary failures before dispatch queue
+the original reply or action result with increasing retry intervals, capped at five
+minutes. The original message ID is reused. Changed card revisions, changed owners,
+manual card archives and archived/deleted tasks stop deferred replies. Definitive
+validation failures remain visible with a retry option; ambiguous sends are never
+auto-retried. Observing runtime alone never opens or activates a task.
 `localhost` redirects to `127.0.0.1` for browser login so these aliases reuse one
 local session. Tailscale remains a separate first login per browser.
 
@@ -278,6 +282,34 @@ Timeouts or other uncertain responses never cause an automatic duplicate send.
 An explicit turn receipt is required before showing accepted delivery. Historical
 failures replaced by a separately verified later answer may be marked superseded;
 this does not label the failed original send as successful.
+
+## Live Codex feedback
+
+Configured, referenced local owners are observed through one read-only Desktop IPC
+connection. The bounded observer applies owner-validated snapshots and versioned
+patches, reconnects after interruptions, and marks unavailable evidence stale.
+It adds execution state, open native questions/approvals, plan steps, recent public
+activity, final responses, file references and reported errors to the existing
+cards. It neither persists conversation history nor starts a model or a second
+owner. Mixed private/team owner details remain confined to the private cards.
+
+The runtime badge and working indicator describe the responsible Codex task, which
+can own multiple cards. They never turn project checkpoints into completed work.
+The graph uses semantic symbols with a legend; actual running owners get a centered
+animated indicator. When live data is present, the working filter uses that data.
+Reply progress is correlated with its exact acknowledged turn; unrelated later
+activity is not treated as processing that reply.
+
+`POST /api/codex-request` answers a native question or approval using its exact ID
+and revision, along with the current card revision and a client UUID. The adapter
+rechecks the request in the existing owner before submitting only supported,
+request-bound values. Responses have a durable per-owner/request ledger: duplicate
+clicks, another card for the same owner, browser retries and restarts cannot repeat
+an ambiguous approval. Unsupported forms remain available in Codex. An answered
+request disappears through the live stream without a page refresh.
+
+Existing source-confined image/table/metric attachments remain available. Runtime
+file references do not grant a browser arbitrary filesystem access.
 
 
 ## Combined scope and search row
