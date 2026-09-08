@@ -1,8 +1,10 @@
 import hashlib
 import json
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 
 def revision(record):
@@ -22,6 +24,33 @@ class Store:
             ''')
             # A crash after dispatch is ambiguous. Never resend automatically.
             db.execute("UPDATE replies SET state='unknown',receipt=? WHERE state='sending'", ('Verbindung unterbrochen. Vor erneutem Senden die Aufgabe prüfen.',))
+        # data_version is meaningful only across reads on the same connection.
+        # This observer never writes or holds a read transaction between checks.
+        self._observer_lock = threading.Lock()
+        self._observer = sqlite3.connect(Path(self.path).resolve().as_uri() + '?mode=ro', uri=True,
+                                         timeout=1, check_same_thread=False)
+        self._observed_version = self._observer.execute('PRAGMA data_version').fetchone()[0]
+
+    def consume_changes(self):
+        """Notice commits from every other connection, including external tools."""
+        with self._observer_lock:
+            if self._observer is None:
+                return False
+            try:
+                current = self._observer.execute('PRAGMA data_version').fetchone()[0]
+            except sqlite3.Error:
+                # An external exclusive transaction may temporarily prevent a
+                # read; retain the baseline and notice its commit next time.
+                return False
+            changed = current != self._observed_version
+            self._observed_version = current
+            return changed
+
+    def close(self):
+        with self._observer_lock:
+            if self._observer is not None:
+                self._observer.close()
+                self._observer = None
 
     @contextmanager
     def db(self):

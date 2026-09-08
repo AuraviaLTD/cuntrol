@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import secrets
+import sqlite3
 import threading
 import time
 import uuid
@@ -19,10 +20,12 @@ from .action_events import ActionEvents
 from .attachments import attachment_bytes
 from .sources import RecordFieldError, read_records
 from .store import Store
+from .thread_lifecycle import ThreadLifecycle
 from .telemetry import MachineTelemetry
 from .cluster_metrics import collect_cluster
 
 WEB = Path(__file__).resolve().parent / 'web'
+FRONTEND_ASSETS = ('index.html', 'app.js', 'graph.js', 'machines.js', 'style.css', 'manifest.webmanifest', 'sw.js')
 
 
 class App:
@@ -61,35 +64,133 @@ class App:
         self.action_lock = threading.Lock()
         self.delivery_lock = threading.Lock()
         self.version = 0
+        self.instance_id = uuid.uuid4().hex
+        self.changes = threading.Condition()
         self.error = None
         self.attachments = {}
         self.lock = threading.Lock()
         self.closed = threading.Event()
+        self._asset_signature = self.asset_signature()
+        self._asset_candidate = None
+        self._asset_candidate_at = None
+        self.frontend_version = self.asset_digest()
         self.telemetry = MachineTelemetry(config.get('machines', {}), collect_cluster)
         adapter = config.get('desktop', {})
+        self.thread_lifecycle = ThreadLifecycle(adapter.get('state_db'), state / 'thread-lifecycle.json')
+        self._owner_cards = self.store.snapshot()
         self.desktop = Desktop(adapter['socket'], adapter.get('allowed_threads', []), adapter.get('open_unloaded', False)) if adapter.get('socket') else None
+        if self.desktop:
+            self.desktop.delivery_guard = self.require_owner
         self.refresh()
         self.telemetry.tick()
 
+    def changed(self):
+        """Publish a new revision and wake connected browsers immediately."""
+        with self.changes:
+            # This revision covers all commits visible now, including external
+            # ones; the observer must not publish our own commit a second time.
+            self.store.consume_changes()
+            self.version += 1
+            self.changes.notify_all()
+
+    def revision(self):
+        with self.changes:
+            return dict(instance_id=self.instance_id, version=self.version)
+
+    def wait_for_revision(self, previous, timeout=15):
+        with self.changes:
+            self.changes.wait_for(lambda: self.closed.is_set() or self.version != previous['version']
+                                  or self.instance_id != previous['instance_id'], timeout=timeout)
+            return dict(instance_id=self.instance_id, version=self.version)
+
+    def poll_store(self):
+        if self.store.consume_changes():
+            self.changed()
+
+    @staticmethod
+    def asset_signature():
+        return tuple((name, (info := (WEB / name).stat()).st_mtime_ns, info.st_size) for name in FRONTEND_ASSETS)
+
+    @staticmethod
+    def asset_digest():
+        digest = hashlib.sha256()
+        for name in FRONTEND_ASSETS:
+            digest.update(name.encode())
+            digest.update((WEB / name).read_bytes())
+        return digest.hexdigest()
+
+    def poll_assets(self):
+        try:
+            signature = self.asset_signature()
+            if signature == self._asset_signature:
+                self._asset_candidate = None
+                return
+            now = time.monotonic()
+            if signature != self._asset_candidate:
+                self._asset_candidate, self._asset_candidate_at = signature, now
+                return
+            if now - self._asset_candidate_at < 3:
+                return
+            digest = self.asset_digest()
+            if self.asset_signature() != signature:
+                self._asset_candidate = None
+                return
+            self._asset_signature, self._asset_candidate = signature, None
+            with self.changes:
+                if self.frontend_version != digest:
+                    self.frontend_version = digest
+                    self.changed()
+        except OSError:
+            # Atomic asset replacement may momentarily remove a file. Publish
+            # only a complete, settled set, never an intermediate deployment.
+            self._asset_candidate = None
+
+    def close(self):
+        self.closed.set()
+        with self.changes:
+            self.changes.notify_all()
+        self.store.close()
+
     def refresh(self):
         with self.lock:
+            changed = False
             try:
                 attachments = {}
                 cards = read_records(self.config, attachments)
                 changed = self.store.import_cards(cards)
+                self._owner_cards = cards
                 self.attachments = attachments
-                if self.error or changed:
-                    self.version += 1
+                changed = self.error is not None or changed
                 self.error = None
-            except (OSError, ValueError) as exc:
+            except (OSError, ValueError, sqlite3.Error) as exc:
                 error = str(exc) if isinstance(exc, RecordFieldError) else 'Eine Datenquelle ist nicht lesbar. Der letzte bekannte Stand bleibt sichtbar.'
-                if self.error != error:
-                    self.version += 1
+                changed = self.error != error
                 self.error = error
+            # Owner lifecycle still changes when an independent source is offline.
+            if self.thread_lifecycle.refresh(self._owner_cards) or changed:
+                self.changed()
+
+    def require_owner(self, thread_id):
+        # Check metadata again at the last send boundary: an archived/deleted
+        # task must not be reactivated by a previously queued action result.
+        if self.thread_lifecycle.path is None:
+            return
+        with self.lock:
+            targets = self._owner_cards + [{'thread_id': thread_id, 'host_id': 'local'}]
+            if self.thread_lifecycle.refresh(targets):
+                self.changed()
+            state = self.thread_lifecycle.project([{'thread_id': thread_id, 'host_id': 'local'}])[0]
+        if state['owner_state'] in ('archived', 'removed'):
+            label = 'archiviert' if state['owner_state'] == 'archived' else 'gelöscht'
+            raise DeliveryError(f'Die zuständige Aufgabe wurde in Codex {label}. Es wurde keine neue Anweisung gesendet.')
+        if state['owner_state_stale']:
+            raise DeliveryError('Der Aufgabenstatus ist vorübergehend nicht verfügbar. Die Anweisung wurde noch nicht gesendet.')
 
     def watch(self):
-        while not self.closed.wait(3):
+        while not self.closed.wait(1):
             self.refresh()
+            self.poll_store()
+            self.poll_assets()
             self.poll_actions()
             self.wake_deliveries()
             self.telemetry.tick()
@@ -99,7 +200,7 @@ class App:
             result = self.actions.poll()
             if result:
                 self.action_events.finish(result['event_id'], result['state'], result['message'])
-                self.version += 1
+                self.changed()
 
     def wake_deliveries(self):
         # Drain only durable results of explicit clicks, never generate periodic AI work.
@@ -108,7 +209,7 @@ class App:
         def deliver():
             try:
                 if deliver_action_results(self.action_events, self.desktop):
-                    self.version += 1
+                    self.changed()
             finally:
                 self.delivery_lock.release()
         threading.Thread(target=deliver, daemon=True).start()
@@ -127,8 +228,8 @@ class App:
                 if running and running['state'] == 'running':
                     shared = running['event_id']
                 if self.config.get('resume_after_unlock'):
-                    targets.extend((c, c['revision'], False) for c in self.store.snapshot()
-                        if c['id'] != card['id'] and c.get('status') != 'Done' and c.get('thread_id')
+                    targets.extend((c, c['revision'], False) for c in self.snapshot()['cards']
+                        if not c['archived'] and c['id'] != card['id'] and c.get('status') != 'Done' and c.get('thread_id')
                         and any(a['kind'] == 'unlock_bitwarden' for a in public_actions(c, self.config)))
             event_id = self.action_events.begin(request_id, card, revision, action, targets, shared)
             try:
@@ -146,19 +247,34 @@ class App:
             except Exception:
                 result = dict(state='failed', message='Die Aktion konnte nicht bestätigt werden. Bitte den Zustand prüfen.')
             self.action_events.finish(event_id, result['state'], result['message'])
-            self.version += 1
+            self.changed()
         self.wake_deliveries()
         return dict(result, event_id=event_id)
 
     def snapshot(self):
+        # Capture the revision before reading content. If a writer commits while
+        # these queries run, its newer SSE revision still forces a follow-up read.
+        with self.lock:
+            with self.changes:
+                metadata = dict(instance_id=self.instance_id, version=self.version,
+                                frontend_version=self.frontend_version, source_error=self.error)
         cards = self.store.snapshot()
         action_results = self.action_events.snapshot()
+        with self.lock:
+            cards = self.thread_lifecycle.project(cards)
+            metadata['thread_error'] = self.thread_lifecycle.error
+        cards = [c for c in cards if c['owner_state'] != 'removed']
         for card in cards:
+            card['archived_manually'] = card['archived']
+            if card['owner_state'] == 'archived':
+                card['archived'] = True
+                card['archived_at'] = card['archived_at'] or card['owner_archived_at']
+                card['choices'] = []
             card.setdefault('urgency', 'normal')
-            card['actions'] = public_actions(card, self.config)
+            card['actions'] = [] if card['owner_state'] == 'archived' else public_actions(card, self.config)
             card['action_results'] = action_results.get(card['id'], [])
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
-        return dict(cards=cards, local_action=self.actions.snapshot(), version=self.version, source_error=self.error,
+        return dict(cards=cards, local_action=self.actions.snapshot(), **metadata,
                     title=self.config.get('title', 'Mein Arbeitsraum'), demo=self.config.get('demo', False),
                     delivery_enabled=bool(self.desktop), pairing_enabled=bool(self.remote_origin), csrf=self.csrf)
 
@@ -302,18 +418,18 @@ def handler_for(app):
                 self.security_headers()
                 self.send_header('Connection', 'close')
                 self.end_headers()
-                last = -1
+                last = None
                 try:
                     while not app.closed.is_set():
-                        version = app.version
+                        version = app.revision()
                         if version != last:
-                            self.wfile.write(f'data: {version}\n\n'.encode())
+                            event_id = f'{version["instance_id"]}:{version["version"]}'
+                            self.wfile.write(f'id: {event_id}\ndata: {json.dumps(version)}\n\n'.encode())
                             last = version
                         else:
                             self.wfile.write(b': heartbeat\n\n')
                         self.wfile.flush()
-                        if app.closed.wait(3):
-                            break
+                        app.wait_for_revision(last)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
                 self.close_connection = True
@@ -360,12 +476,15 @@ def handler_for(app):
                 card_id, expected = body.get('card'), body.get('revision')
                 if not isinstance(card_id, str) or not isinstance(expected, str):
                     raise ValueError('Karte oder Stand fehlt.')
+                if route in ('/api/archive', '/api/reply', '/api/action', '/api/action-retry'):
+                    owner_card, _ = app.store.get(card_id)
+                    app.require_owner(owner_card.get('thread_id'))
                 if route == '/api/archive':
                     archived = body.get('archived')
                     if not isinstance(archived, bool):
                         raise ValueError('Der Archivstatus muss wahr oder falsch sein.')
                     app.store.set_archived(card_id, expected, archived)
-                    app.version += 1
+                    app.changed()
                     return self.json(200, {'ok': True})
                 if route == '/api/action-retry':
                     card, revision = app.store.get(card_id)
@@ -373,7 +492,7 @@ def handler_for(app):
                         raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
                     event_id = str(uuid.UUID(body.get('event_id', '')))
                     app.action_events.retry(event_id, card_id, card.get('thread_id') or '')
-                    app.version += 1
+                    app.changed()
                     app.wake_deliveries()
                     return self.json(200, {'message':'Gespeichertes Ergebnis wird erneut zugestellt.'})
                 if route == '/api/action':
@@ -390,7 +509,7 @@ def handler_for(app):
                     return self.json(200, result)
                 if route == '/api/seen':
                     app.store.mark_seen(card_id, expected)
-                    app.version += 1
+                    app.changed()
                     return self.json(200, {'ok': True})
                 if route == '/api/reply':
                     text = body.get('text', '').strip()
@@ -412,9 +531,11 @@ def handler_for(app):
                                 app.store.finish_reply(rid, 'delivered', receipt)
                             except DeliveryError as exc:
                                 app.store.finish_reply(rid, 'unknown' if exc.ambiguous else 'blocked', str(exc))
-                        app.version += 1
+                        app.changed()
                     return self.json(200, {'ok': True, 'id': rid})
                 return self.json(404, {'error': 'Nicht gefunden.'})
+            except DeliveryError as exc:
+                return self.json(409, {'error': str(exc)})
             except (ValueError, TypeError, AttributeError) as exc:
                 return self.json(409, {'error': str(exc) if isinstance(exc, ValueError) else 'Ungültige Anfrage.'})
             except Exception:
@@ -439,7 +560,7 @@ def main():
     try:
         server.serve_forever()
     finally:
-        app.closed.set()
+        app.close()
         server.server_close()
 
 

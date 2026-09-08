@@ -574,7 +574,9 @@ async function testActionResults(page,snapshot){
 
   // Urgency comes from explicit source data; scope counts deduplicate decisions and project masters.
   const dueDates=await page.evaluate(()=>{const now=new Date(),day=offset=>new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset,12).toISOString();return {past:day(-1),today:day(0),future:day(1)};});
-  const urgencyFixture={...snapshot,version:920001,cards:[]};
+  // This independent fixture has its own version sequence; do not present it as
+  // an older snapshot from the preceding weighted graph's server instance.
+  const urgencyFixture={...snapshot,instance_id:'synthetic-urgency-fixture',version:920001,cards:[]};
   const urgencyCard=(id,title,fields={})=>({...sample,id,title,project:'Urgency test',kind:'Execution',status:'In Progress',visibility:'team',needs_owner:false,unread:true,urgency:'normal',due_at:null,replies:[],choices:[],attachments:[],depends_on:[],waiting_on:'',attention_group:'',thread_id:id,...fields});
   urgencyFixture.cards=[
    urgencyCard('u:master','Urgency master',{kind:'Project',needs_owner:true,thread_id:'urgency-owner'}),

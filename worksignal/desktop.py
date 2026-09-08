@@ -33,6 +33,7 @@ class Desktop:
         self.path = path
         self.allowed = set(allowed)
         self.open_unloaded = open_unloaded
+        self.delivery_guard = None
         self._send_locks = {thread: threading.Lock() for thread in self.allowed}
 
     def open_thread(self, thread_id):
@@ -175,6 +176,8 @@ class Desktop:
             raise DeliveryError('Für diese Aufgabe ist noch keine Zustellung eingerichtet.')
         # Manual replies and action results share one ordered channel per owner.
         with self._send_locks[thread_id]:
+            if self.delivery_guard:
+                self.delivery_guard(thread_id)
             return self._send_locked(thread_id, text, message_id)
 
     def _send_locked(self, thread_id, text, message_id):
@@ -192,6 +195,8 @@ class Desktop:
                     method, version = 'thread-follower-start-turn', 2
                     params = dict(conversationId=thread_id, turnStart={'request': {'threadId': thread_id,
                         'input': user_input, 'clientUserMessageId': message_id}, 'context': {'inheritThreadSettings': True}})
+                if self.delivery_guard:
+                    self.delivery_guard(thread_id)
                 dispatched = True
                 response = self.request(s, method, params, client, version, target)
                 # Only these exact pre-submission rejections permit a start in the same owner.
@@ -200,6 +205,8 @@ class Desktop:
                 inactive_errors = (f'Cannot steer conversation {thread_id} because its active turn already ended',
                                    f'Cannot steer conversation {thread_id} without an active turn id')
                 if mode == 'steer' and response.get('resultType') == 'error' and inactive in inactive_errors:
+                    if self.delivery_guard:
+                        self.delivery_guard(thread_id)
                     method = 'thread-follower-start-turn'
                     params = dict(conversationId=thread_id, turnStart={'request': {'threadId': thread_id,
                         'input': user_input, 'clientUserMessageId': message_id}, 'context': {'inheritThreadSettings': True}})

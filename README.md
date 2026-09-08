@@ -304,3 +304,33 @@ horizontally; Shift+wheel also pans horizontally. Trackpad pinch (Ctrl+wheel)
 zooms around the pointer at twice the former sensitivity. Touch pinch also uses
 double sensitivity and follows the moving midpoint. Zoom buttons keep their
 existing steps, and scrolling or pinching preserves the camera across updates.
+
+## Automatic updates and Codex task lifecycle
+
+Source changes are checked each second and published through an immediate SSE
+notification. The snapshot and event share an `instance_id` and integer `version`,
+so a server restart cannot reuse a browser's last revision. External changes to
+Cuntrol's SQLite store also notify connected browsers. Snapshot requests are
+serialized and rechecked after reconnection, tab activation, and network recovery;
+a visible-tab read every 15 seconds covers silently interrupted event streams.
+
+Optional `desktop.state_db` points to the local Codex metadata database, for
+example `/home/veit/.codex/state_5.sqlite`. Cuntrol reads only referenced task IDs,
+`archived`, and `archived_at` in read-only mode. An archived owner moves its cards
+into Cuntrol's archive; restoring that task in Codex restores those cards unless
+independently archived in Cuntrol. The source records, replies, read state and
+revisions stay unchanged. A previously observed owner missing from two healthy
+reads is hidden; never-observed or remote owners are not assumed deleted. Failed
+reads or database replacement preserve the last known state. A bounded private
+metadata cache retains presence evidence for original delivery targets.
+
+Removed or externally archived cards close their open dialog, preserve the draft,
+and update lists, graphs and counters. Archived/deleted owners cannot receive new
+instructions or queued action results; task restoration belongs in Codex. Reading
+an archived card and marking it seen remain available.
+
+Settled changes to the served frontend publish `frontend_version`. Updated clients
+reload automatically when no dialog, editor or send is active, preserving scope,
+filters, scroll and graph camera. Drafts remain in the browser session. A browser
+still running a version from before this mechanism needs one initial reload to
+install it; subsequent interface updates need no manual refresh.

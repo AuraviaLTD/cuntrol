@@ -22,6 +22,7 @@ const labels = {'To-Do':'Als Nächstes','In Progress':'In Arbeit','Waiting':'War
 const delivery = {sending:'Wird zugestellt …',delivered:'Von Codex angenommen',blocked:'Noch nicht zugestellt',unknown:'Zustellung unklar',demo:'Demo-Antwort gespeichert',superseded:'Durch spätere Antwort ersetzt'};
 const isAttention = c => c.needs_owner || c.status === 'BLOCKER' || isDueCritical(c);
 const isOpen = c => c.status !== 'Done';
+const ownerUnavailable=c=>['archived','removed'].includes(c?.owner_state);
 function localDay(value=new Date()){const d=new Date(value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 function isDueCritical(c){if(!isOpen(c)||c.urgency!=='critical'||!c.due_at)return false;const due=new Date(c.due_at);return !Number.isNaN(due.getTime())&&localDay(due)<=localDay();}
 function urgencyBadge(c){if(!isOpen(c)||!['urgent','critical'].includes(c.urgency))return '';return `<span class="urgency-badge ${esc(c.urgency)} ${isDueCritical(c)?'today-critical':''}">${isDueCritical(c)?'Heute kritisch':c.urgency==='critical'?'Kritisch':'Dringend'}</span>`;}
@@ -54,9 +55,55 @@ setInterval(updateTimes,30000);
 
 function notify(text){ $('#toast').textContent=text; $('#toast').hidden=false; clearTimeout(notify.timer); notify.timer=setTimeout(()=>$('#toast').hidden=true,5000); }
 async function api(path, body){ const r = await fetch('/api/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Worksignal-CSRF':data.csrf||''}:{},body:body?JSON.stringify(body):undefined}); const result=await r.json(); if(!r.ok) throw new Error(result.error||'Die Verbindung ist unterbrochen.'); return result; }
-async function refresh(){ const fresh=await api('snapshot'); const changed=fresh.version!==data.version; fresh.cards=canonicalProjectCards(fresh.cards); data=fresh; $('#workspace').hidden=false;window.machineTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled; $('#login').hidden=true; $('#workspace-title').textContent=data.title; $('#demo').hidden=!data.demo; $('#source-error').hidden=!data.source_error; $('#source-error').textContent=data.source_error||''; if(changed){render();if($('#detail').open){const card=data.cards.find(c=>c.id===selected);if(card)renderDetail(card);}} }
+let refreshPromise=null,refreshQueued=false,loadedFrontendVersion=null,pendingFrontendVersion=null,reloadTimer=null,reloading=false;
+function saveViewForReload(){
+ disposeGraph?.();disposeGraph=null;
+ sessionStorage.setItem('cuntrol:resume-view',JSON.stringify({url:location.href,search:$('#search').value,project:$('#project-filter').value,scrollX,scrollY,cameras:[...graphCameras]}));
+}
+function maybeReloadFrontend(){
+ clearTimeout(reloadTimer);
+ if(!pendingFrontendVersion||reloading)return;
+ const active=document.activeElement,busy=sending||actionRequests.size||actionDeliveryRequests.size||archiving.size||document.querySelector('dialog[open]')||active?.matches('input,textarea,select,[contenteditable="true"]');
+ if(busy){reloadTimer=setTimeout(maybeReloadFrontend,1000);return;}
+ reloading=true;saveViewForReload();location.reload();
+}
+function noteFrontendVersion(version){
+ if(!version)return;
+ if(!loadedFrontendVersion){loadedFrontendVersion=version;return;}
+ if(version===loadedFrontendVersion){pendingFrontendVersion=null;return;}
+ pendingFrontendVersion=version;clearTimeout(reloadTimer);reloadTimer=setTimeout(maybeReloadFrontend,1000);
+}
+let resumeView=null;
+try{resumeView=JSON.parse(sessionStorage.getItem('cuntrol:resume-view'));sessionStorage.removeItem('cuntrol:resume-view');if(resumeView?.url!==location.href)resumeView=null;if(resumeView)for(const [key,camera] of resumeView.cameras||[])graphCameras.set(key,camera);}catch{resumeView=null;}
+function applySnapshot(fresh){
+ if(fresh.instance_id===data.instance_id&&Number.isFinite(fresh.version)&&Number.isFinite(data.version)&&fresh.version<data.version)return;
+ const changed=fresh.instance_id!==data.instance_id||fresh.version!==data.version,previous=data.cards.find(c=>c.id===selected);
+ fresh.cards=canonicalProjectCards(fresh.cards);data=fresh;
+ $('#workspace').hidden=false;window.machineTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error;$('#source-error').textContent=data.source_error||data.thread_error||'';
+ noteFrontendVersion(fresh.frontend_version);
+ if(changed){
+  if(resumeView){$('#search').value=resumeView.search||'';const option=document.createElement('option');option.value=resumeView.project||'';$('#project-filter').append(option);$('#project-filter').value=option.value;}
+  const current=data.cards.find(c=>c.id===selected),removed=$('#detail').open&&(!current||Boolean(previous?.archived)!==Boolean(current.archived));
+  if(removed)closeDialog($('#detail'));
+  render();
+  if($('#detail').open&&current)renderDetail(current);
+  if(removed){$('#board').focus({preventScroll:true});notify(!current?'Die Karte wurde entfernt. Dein Entwurf bleibt gespeichert.':current.archived?'Die Karte wurde archiviert. Dein Entwurf bleibt gespeichert.':'Die Karte wurde wiederhergestellt. Dein Entwurf bleibt gespeichert.');}
+  if(resumeView){window.scrollTo(resumeView.scrollX||0,resumeView.scrollY||0);resumeView=null;}
+ }
+}
+function refresh(){
+ refreshQueued=true;
+ if(refreshPromise)return refreshPromise;
+ refreshPromise=(async()=>{while(refreshQueued){refreshQueued=false;applySnapshot(await api('snapshot'));}})().finally(()=>{refreshPromise=null;});
+ return refreshPromise;
+}
 function connectionStatus(live,label){$('#connection').classList.toggle('live',live);$('#connection').title=label;$('#connection').setAttribute('aria-label',label);$('#connection-label').textContent=label;}
-function connect(){ stream?.close(); stream=new EventSource('/api/events'); stream.onopen=()=>connectionStatus(true,'Verbunden'); stream.onmessage=()=>refresh().catch(e=>notify(e.message)); stream.onerror=()=>connectionStatus(false,'Verbindung unterbrochen'); }
+function resync(){if(!$('#workspace').hidden&&!document.hidden)refresh().catch(()=>connectionStatus(false,'Verbindung unterbrochen'));}
+function connect(){stream?.close();stream=new EventSource('/api/events');stream.onopen=()=>{connectionStatus(true,'Verbunden');resync();};stream.onmessage=()=>refresh().catch(()=>connectionStatus(false,'Verbindung unterbrochen'));stream.onerror=()=>connectionStatus(false,'Verbindung unterbrochen');}
+// Deterministic read-only recovery covers a sleeping tab or a silent SSE proxy gap.
+for(const event of ['online','focus','pageshow'])window.addEventListener(event,resync);
+document.addEventListener('visibilitychange',resync);
+setInterval(resync,15000);
 function baseFiltered(){ const q=$('#search').value.toLowerCase();return scopedCards().filter(c=>(!$('#project-filter').value||c.project===$('#project-filter').value)&&(!q||[c.title,c.project,c.outcome,c.next,c.waiting_on,...(c.attachments||[]).map(a=>[a.title,a.caption,...(a.rows||[]).flat(),...(a.items||[]).map(i=>[i.label,i.value,i.detail].join(' '))].join(' '))].join(' ').toLowerCase().includes(q))); }
 function filterStatus(cards,filter=statusFilter){
  if(filter==='attention')return attentionCards(cards);
@@ -81,9 +128,9 @@ function cardText(c){
  return `${outcome?`<p class="summary">${esc(outcome)}</p>`:''}${waiting?`<div class="waiting"><strong>Worauf es wartet</strong>${esc(waiting)}</div>`:''}${next?`<div class="next"><strong>Nächster Schritt</strong>${esc(next)}</div>`:''}`;
 }
 function directActions(c){
- const actions=isOpen(c)?c.actions||[]:[],result=c.action_results?.[0];
+ const actions=isOpen(c)&&!ownerUnavailable(c)?c.actions||[]:[],result=c.action_results?.[0];
  const status={pending:'Ergebnis wird dem Chat mitgeteilt',sending:'Ergebnis wird dem Chat mitgeteilt',delivered:'Ergebnis im Chat angekommen',blocked:'Ergebnis gespeichert; der Chat ist nicht erreichbar.',unknown:'Chat-Zustellung unbestätigt. Es wird nicht automatisch erneut gesendet.',skipped:'Ergebnis gespeichert; keine Chat-Mitteilung vorgesehen.'};
- return `<div class="direct-actions" aria-label="Direktaktionen" ${!actions.length&&!result?'hidden':''}>${actions.map(a=>`<button type="button" class="direct-action" data-id="${esc(c.id)}" data-action="${esc(a.id)}" ${actionRequests.has(actionKey(c.id,a.id))||(a.kind==='unlock_bitwarden'&&data.local_action?.state==='running')?'disabled':''}>${esc(a.label)} ↗</button>`).join('')}${!result&&actions.some(a=>a.kind==='unlock_bitwarden')?`<span class="hint">${esc(data.local_action?.message||'Öffnet den nativen Dialog auf deinem Desktop — ohne KI-Aufruf.')}${data.local_action?.at?' · '+timeTag(data.local_action.at):''}</span>`:''}${result?`<section class="receipt action-result hint ${esc(result.delivery_state)}" data-event-id="${esc(result.event_id)}" aria-live="polite"><strong>${esc(result.label||'Aktionsergebnis')}</strong>${result.at?' · '+timeTag(result.at):''}<p>${esc(result.message)}</p>${status[result.delivery_state]?`<p class="action-delivery">${esc(status[result.delivery_state])}</p>`:''}${result.delivery_state==='blocked'?`<button type="button" data-id="${esc(c.id)}" data-action-retry="${esc(result.event_id)}" ${actionDeliveryRequests.has(result.event_id)?'disabled':''}>Ergebnis erneut zustellen</button>`:''}</section>`:''}</div>`;
+ return `<div class="direct-actions" aria-label="Direktaktionen" ${!actions.length&&!result?'hidden':''}>${actions.map(a=>`<button type="button" class="direct-action" data-id="${esc(c.id)}" data-action="${esc(a.id)}" ${actionRequests.has(actionKey(c.id,a.id))||(a.kind==='unlock_bitwarden'&&data.local_action?.state==='running')?'disabled':''}>${esc(a.label)} ↗</button>`).join('')}${!result&&actions.some(a=>a.kind==='unlock_bitwarden')?`<span class="hint">${esc(data.local_action?.message||'Öffnet den nativen Dialog auf deinem Desktop — ohne KI-Aufruf.')}${data.local_action?.at?' · '+timeTag(data.local_action.at):''}</span>`:''}${result?`<section class="receipt action-result hint ${esc(result.delivery_state)}" data-event-id="${esc(result.event_id)}" aria-live="polite"><strong>${esc(result.label||'Aktionsergebnis')}</strong>${result.at?' · '+timeTag(result.at):''}<p>${esc(result.message)}</p>${status[result.delivery_state]?`<p class="action-delivery">${esc(status[result.delivery_state])}</p>`:''}${result.delivery_state==='blocked'&&!ownerUnavailable(c)?`<button type="button" data-id="${esc(c.id)}" data-action-retry="${esc(result.event_id)}" ${actionDeliveryRequests.has(result.event_id)?'disabled':''}>Ergebnis erneut zustellen</button>`:''}</section>`:''}</div>`;
 }
 function actionKey(id,action){return JSON.stringify([id,action]);}
 function updateActionButtons(){document.querySelectorAll('button[data-action]').forEach(button=>{const c=data.cards.find(c=>c.id===button.dataset.id),a=c?.actions?.find(a=>a.id===button.dataset.action);button.disabled=!c||!isOpen(c)||!a||actionRequests.has(actionKey(c.id,a.id))||(a.kind==='unlock_bitwarden'&&data.local_action?.state==='running');});}
@@ -114,7 +161,7 @@ async function runDirectAction(id,action){
  finally{actionRequests.delete(key);updateActionButtons();}
 }
 function cardChoices(c){
- if(!isOpen(c)||isAnswered(c)||!(c.thread_id||data.demo)||!c.choices?.length)return '';
+ if(!isOpen(c)||ownerUnavailable(c)||isAnswered(c)||!(c.thread_id||data.demo)||!c.choices?.length)return '';
  const choices=c.choices.map(choice=>`<button type="button" class="card-choice" title="Diese Antwort sofort senden" ${sending?'disabled':''} data-id="${esc(c.id)}" data-choice="${esc(choice)}">${esc(choice)}</button>`);
  return `<div class="choices card-choices" aria-label="Antwortvorschläge">${choices.slice(0,3).join('')}${choices.length>3?`<details><summary>Weitere ${choices.length-3} Antworten</summary><div class="choices">${choices.slice(3).join('')}</div></details>`:''}</div>`;
 }
@@ -144,7 +191,7 @@ function cardResults(c,preview=false){
  const items=preview?all.slice(0,1):all;
  return `<section class="${preview?'card-results-preview':'card-results'}" aria-label="Ergebnisse">${items.map(a=>`<section class="result-block"><h3>${esc(a.title||'Bild')}</h3>${resultContent(a,preview)}${a.caption&&a.type!=='image'?`<p class="result-caption">${esc(a.caption)}</p>`:''}${!preview&&a.sources?.length?`<div class="result-sources"><span>Quellen</span>${a.sources.map(source=>`<a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.label)} ↗</a>`).join('')}</div>`:''}</section>`).join('')}${preview?`<button class="open results-open" data-id="${esc(c.id)}">${all.length} ${all.length===1?'Ergebnis':'Ergebnisse'} ansehen ↗</button>`:''}</section>`;
 }
-function archiveButton(c){const label=c.archived?'Wiederherstellen':'Archivieren';return `<button type="button" class="quiet card-archive" data-card-archive="${esc(c.id)}" data-archived="${!c.archived}" title="${label}" aria-label="${esc(c.title)}: ${label}" ${archiving.has(c.id)?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3Z"/><path d="${c.archived?'m9 15 3-3 3 3M12 12v6':'M9 13h6'}"/></svg></button>`;}
+function archiveButton(c){if(ownerUnavailable(c))return '<span class="hint">Aufgabe in Codex archiviert</span>';const label=c.archived?'Wiederherstellen':'Archivieren';return `<button type="button" class="quiet card-archive" data-card-archive="${esc(c.id)}" data-archived="${!c.archived}" title="${label}" aria-label="${esc(c.title)}: ${label}" ${archiving.has(c.id)?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3Z"/><path d="${c.archived?'m9 15 3-3 3 3M12 12v6':'M9 13h6'}"/></svg></button>`;}
 function card(c){const answered=isAnswered(c);const needs=isAttention(c)&&!answered;const key=c.id+c.revision;const pulse=needs&&c.unread&&!pulsed.has(key);if(pulse)pulsed.add(key);return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${pulse?'pulse':''} ${isDueCritical(c)?'today-critical':''} ${c.status==='In Progress'?'working':''}">${c.status==='In Progress'?'<svg class="working-indicator" viewBox="0 0 24 24" role="img" aria-label="In Arbeit"><title>In Arbeit laut letzter Projektmeldung</title><circle class="working-track" cx="12" cy="12" r="8"/><circle class="working-spinner" cx="12" cy="12" r="8" pathLength="100"/></svg>':''}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}">${answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.status==='In Progress'?'In Arbeit':c.unread?'Neu':esc(labels[c.status])}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}${cardText(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;}
 function empty(title,text){return `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;}
 function group(title,cards,note=''){return `<div class="section-label">${esc(title)} <small>${cards.length} ${esc(note)}</small></div><div class="grid">${cards.map(card).join('')}</div>`;}
@@ -181,8 +228,8 @@ const detailFocusKey=el=>{if(!el)return null;const attrs=['id','href','data-acti
 function renderDetail(c){
  const dialog=$('#detail'),scrollTop=dialog.scrollTop;
  if(!sending&&!$('#reply').value.trim())selectedRevision=c.revision;
- $('#archive-detail').textContent=c.archived?'Wiederherstellen':'Archivieren';
- $('#archive-detail').dataset.archived=String(!c.archived);$('#archive-detail').disabled=archiving.has(c.id);
+ $('#archive-detail').textContent=ownerUnavailable(c)?'In Codex archiviert':c.archived?'Wiederherstellen':'Archivieren';
+ $('#archive-detail').dataset.archived=String(!c.archived);$('#archive-detail').disabled=archiving.has(c.id)||ownerUnavailable(c);
  $('#detail-project').textContent=c.project+(c.visibility==='private'?' · Nur für dich':'');
  const status=`<span class="badge ${isAttention(c)?'warn':''}">${esc(labels[c.status])}</span>${c.status==='In Progress'?'<svg class="working-indicator" viewBox="0 0 24 24" role="img" aria-label="In Arbeit laut letzter Projektmeldung"><circle class="working-track" cx="12" cy="12" r="8"/><circle class="working-spinner" cx="12" cy="12" r="8" pathLength="100"/></svg>':''}`;
  if($('#detail-status').innerHTML!==status)$('#detail-status').innerHTML=status;
@@ -200,7 +247,7 @@ function renderDetail(c){
  }
  const choices=(c.choices||[]).map(choice=>`<button type="button" data-choice="${esc(choice)}">${esc(choice)}</button>`).join('');
  if($('#choices').innerHTML!==choices){const focused=document.activeElement?.closest('#choices [data-choice]')?.dataset.choice;$('#choices').innerHTML=choices;if(focused)[...$('#choices').children].find(b=>b.dataset.choice===focused)?.focus({preventScroll:true});}
- $('#reply-form').hidden=!c.thread_id&&!data.demo;
+ $('#reply-form').hidden=ownerUnavailable(c)||(!c.thread_id&&!data.demo);
  $('#send').disabled=sending||(!data.delivery_enabled&&!data.demo);
  $('#detail-update').hidden=selectedRevision===c.revision;
  $('#detail').classList.toggle('has-results',!!c.attachments?.length);
@@ -216,9 +263,9 @@ function openDetail(id,focusReply=false){
 }
 $('#use-current-detail').onclick=()=>{const c=data.cards.find(c=>c.id===selected);if(!c||sending)return;selectedRevision=c.revision;messageId=null;sentText=null;$('#detail-update').hidden=true;$('#reply-error').hidden=true;$('#reply').focus({preventScroll:true});};
 $('#board').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.actionRetry){retryActionResult(b.dataset.id,b.dataset.actionRetry);}else if(b.dataset.action){runDirectAction(b.dataset.id,b.dataset.action);}else if(b.classList.contains('card-choice')){const c=data.cards.find(c=>c.id===b.dataset.id);if(c)sendAnswer(c.id,c.revision,b.dataset.choice,false);}else if(b.classList.contains('seen'))seen(b.dataset.id);else if(b.classList.contains('open'))openDetail(b.dataset.id,b.dataset.focusReply==='true');else if(b.dataset.project){$('#project-filter').value=b.dataset.project;navigate('kanban');}});
-document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{$('#more-nav').open=false;navigate(b.dataset.view);});['#search','#project-filter'].forEach(s=>$(s).addEventListener('input',render));$('#close-detail').onclick=()=>$('#detail').close();$('#detail').addEventListener('click',e=>{if(e.target===$('#detail')){const r=$('#detail').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('#detail').close();}});$('#choices').onclick=e=>{const b=e.target.closest('[data-choice]');if(b){$('#reply').value=b.dataset.choice;$('#reply').dispatchEvent(new Event('input'));$('#reply').focus();}};$('#reply').oninput=()=>{if(selected)sessionStorage.setItem('draft:'+selected,$('#reply').value);};
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{$('#more-nav').open=false;navigate(b.dataset.view);});['#search','#project-filter'].forEach(s=>$(s).addEventListener('input',render));$('#close-detail').onclick=()=>closeDialog($('#detail'));$('#detail').addEventListener('click',e=>{if(e.target===$('#detail')){const r=$('#detail').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog($('#detail'));}});$('#choices').onclick=e=>{const b=e.target.closest('[data-choice]');if(b){$('#reply').value=b.dataset.choice;$('#reply').dispatchEvent(new Event('input'));$('#reply').focus();}};$('#reply').oninput=()=>{if(selected)sessionStorage.setItem('draft:'+selected,$('#reply').value);};
 // Explicit Escape handling also works when the reply field has focus in Chromium variants.
-function closeDialog(dialog){if(dialog.id==='detail'&&selected)sessionStorage.setItem('draft:'+selected,$('#reply').value);dialog.close();if(dialog.id==='pair-dialog')$('#pair-link').value='';}
+function closeDialog(dialog){if(dialog.id==='detail'&&selected)sessionStorage.setItem('draft:'+selected,$('#reply').value);const previous=restoringDialogFocus;restoringDialogFocus=true;try{dialog.close();}finally{restoringDialogFocus=previous;}if(dialog.id==='pair-dialog')$('#pair-link').value='';}
 document.addEventListener('keydown',e=>{
  if(e.key!=='Escape'||e.isComposing)return;
  const dialog=[...document.querySelectorAll('dialog[open]')].at(-1);
@@ -246,7 +293,7 @@ async function sendAnswer(id,revision,text,fromForm=true,retryId=null){
   const confirmed=receipt?.state==='delivered'||(data.demo&&receipt?.state==='demo');
   if(confirmed){
    if(fromForm&&sessionStorage.getItem('draft:'+id)===draft)sessionStorage.removeItem('draft:'+id);
-   if(selected===id&&$('#detail').open)$('#detail').close();
+   if(selected===id&&$('#detail').open)closeDialog($('#detail'));
   }else if(fromForm&&selected===id){
    if(c)renderDetail(c);
   }
@@ -299,7 +346,7 @@ $('.sidebar').addEventListener('focusout',event=>{if(!$('.sidebar').contains(eve
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&$('#more-nav').open){$('#more-nav').open=false;$('#more-nav summary').focus();}});
 
 async function archiveCard(id,archived,expected=null){
- const c=data.cards.find(c=>c.id===id);if(!c||archiving.has(id))return;
+ const c=data.cards.find(c=>c.id===id);if(!c||ownerUnavailable(c)||archiving.has(id))return;
  archiving.add(id);document.querySelectorAll('[data-card-archive]').forEach(b=>{if(b.dataset.cardArchive===id)b.disabled=true;});if(selected===id)$('#archive-detail').disabled=true;
  try{
   await api('archive',{card:id,revision:expected||c.revision,archived});

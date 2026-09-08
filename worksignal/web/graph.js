@@ -1,5 +1,6 @@
 'use strict';
 const graphCameras=new Map(),surfacedBlockers=new Map();
+let restoringDialogFocus=false;
 // Project names are presentation, not card identity. Normalize only browser
 // snapshots: source revisions, receipts, owners and visibility remain untouched.
 const projectName=value=>String(value??'').normalize('NFKC').trim().replace(/\s+/g,' ');
@@ -156,7 +157,7 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   n.box={x:boxLeft,y:boxTop,width:Math.ceil(box.x+box.width)+5-boxLeft,height:Math.ceil(box.y+box.height)+5-boxTop};n.baseBox={...n.box};
   n.alignLabel=()=>{if(n.kind==='project')return;const left=n.labelSide==='left';text.setAttribute('text-anchor',left?'end':'start');text.querySelectorAll('tspan').forEach(span=>span.setAttribute('x',left?-n.r-11:n.r+11));labelHit.setAttribute('x',left?-textBox.x-textBox.width-4:textBox.x-4);};
   n.el.addEventListener('pointerenter',()=>highlight(n.id));n.el.addEventListener('pointerleave',()=>highlight(focused));
-  n.el.addEventListener('focus',()=>{if(n.el.matches(':focus-visible')){fitted=false;zoom=Math.max(1,zoom);pan={x:(svg.clientWidth||1000)/2-n.x*zoom,y:140-n.y*zoom};draw();}});
+  n.el.addEventListener('focus',()=>{if(!restoringDialogFocus&&n.el.matches(':focus-visible')){fitted=false;zoom=Math.max(1,zoom);pan={x:(svg.clientWidth||1000)/2-n.x*zoom,y:140-n.y*zoom};draw();}});
   n.el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();activate(n);}});
  });
  let fitted=graphCameras.get(cameraKey)?.fitted??true;
