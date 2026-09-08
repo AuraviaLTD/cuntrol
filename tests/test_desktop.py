@@ -5,7 +5,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
-from worksignal.desktop import Desktop, DeliveryError
+from worksignal.desktop import Desktop, DeliveryError, MAX_FRAME_BYTES, SNAPSHOT_TIMEOUT_SECONDS
 
 
 class Context:
@@ -132,14 +132,24 @@ class DesktopTests(unittest.TestCase):
 
     def test_snapshot_size_limit_and_absolute_deadline(self):
         adapter=Desktop('unused',['a'])
-        wire=Wire(raw=struct.pack('<I',32*1024*1024+1))
+        wire=Wire(raw=struct.pack('<I',MAX_FRAME_BYTES+1))
         with self.assertRaises(DeliveryError) as cm:adapter.runtime_state(wire,'a','client','owner')
         self.assertFalse(cm.exception.ambiguous);self.assertEqual(18,wire.timeout)
         self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
-        # A stream of unrelated frames must not extend the five-second budget.
+        # A stream of unrelated frames must not extend the snapshot budget.
         wire=Wire([{'type':'broadcast','method':'other'}]*3,fragment=4096)
-        with patch('worksignal.desktop.time.monotonic',side_effect=[0,1,2,6]):
+        with patch('worksignal.desktop.time.monotonic',side_effect=[0,1,2,SNAPSHOT_TIMEOUT_SECONDS+1]):
             with self.assertRaises(DeliveryError):adapter.runtime_state(wire,'a','client','owner')
+        self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
+        self.assertEqual(18,wire.timeout)
+
+    def test_image_heavy_owner_snapshot_above_32_mib_is_read_and_unsubscribed(self):
+        event=snapshot('active')
+        event['params']['change']['conversationState']['historyFixture']='x'*(33*1024*1024)
+        wire=Wire([event],fragment=64*1024)
+        del event
+        self.assertGreater(len(wire.buffer),32*1024*1024)
+        self.assertEqual('active',Desktop('unused',['a']).runtime_state(wire,'a','client','owner'))
         self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
         self.assertEqual(18,wire.timeout)
 
@@ -161,7 +171,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual('success',result['resultType']);self.assertEqual(9,wire.timeout)
 
     def test_request_wire_failure_restores_timeout(self):
-        wire=Wire(raw=struct.pack('<I',32*1024*1024+1));wire.timeout=9
+        wire=Wire(raw=struct.pack('<I',MAX_FRAME_BYTES+1));wire.timeout=9
         with self.assertRaises(ConnectionError):Desktop.request(wire,'initialize',{})
         self.assertEqual(9,wire.timeout)
 

@@ -271,3 +271,6 @@ body[data-work-motion="off"] .working-spinner{animation:none!important}
  .scope-filter-bar .toolbar .search input{min-height:42px}
  .page-heading #result-count{font-size:10px;margin-top:0}
 }
+
+/* Keep the published task state visible while reading or replying. */
+.detail-heading{min-width:0;display:grid;gap:8px}.detail-status{display:flex;align-items:center;gap:8px}.detail-status .working-indicator{position:static;width:20px;height:20px}.detail-heading .eyebrow{overflow-wrap:anywhere}.detail-update{padding:12px;margin-bottom:16px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}.detail-update p{font-size:13px;margin:0 0 8px}.detail-update button{font-size:12px;padding:8px 10px}

@@ -16,6 +16,12 @@ import uuid
 from pathlib import Path
 
 
+# Match the local Desktop IPC frame limit. Long image-heavy conversations can
+# exceed 32 MiB even when only their runtime status is needed.
+MAX_FRAME_BYTES = 256 * 1024 * 1024
+SNAPSHOT_TIMEOUT_SECONDS = 12
+
+
 class DeliveryError(Exception):
     def __init__(self, message, ambiguous=False):
         super().__init__(message)
@@ -55,20 +61,20 @@ class Desktop:
     @staticmethod
     def read(s, deadline=None):
         def read(n):
-            data = b''
+            data = bytearray()
             while len(data) < n:
                 if deadline is not None:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError('Snapshot deadline exceeded')
                     s.settimeout(remaining)
-                part = s.recv(n - len(data))
+                part = s.recv(min(n - len(data), 64 * 1024))
                 if not part:
                     raise ConnectionError('Connection closed')
-                data += part
+                data.extend(part)
             return data
         size = struct.unpack('<I', read(4))[0]
-        if size > 32 * 1024 * 1024:
+        if size > MAX_FRAME_BYTES:
             raise ConnectionError('Frame too large')
         result = json.loads(read(size))
         if not isinstance(result, dict):
@@ -107,10 +113,10 @@ class Desktop:
         previous_timeout = s.gettimeout()
         subscribed = False
         try:
-            s.settimeout(5)
+            s.settimeout(SNAPSHOT_TIMEOUT_SECONDS)
             self.write(s, message)
             subscribed = True
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + SNAPSHOT_TIMEOUT_SECONDS
             while True:
                 event = self.read(s, deadline)
                 if (event.get('type') != 'broadcast' or event.get('version') != 11

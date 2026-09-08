@@ -54,7 +54,7 @@ setInterval(updateTimes,30000);
 
 function notify(text){ $('#toast').textContent=text; $('#toast').hidden=false; clearTimeout(notify.timer); notify.timer=setTimeout(()=>$('#toast').hidden=true,5000); }
 async function api(path, body){ const r = await fetch('/api/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Worksignal-CSRF':data.csrf||''}:{},body:body?JSON.stringify(body):undefined}); const result=await r.json(); if(!r.ok) throw new Error(result.error||'Die Verbindung ist unterbrochen.'); return result; }
-async function refresh(){ const fresh=await api('snapshot'); const changed=fresh.version!==data.version; data=fresh; $('#workspace').hidden=false;window.machineTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled; $('#login').hidden=true; $('#workspace-title').textContent=data.title; $('#demo').hidden=!data.demo; $('#source-error').hidden=!data.source_error; $('#source-error').textContent=data.source_error||''; if(changed){render();if($('#detail').open){const block=$('#detail-body .direct-actions');const card=data.cards.find(c=>c.id===selected);if(block&&card)block.outerHTML=directActions(card);}} }
+async function refresh(){ const fresh=await api('snapshot'); const changed=fresh.version!==data.version; data=fresh; $('#workspace').hidden=false;window.machineTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled; $('#login').hidden=true; $('#workspace-title').textContent=data.title; $('#demo').hidden=!data.demo; $('#source-error').hidden=!data.source_error; $('#source-error').textContent=data.source_error||''; if(changed){render();if($('#detail').open){const card=data.cards.find(c=>c.id===selected);if(card)renderDetail(card);}} }
 function connectionStatus(live,label){$('#connection').classList.toggle('live',live);$('#connection').title=label;$('#connection').setAttribute('aria-label',label);$('#connection-label').textContent=label;}
 function connect(){ stream?.close(); stream=new EventSource('/api/events'); stream.onopen=()=>connectionStatus(true,'Verbunden'); stream.onmessage=()=>refresh().catch(e=>notify(e.message)); stream.onerror=()=>connectionStatus(false,'Verbindung unterbrochen'); }
 function baseFiltered(){ const q=$('#search').value.toLowerCase();return scopedCards().filter(c=>(!$('#project-filter').value||c.project===$('#project-filter').value)&&(!q||[c.title,c.project,c.outcome,c.next,c.waiting_on,...(c.attachments||[]).map(a=>[a.title,a.caption,...(a.rows||[]).flat(),...(a.items||[]).map(i=>[i.label,i.value,i.detail].join(' '))].join(' '))].join(' ').toLowerCase().includes(q))); }
@@ -174,8 +174,47 @@ function focusReplyInput(){
  // Keep the composer ready to type while showing the context at the top.
  dialog.scrollTop=0;
 }
-function openDetail(id,focusReply=false){const c=data.cards.find(c=>c.id===id);if(!c)return;selected=id;selectedRevision=c.revision;messageId=null;sentText=null;$('#reply').value=sessionStorage.getItem('draft:'+id)||'';$('#reply-error').hidden=true;$('#archive-detail').textContent=c.archived?'Wiederherstellen':'Archivieren';$('#archive-detail').dataset.archived=String(!c.archived);$('#archive-detail').disabled=archiving.has(id);$('#detail-project').textContent=c.project+(c.visibility==='private'?' · Nur für dich':'');$('#detail-body').innerHTML=`<span class="badge ${isAttention(c)?'warn':''}">${esc(labels[c.status])}</span>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}<p class="detail-summary">${esc(c.outcome)}</p>${cardResults(c)}<div class="next"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div>${c.waiting_on?`<h3>Worauf es wartet</h3><p>${esc(c.waiting_on)}</p>`:''}${directActions(c)}${dependencyLinks(c)}<p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p>${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p><p class="hint">${r.state==='delivered'?'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.':esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}${c.original?`<details><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}<details><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details>`;
- $('#choices').innerHTML=(c.choices||[]).map(choice=>`<button type="button" data-choice="${esc(choice)}">${esc(choice)}</button>`).join('');$('#reply-form').hidden=!c.thread_id&&!data.demo;$('#send').disabled=!data.delivery_enabled&&!data.demo;$('#detail').classList.toggle('has-results',!!c.attachments?.length);$('#detail').showModal();if(focusReply&&!$('#reply-form').hidden)focusReplyInput();}
+// Patch the open card independently from its composer: source updates must not
+// discard a draft, reset a send ID, close evidence, or move keyboard focus.
+const detailMarkup=new Map();
+const detailFocusKey=el=>{if(!el)return null;const attrs=['id','href','data-action','data-id','data-reply','data-action-retry','aria-label'].map(name=>el.getAttribute(name));return JSON.stringify([el.tagName,...attrs,attrs.some(Boolean)?null:el.textContent]);};
+function renderDetail(c){
+ const dialog=$('#detail'),scrollTop=dialog.scrollTop;
+ if(!sending&&!$('#reply').value.trim())selectedRevision=c.revision;
+ $('#archive-detail').textContent=c.archived?'Wiederherstellen':'Archivieren';
+ $('#archive-detail').dataset.archived=String(!c.archived);$('#archive-detail').disabled=archiving.has(c.id);
+ $('#detail-project').textContent=c.project+(c.visibility==='private'?' · Nur für dich':'');
+ const status=`<span class="badge ${isAttention(c)?'warn':''}">${esc(labels[c.status])}</span>${c.status==='In Progress'?'<svg class="working-indicator" viewBox="0 0 24 24" role="img" aria-label="In Arbeit laut letzter Projektmeldung"><circle class="working-track" cx="12" cy="12" r="8"/><circle class="working-spinner" cx="12" cy="12" r="8" pathLength="100"/></svg>':''}`;
+ if($('#detail-status').innerHTML!==status)$('#detail-status').innerHTML=status;
+ const template=document.createElement('template');template.innerHTML=`<div data-detail-block="heading">${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}</div><div data-detail-block="summary"><p class="detail-summary">${esc(c.outcome)}</p></div><div data-detail-block="results">${cardResults(c)}</div><div data-detail-block="next"><div class="next"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div></div><div data-detail-block="waiting">${c.waiting_on?`<h3>Worauf es wartet</h3><p>${esc(c.waiting_on)}</p>`:''}</div><div data-detail-block="actions">${directActions(c)}</div><div data-detail-block="dependencies">${dependencyLinks(c)}</div><div data-detail-block="meta"><p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p></div><div data-detail-block="history">${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}</div><div data-detail-block="replies">${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p><p class="hint">${r.state==='delivered'?'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.':esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" ${sending?'disabled':''} data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}</div><div data-detail-block="original">${c.original?`<details data-detail-section="original"><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}</div><div data-detail-block="evidence"><details data-detail-section="evidence"><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details></div>`;
+ for(const fresh of template.content.children){
+  const key=fresh.dataset.detailBlock,html=fresh.innerHTML,old=$('#detail-body [data-detail-block="'+key+'"]');
+  if(old&&detailMarkup.get(key)===html)continue;
+  const focusKey=old?.contains(document.activeElement)?detailFocusKey(document.activeElement):null;
+  const expanded=new Set([...old?.querySelectorAll('details[open]')||[]].map(d=>d.dataset.detailSection||d.querySelector('summary')?.textContent));
+  fresh.querySelectorAll('details').forEach(d=>d.open=expanded.has(d.dataset.detailSection||d.querySelector('summary')?.textContent));
+  const replacement=fresh.cloneNode(true);
+  if(old)old.replaceWith(replacement);else $('#detail-body').append(replacement);
+  if(focusKey){const target=[...replacement.querySelectorAll('button,a,summary,[tabindex]')].find(el=>detailFocusKey(el)===focusKey);(target||$('#close-detail')).focus({preventScroll:true});}
+  detailMarkup.set(key,html);
+ }
+ const choices=(c.choices||[]).map(choice=>`<button type="button" data-choice="${esc(choice)}">${esc(choice)}</button>`).join('');
+ if($('#choices').innerHTML!==choices){const focused=document.activeElement?.closest('#choices [data-choice]')?.dataset.choice;$('#choices').innerHTML=choices;if(focused)[...$('#choices').children].find(b=>b.dataset.choice===focused)?.focus({preventScroll:true});}
+ $('#reply-form').hidden=!c.thread_id&&!data.demo;
+ $('#send').disabled=sending||(!data.delivery_enabled&&!data.demo);
+ $('#detail-update').hidden=selectedRevision===c.revision;
+ $('#detail').classList.toggle('has-results',!!c.attachments?.length);
+ dialog.scrollTop=scrollTop;
+}
+function openDetail(id,focusReply=false){
+ const c=data.cards.find(c=>c.id===id);if(!c)return;
+ selected=id;selectedRevision=c.revision;messageId=null;sentText=null;
+ $('#reply').value=sessionStorage.getItem('draft:'+id)||'';$('#reply-error').hidden=true;
+ detailMarkup.clear();$('#detail-body').replaceChildren();renderDetail(c);
+ $('#detail').showModal();$('#detail').scrollTop=0;
+ if(focusReply&&!$('#reply-form').hidden)focusReplyInput();
+}
+$('#use-current-detail').onclick=()=>{const c=data.cards.find(c=>c.id===selected);if(!c||sending)return;selectedRevision=c.revision;messageId=null;sentText=null;$('#detail-update').hidden=true;$('#reply-error').hidden=true;$('#reply').focus({preventScroll:true});};
 $('#board').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.actionRetry){retryActionResult(b.dataset.id,b.dataset.actionRetry);}else if(b.dataset.action){runDirectAction(b.dataset.id,b.dataset.action);}else if(b.classList.contains('card-choice')){const c=data.cards.find(c=>c.id===b.dataset.id);if(c)sendAnswer(c.id,c.revision,b.dataset.choice,false);}else if(b.classList.contains('seen'))seen(b.dataset.id);else if(b.classList.contains('open'))openDetail(b.dataset.id,b.dataset.focusReply==='true');else if(b.dataset.project){$('#project-filter').value=b.dataset.project;navigate('kanban');}});
 document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{$('#more-nav').open=false;navigate(b.dataset.view);});['#search','#project-filter'].forEach(s=>$(s).addEventListener('input',render));$('#close-detail').onclick=()=>$('#detail').close();$('#detail').addEventListener('click',e=>{if(e.target===$('#detail')){const r=$('#detail').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$('#detail').close();}});$('#choices').onclick=e=>{const b=e.target.closest('[data-choice]');if(b){$('#reply').value=b.dataset.choice;$('#reply').dispatchEvent(new Event('input'));$('#reply').focus();}};$('#reply').oninput=()=>{if(selected)sessionStorage.setItem('draft:'+selected,$('#reply').value);};
 // Explicit Escape handling also works when the reply field has focus in Chromium variants.
@@ -209,7 +248,7 @@ async function sendAnswer(id,revision,text,fromForm=true,retryId=null){
    if(fromForm&&sessionStorage.getItem('draft:'+id)===draft)sessionStorage.removeItem('draft:'+id);
    if(selected===id&&$('#detail').open)$('#detail').close();
   }else if(fromForm&&selected===id){
-   openDetail(id);$('#reply').value=text;sessionStorage.setItem('draft:'+id,text);
+   if(c)renderDetail(c);
   }
   notify(delivery[receipt?.state]||'Antwort gespeichert.');
  }catch(err){
@@ -272,4 +311,4 @@ async function archiveCard(id,archived,expected=null){
  finally{archiving.delete(id);document.querySelectorAll('[data-card-archive]').forEach(b=>{if(b.dataset.cardArchive===id)b.disabled=false;});if(selected===id)$('#archive-detail').disabled=false;}
 }
 $('#board').addEventListener('click',event=>{const button=event.target.closest('[data-card-archive]');if(button)archiveCard(button.dataset.cardArchive,button.dataset.archived==='true');});
-$('#archive-detail').onclick=()=>archiveCard(selected,$('#archive-detail').dataset.archived==='true',selectedRevision);
+$('#archive-detail').onclick=()=>archiveCard(selected,$('#archive-detail').dataset.archived==='true',data.cards.find(c=>c.id===selected)?.revision);
