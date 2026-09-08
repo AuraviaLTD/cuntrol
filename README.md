@@ -23,7 +23,9 @@ never reach an agent. Use a private persistent directory for real work.
 ## What works
 
 - Attention inbox, Kanban, collapsible project mindmap, search and unread filter.
-- Inline answer suggestions, Ctrl/Cmd+Enter, and a separate answered view.
+- Card choices send immediately; choices inside the detail dialog only fill the
+  editable answer field. Ctrl/Cmd+Enter sends the form. Confirmed replies appear
+  in a separate answered view.
   Confirmed replies hide the current blocker from attention; uncertain delivery
   stays visible. A new source revision can require attention again.
 - Persistent revision-based read state and changes since acknowledgement.
@@ -123,3 +125,12 @@ All devices use the same owner account and share read state and answers. Per-dev
 revocation is not implemented. The serving computer must remain on; delivery also
 requires the existing Codex Desktop owner. Undo the proxy with
 `tailscale serve --https=443 off` and remove `remote_origin` from the config.
+
+On Linux, set `desktop.open_unloaded` to `true` to let Worksignal open an existing,
+allowlisted task using the registered `codex://threads/…` desktop link when owner
+discovery explicitly reports no loaded owner. This can change the visible Desktop
+task. It never starts a separate CLI or sends a prompt until an owner is found.
+Discovery is retried for a bounded period. A definitely unsent reply has an explicit
+retry button and reuses its durable ID; ambiguous sends are never auto-retried.
+`localhost` redirects to `127.0.0.1` for browser login so these aliases reuse one
+local session. Tailscale remains a separate first login per browser.

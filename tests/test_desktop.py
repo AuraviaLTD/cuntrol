@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from worksignal.desktop import Desktop, DeliveryError
 
 
@@ -26,6 +27,19 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('turn-new',receipt)
         self.assertEqual(['thread-follower-steer-turn','thread-follower-start-turn'],[c[0] for c in adapter.calls])
         self.assertEqual('stable-id',adapter.calls[1][1]['turnStart']['request']['clientUserMessageId'])
+    def test_unloaded_task_opens_before_any_prompt(self):
+        adapter=Desktop('unused',['a'],open_unloaded=True)
+        responses=iter([{'result':{'clientId':'client'}},{'resultType':'error','error':'no-client-found'}, {'resultType':'success','handledByClientId':'owner'}])
+        with patch.object(adapter,'request',side_effect=lambda *a,**k:next(responses)) as request, patch.object(adapter,'open_thread') as opened, patch('worksignal.desktop.time.sleep'):
+            self.assertEqual(('client','owner'),adapter.discover('a',None))
+            opened.assert_called_once_with('a')
+            self.assertTrue(all(c.args[1] in {'initialize','thread-owner-discovery'} for c in request.call_args_list))
+    def test_discovery_timeout_does_not_open_task(self):
+        adapter=Desktop('unused',['a'],open_unloaded=True)
+        with patch.object(adapter,'request',side_effect=[{'result':{'clientId':'client'}},{'resultType':'error','error':'timeout'}]),patch.object(adapter,'open_thread') as opened:
+            with self.assertRaises(DeliveryError):adapter.discover('a',None)
+            opened.assert_not_called()
+
     def test_uncertain_error_never_starts_another_turn(self):
         adapter=FakeDesktop([{'resultType':'error','error':'timeout'}])
         with self.assertRaises(DeliveryError) as cm:adapter.send('a','hello','stable-id')

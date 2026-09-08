@@ -48,6 +48,17 @@ class StoreTests(unittest.TestCase):
         c['outcome']='Changed';restarted.import_cards([c])
         with self.assertRaises(ValueError):
             restarted.begin_reply(str(uuid.uuid4()),c['id'],rev,'Green')
+    def test_only_confirmed_blocked_reply_can_retry_same_id(self):
+        c,rev=self.store.get('task:example');rid=str(uuid.uuid4())
+        self.store.begin_reply(rid,c['id'],rev,'Blue');self.store.finish_reply(rid,'blocked','Not dispatched')
+        self.assertTrue(self.store.begin_reply(rid,c['id'],rev,'Blue')[1])
+        self.assertFalse(self.store.begin_reply(rid,c['id'],rev,'Blue')[1])
+        self.store.finish_reply(rid,'unknown','No receipt')
+        self.assertFalse(self.store.begin_reply(rid,c['id'],rev,'Blue')[1])
+        self.store.finish_reply(rid,'blocked','Not dispatched')
+        c['outcome']='Changed';self.store.import_cards([c])
+        with self.assertRaises(ValueError):self.store.begin_reply(rid,c['id'],rev,'Blue')
+
     def test_viewers_are_independent(self):
         c, rev = self.store.get('task:example')
         self.store.mark_seen(c['id'],rev,'alice')
@@ -66,7 +77,7 @@ class HTTPTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.cookie=''
     def tearDown(self):
-        self.app.closed.set();self.server.shutdown();self.server.server_close();self.tmp.cleanup()
+        self.app.closed.set();self.server.shutdown();self.server.server_close();self.app.instance_lock.close();self.tmp.cleanup()
     def request(self,path,body=None,headers=None):
         h={'Origin':self.origin,'Cookie':self.cookie,'Content-Type':'application/json','X-Worksignal-CSRF':self.app.csrf}
         h.update(headers or {})

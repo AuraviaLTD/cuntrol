@@ -90,6 +90,12 @@ class Store:
             if existing:
                 if (existing['card'], existing['revision'], existing['body']) != (card_id, expected, text):
                     raise ValueError('Diese Antwort-ID wurde schon für einen anderen Inhalt verwendet.')
+                if existing['state'] == 'blocked':
+                    current = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
+                    if not current or current['revision'] != expected:
+                        raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+                    db.execute("UPDATE replies SET state='sending',receipt='',at=? WHERE id=?", (time.time(), reply_id))
+                    return dict(existing), True
                 return dict(existing), False
             duplicate = db.execute("SELECT id FROM replies WHERE card=? AND revision=? AND body=? AND state IN ('sending','unknown','delivered')", (card_id, expected, text)).fetchone()
             if duplicate:

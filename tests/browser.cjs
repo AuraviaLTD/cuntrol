@@ -39,10 +39,12 @@ const ready = new Promise((resolve, reject) => {
   if(sends)throw Error('Empty answer sent');
   await page.locator('#reply').fill('Mein Entwurf');
   await page.getByRole('button',{name:'Details schließen'}).click();
-  await packaging().getByRole('button',{name:'Salbeigrün',exact:true}).click();
-  if(await page.locator('#reply').inputValue()!=='Mein Entwurf\nSalbeigrün')throw Error('Inline choice lost draft');
+  await packaging().getByRole('button',{name:'Ansehen & antworten'}).click();
+  if(await page.locator('#reply').inputValue()!=='Mein Entwurf')throw Error('Saved draft lost');
   if(!await page.locator('#reply').evaluate(el=>el===document.activeElement))throw Error('Composer not focused');
   if(await page.locator('#detail').evaluate(el=>el.scrollTop)!==0)throw Error('Modal not at top');
+  await page.locator('#choices').getByRole('button',{name:'Salbeigrün',exact:true}).click();
+  if(await page.locator('#reply').inputValue()!=='Salbeigrün')throw Error('Modal choice did not fill field');
   await page.locator('#reply').press('Enter');
   if(sends)throw Error('Choice or plain Enter sent an answer');
   await page.route('**/api/reply',async route=>{await new Promise(r=>setTimeout(r,150));await route.continue();});
@@ -62,8 +64,9 @@ const ready = new Promise((resolve, reject) => {
   await page.locator('#detail').waitFor({state:'hidden'});
   if(sends!==2)throw Error('Cmd+Enter did not send once');
   if(saved.status!=='BLOCKER'||saved.replies[0].revision!==saved.revision)throw Error('Answer changed task status or lacks revision');
-  await page.reload();
+  await page.goto(`http://localhost:${port}/`);
   await page.locator('#workspace').waitFor({state:'visible'});
+  if(new URL(page.url()).hostname!=='127.0.0.1')throw Error('Localhost did not reuse canonical login');
   if(await packaging().count())throw Error('Answered state lost after reload');
   // Simulate uncertain delivery and a newer source revision, without dispatching anything.
   const snapshot=await page.evaluate(async()=>await(await fetch('/api/snapshot')).json());
@@ -71,6 +74,24 @@ const ready = new Promise((resolve, reject) => {
   uncertain.cards.find(c=>c.id===saved.id).replies[0].state='unknown';
   await page.route('**/api/snapshot',route=>route.fulfill({json:uncertain}));
   await page.reload();await packaging().waitFor();
+  // The UI sees a blocked card; a deterministic demo endpoint records the exact inline action.
+  await page.unroute('**/api/reply');
+  let inlineBody;
+  await page.route('**/api/reply',async route=>{
+    inlineBody=route.request().postDataJSON();
+    await new Promise(r=>setTimeout(r,150));
+    uncertain.version++;
+    uncertain.cards.find(c=>c.id===saved.id).replies.unshift({id:inlineBody.id,revision:inlineBody.revision,state:'demo',body:inlineBody.text,at:Date.now()/1000,receipt:'Demo'});
+    await route.fulfill({json:{ok:true,id:inlineBody.id}});
+  });
+  await page.evaluate(()=>sessionStorage.setItem('draft:task:studio-color','Unfertiger Entwurf'));
+  await packaging().getByRole('button',{name:'Warmes Weiß',exact:true}).click();
+  await packaging().waitFor({state:'hidden'});
+  if(inlineBody?.text!=='Warmes Weiß'||sends!==3)throw Error('Inline choice did not send exactly once');
+  if(await page.locator('#detail').isVisible())throw Error('Inline send opened modal');
+  if(await page.evaluate(()=>sessionStorage.getItem('draft:task:studio-color'))!=='Unfertiger Entwurf')throw Error('Inline send erased unrelated draft');
+  await page.unroute('**/api/reply');
+
   const newer=JSON.parse(JSON.stringify(snapshot));newer.version+=200;
   newer.cards.find(c=>c.id===saved.id).revision='new-source-revision';
   await page.unroute('**/api/snapshot');await page.route('**/api/snapshot',route=>route.fulfill({json:newer}));
@@ -96,7 +117,7 @@ const ready = new Promise((resolve, reject) => {
   await page.getByRole('button', {name: 'Farbschema wechseln'}).click();
   await page.screenshot({path: path.join(root, 'output/demo-mobile-dark.png'), fullPage: true});
   if (errors.length) throw Error(errors.join('; '));
-  console.log(JSON.stringify({passed: true, checks: ['private login', 'inline choice preserves draft', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'mindmap opens task', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode'], pageErrors: errors}));
+  console.log(JSON.stringify({passed: true, checks: ['private login', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'mindmap opens task', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode'], pageErrors: errors}));
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {

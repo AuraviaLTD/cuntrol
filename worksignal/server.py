@@ -55,7 +55,7 @@ class App:
         self.lock = threading.Lock()
         self.closed = threading.Event()
         adapter = config.get('desktop', {})
-        self.desktop = Desktop(adapter['socket'], adapter.get('allowed_threads', [])) if adapter.get('socket') else None
+        self.desktop = Desktop(adapter['socket'], adapter.get('allowed_threads', []), adapter.get('open_unloaded', False)) if adapter.get('socket') else None
         self.refresh()
 
     def refresh(self):
@@ -129,6 +129,13 @@ def handler_for(app):
             if not self.valid_host():
                 return self.json(403, {'error': 'Ungültiger Host.'})
             route = urlsplit(self.path).path
+            if self.headers.get('Host') == f'localhost:{self.server.server_port}' and (route == '/' or route.startswith('/launch/')):
+                self.send_response(303)
+                self.send_header('Location', f'http://127.0.0.1:{self.server.server_port}{route}')
+                self.send_header('Content-Length', '0')
+                self.security_headers()
+                self.end_headers()
+                return
             if route.startswith('/launch/'):
                 with app.lock:
                     try:

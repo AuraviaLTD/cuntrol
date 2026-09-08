@@ -10,6 +10,8 @@ import re
 import socket
 import stat
 import struct
+import subprocess
+import time
 import uuid
 from pathlib import Path
 
@@ -21,9 +23,18 @@ class DeliveryError(Exception):
 
 
 class Desktop:
-    def __init__(self, path, allowed):
+    def __init__(self, path, allowed, open_unloaded=False):
         self.path = path
         self.allowed = set(allowed)
+        self.open_unloaded = open_unloaded
+
+    def open_thread(self, thread_id):
+        # Load the existing Desktop task through its registered link handler.
+        # No prompt, credentials, CLI agent, or permission settings are passed.
+        if thread_id not in self.allowed or str(uuid.UUID(thread_id)) != thread_id:
+            raise DeliveryError('Diese Aufgabe darf nicht automatisch geöffnet werden.')
+        subprocess.run(['xdg-open', f'codex://threads/{thread_id}'], check=True,
+                       timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def connect(self):
         for path, directory in [(Path(self.path), False), (Path(self.path).parent, True)]:
@@ -68,6 +79,13 @@ class Desktop:
         if not client:
             raise DeliveryError('Codex Desktop hat die Verbindung nicht angenommen.')
         owner = self.request(s, 'thread-owner-discovery', {'hostId': 'local', 'conversationId': thread_id}, client, 1)
+        if owner.get('error') == 'no-client-found' and self.open_unloaded:
+            self.open_thread(thread_id)
+            for delay in (0.3, 0.7, 1, 2, 3):
+                time.sleep(delay)
+                owner = self.request(s, 'thread-owner-discovery', {'hostId': 'local', 'conversationId': thread_id}, client, 1)
+                if owner.get('resultType') == 'success' or owner.get('error') != 'no-client-found':
+                    break
         if owner.get('resultType') != 'success':
             raise DeliveryError('Die zuständige Aufgabe ist in Codex Desktop nicht erreichbar. Bitte dort öffnen; die Antwort bleibt hier erhalten.')
         return client, owner['handledByClientId']
@@ -105,5 +123,5 @@ class Desktop:
                 return json.dumps({'method': method, 'reply': response.get('result')}, ensure_ascii=False)
         except DeliveryError:
             raise
-        except (OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             raise DeliveryError('Die Verbindung zu Codex Desktop ist unterbrochen. Die Antwort bleibt gespeichert.', ambiguous=dispatched) from exc
