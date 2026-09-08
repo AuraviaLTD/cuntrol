@@ -22,10 +22,14 @@ never reach an agent. Use a private persistent directory for real work.
 
 ## What works
 
-- Attention inbox, Kanban, project drilldown, search and unread filter.
+- Attention inbox, Kanban, collapsible project mindmap, search and unread filter.
+- Inline answer suggestions, Ctrl/Cmd+Enter, and a separate answered view.
+  Confirmed replies hide the current blocker from attention; uncertain delivery
+  stays visible. A new source revision can require attention again.
 - Persistent revision-based read state and changes since acknowledgement.
 - Clear distinction between seen, blocked, sending, delivered and unknown.
 - Decision choices and free-text replies, saved drafts, durable receipts.
+- Relative timestamps on cards, history and replies; exact dates in tooltips.
 - Source updates streamed to the browser without another model invocation.
 - Optimistic revision checks, idempotent sends, no retry after ambiguous delivery.
 - Light/dark themes, keyboard controls, responsive layout and reduced motion.
@@ -58,7 +62,7 @@ inspect the task before resending. Receiving a reply never marks work completed.
 
 ## Privacy and release boundaries
 
-This version is a **single-owner localhost application**, not a multiuser SaaS.
+This version is a **single-owner application**, not a multiuser SaaS.
 It binds to loopback and validates Host, Origin, a private session cookie and a
 CSRF token. All configured records are visible to that owner. Do not expose it
 through a public reverse proxy. Team and private sources must be separate;
@@ -73,8 +77,7 @@ other releases without a canary. No proprietary app code is included.
 This UI shows curated checkpoints. It does not autonomously repair failed
 agents or discover every hidden provider error. Agent owners must publish a
 checkpoint when work advances or becomes blocked. Missing/stale evidence is
-not proof of active work. Runtime-wide failure ingestion and a supported remote
-transport are follow-up work, not claimed features.
+not proof of active work. Runtime-wide failure ingestion is follow-up work, not a claimed feature.
 
 ## Development
 
@@ -95,3 +98,28 @@ screenshots under ignored `output/`.
 For a convenient private launch, run `python3 -m worksignal.launch --state
 /path/to/private/state` and open its two-minute, single-use link. The normal
 localhost URL works in that browser afterward. No long-lived key goes in the URL.
+
+## Phone or another desktop, privately over Tailscale
+
+Install and connect Tailscale on both devices in the same tailnet. Keep Worksignal
+bound to loopback. In the private config, set `remote_origin` to your exact HTTPS
+Tailscale hostname (for example `https://my-computer.example.ts.net`, no trailing
+slash). Restart Worksignal, then run:
+
+```sh
+tailscale serve --bg --https=443 http://127.0.0.1:18882
+```
+
+Inspect `tailscale serve status` first if other services already use Serve. This
+uses private Serve, never public Funnel. Open the resulting URL on your phone and
+enter the existing key from `<state-directory>/access-token`. It is a Worksignal
+key, not an OpenAI API key; never put it in source control or a chat. The authenticated
+session persists on that browser. Enable Tailscale DNS on the client if the hostname
+does not resolve; preserve intentional custom DNS settings on managed hosts.
+
+The proxy does not replace application authentication. Exact Host/Origin checks,
+CSRF, and HttpOnly cookies still apply; HTTPS sessions also use Secure cookies.
+All devices use the same owner account and share read state and answers. Per-device
+revocation is not implemented. The serving computer must remain on; delivery also
+requires the existing Codex Desktop owner. Undo the proxy with
+`tailscale serve --https=443 off` and remove `remote_origin` from the config.

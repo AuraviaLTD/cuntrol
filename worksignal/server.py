@@ -29,6 +29,13 @@ class App:
         except BlockingIOError as exc:
             raise RuntimeError('Ein Worksignal-Server verwendet diesen Zustand bereits.') from exc
         self.config = config
+        self.remote_origin = config.get('remote_origin', '')
+        if self.remote_origin:
+            remote = urlsplit(self.remote_origin)
+            if (remote.scheme != 'https' or not remote.hostname or not remote.hostname.endswith('.ts.net')
+                    or remote.username or remote.password or remote.path or remote.query or remote.fragment
+                    or self.remote_origin != f'https://{remote.netloc}'):
+                raise ValueError('remote_origin muss eine genaue HTTPS-Tailscale-Adresse ohne Pfad sein.')
         self.state = state
         self.store = Store(state / 'worksignal.sqlite3')
         os.chmod(state / 'worksignal.sqlite3', 0o600)
@@ -100,14 +107,23 @@ def handler_for(app):
             self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 
         def valid_host(self):
-            return self.headers.get('Host') in {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
+            hosts = {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
+            if app.remote_origin:
+                hosts.add(urlsplit(app.remote_origin).netloc)
+            return self.headers.get('Host') in hosts
+
+        def session_cookie(self):
+            secure = '; Secure' if app.remote_origin and self.headers.get('Host') == urlsplit(app.remote_origin).netloc else ''
+            return f'worksignal={app.session}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/{secure}'
 
         def authorized(self):
             cookies = self.headers.get('Cookie', '').split(';')
             return any(hmac.compare_digest(c.strip(), 'worksignal=' + app.session) for c in cookies)
 
         def origin_ok(self):
-            return self.headers.get('Origin') in {f'http://127.0.0.1:{self.server.server_port}', f'http://localhost:{self.server.server_port}'}
+            host = self.headers.get('Host')
+            expected = app.remote_origin if app.remote_origin and host == urlsplit(app.remote_origin).netloc else f'http://{host}'
+            return self.valid_host() and self.headers.get('Origin') == expected
 
         def do_GET(self):
             if not self.valid_host():
@@ -126,7 +142,7 @@ def handler_for(app):
                 self.send_response(303)
                 self.send_header('Location', '/')
                 self.send_header('Content-Length', '0')
-                self.send_header('Set-Cookie', f'worksignal={app.session}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/')
+                self.send_header('Set-Cookie', self.session_cookie())
                 self.security_headers()
                 self.end_headers()
                 return
@@ -185,7 +201,7 @@ def handler_for(app):
                 if route == '/api/session':
                     if not isinstance(body.get('token'), str) or not hmac.compare_digest(body['token'], app.token):
                         return self.json(401, {'error': 'Dieser Zugangslink ist ungültig.'})
-                    return self.json(200, {'ok': True}, f'worksignal={app.session}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/')
+                    return self.json(200, {'ok': True}, self.session_cookie())
                 if not self.authorized() or not hmac.compare_digest(self.headers.get('X-Worksignal-CSRF', ''), app.csrf):
                     return self.json(403, {'error': 'Bitte den privaten Zugangslink erneut öffnen.'})
                 # Refresh before validating revisions so changed source files invalidate old actions.

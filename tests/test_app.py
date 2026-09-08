@@ -99,6 +99,24 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(200,self.request('/api/reply',request)[0])
         replies=self.app.store.snapshot()[0]['replies']
         self.assertEqual(1,len(replies));self.assertEqual('demo',replies[0]['state'])
+        self.assertEqual(c['revision'],replies[0]['revision'])
+        self.assertEqual('BLOCKER',self.app.store.snapshot()[0]['status'])
+    def test_tailnet_exact_origin_still_requires_auth_and_secure_cookie(self):
+        self.app.remote_origin='https://demo.example.ts.net'
+        remote={'Host':'demo.example.ts.net','Origin':self.app.remote_origin}
+        self.assertEqual(401,self.request('/api/snapshot',headers=remote)[0])
+        code,_,cookie=self.request('/api/session',{'token':self.app.token},remote)
+        self.assertEqual(200,code);self.assertIn('; Secure',cookie)
+        self.assertIn('HttpOnly',cookie)
+        self.cookie=cookie.split(';')[0]
+        self.assertEqual(200,self.request('/api/snapshot',headers=remote)[0])
+        c=self.app.store.snapshot()[0]
+        body={'card':c['id'],'revision':c['revision']}
+        self.assertEqual(403,self.request('/api/seen',body,{**remote,'Origin':self.origin})[0])
+        self.assertEqual(403,self.request('/api/seen',body,{**remote,'X-Worksignal-CSRF':''})[0])
+        self.assertEqual(403,self.request('/api/snapshot',headers={'Host':'other.example.ts.net'})[0])
+        self.assertEqual(200,self.request('/api/seen',body,remote)[0])
+
     def test_visibility_mismatch_does_not_import_private_card(self):
         self.file.write_text(json.dumps({**card(),'visibility':'private'}));self.app.refresh()
         self.assertIsNotNone(self.app.error)

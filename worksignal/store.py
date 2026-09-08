@@ -63,7 +63,7 @@ class Store:
                 changes = db.execute('SELECT body,at FROM changes WHERE card=? AND seq>? ORDER BY seq DESC LIMIT 8',
                                      (card['id'], row['seen_seq'] or 0)).fetchall()
                 card['changes'] = [dict(summary=json.loads(c['body']).get('outcome', ''), at=c['at']) for c in changes]
-                card['replies'] = [dict(r) for r in db.execute('SELECT id,body,state,receipt,at FROM replies WHERE card=? ORDER BY at DESC LIMIT 5', (card['id'],))]
+                card['replies'] = [dict(r) for r in db.execute('SELECT id,revision,body,state,receipt,at FROM replies WHERE card=? ORDER BY at DESC LIMIT 5', (card['id'],))]
                 cards.append(card)
             return cards
 
