@@ -72,14 +72,19 @@ header{height:64px;background:transparent!important}
 .graph-container svg:active{cursor:grabbing}.graph-controls{position:absolute;top:14px;left:14px;z-index:1;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:5px}
 .graph-controls button{border:0;background:transparent}.graph-zoom{font-size:11px;min-width:38px;text-align:center;color:var(--muted)}
 .graph-edge{stroke:var(--line);stroke-width:1.1;opacity:.8}.graph-edge.dependency,.graph-edge.owner{stroke:var(--accent);stroke-dasharray:4 5;opacity:.5}.graph-edge.access{stroke:var(--warn)}
-.graph-node{cursor:pointer;outline:none}.graph-node circle{fill:var(--muted);stroke:var(--surface);stroke-width:2}.graph-node.project circle{fill:var(--accent)}.graph-node.access circle,.graph-node.blocked circle{fill:var(--warn)}
-.graph-node text{fill:var(--muted);font:10px ui-sans-serif,system-ui;paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}.graph-node.project text{fill:var(--ink);font-size:14px;font-weight:600}.graph-node.access text{fill:var(--warn);font-size:12px}
-.graph-node:hover circle:not(.graph-hit),.graph-node:focus-visible circle:not(.graph-hit){stroke:var(--accent);stroke-width:4}.graph-node .graph-hit{fill:transparent!important;stroke:none;pointer-events:all}.graph-node.dim,.graph-edge.dim{opacity:.15}
+.graph-node{cursor:pointer;outline:none}
+.graph-node .node-surface{fill:var(--muted);stroke:var(--surface);stroke-width:2}
+.graph-node.project .node-surface{fill:var(--accent)}
+.graph-node.blocked .node-surface{fill:#f26a84}
+.graph-node text{fill:var(--ink);font:12px ui-sans-serif,system-ui;paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.graph-node.project text{fill:var(--accent);font-size:15px;font-weight:650}
+.graph-node:hover .node-surface,.graph-node:focus-visible .node-surface,.graph-node.near .node-surface{stroke:var(--accent);stroke-width:3}
+.graph-node .graph-hit{fill:transparent;stroke:none;pointer-events:all}
 .graph-footer{border-top:1px solid var(--line);padding:12px 16px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;align-items:center;gap:12px}
 @media(max-width:740px){.graph-container svg{height:64vh;min-height:440px}.graph-controls{top:8px;left:8px;gap:2px}.graph-footer{font-size:11px}.graph-node text{font-size:12px}}
 
-.graph-view .metrics{display:none}.graph-view .toolbar{margin:20px 0}.graph-view .graph-container{margin-top:0}.graph-view .graph-container svg{height:calc(100dvh - 310px);min-height:430px}
-.graph-node.task text{opacity:0;font-size:12px}.graph-node.task:hover text,.graph-node.task:focus-visible text,.graph-node.task.near text,.show-labels .graph-node.task text{opacity:1}.graph-node.project text{font-size:17px}
+.graph-view .metrics{display:none}.graph-view .toolbar{margin:20px 0}.graph-view .graph-container{margin-top:0}.graph-view .graph-container svg{height:calc(100dvh - 360px);min-height:260px}
+.graph-node.task text{opacity:1;font-size:12px}
 @media(max-width:740px){.graph-view .graph-container svg{height:58vh}.graph-view .toolbar{margin:16px 0}}
 
 /* Meaningful motion: recorded work rotates; blocked dependencies glow red. */
@@ -90,14 +95,9 @@ header{height:64px;background:transparent!important}
 .scope-bar{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:24px}.scope-bar [role=group]{display:flex;gap:6px;flex-wrap:wrap}.scope-bar button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
 .dependency-links{display:flex;flex-direction:column;align-items:start;gap:5px;margin:14px 0;font-size:12px}.dependency-links strong{color:var(--muted);font-weight:500}.dependency-link{text-align:left;color:var(--accent);font-size:12px;max-width:100%;overflow-wrap:anywhere;min-height:44px}
 .blocker-group{padding:0 16px 16px;border:1px solid #d04b67;border-radius:18px;margin:24px 0;box-shadow:0 0 22px #d04b6720}.blocker-group .section-label{margin-top:16px}
-.graph-cluster{fill:var(--surface);fill-opacity:.5;stroke:var(--line)}
-.graph-node .node-surface{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
-.graph-node.project .node-surface{fill:var(--soft);stroke:var(--accent)}
-.graph-node text,.graph-node.task text,.graph-node.project text{opacity:1;fill:var(--ink);font-size:14px;stroke:none;font-weight:550}
-.graph-node .node-meta{fill:var(--muted);font-size:11px;font-weight:400}
 .graph-node.blocked .node-surface{stroke:#f26a84;stroke-width:2;filter:drop-shadow(0 0 6px #ee52675c)}
-.graph-node.blocked .node-meta{fill:var(--warn)}
-.graph-node.working .node-surface{stroke:var(--accent);stroke-dasharray:45 250;animation:dependency-flow 9s linear infinite}
+.graph-node.blocked text{fill:#f26a84}
+.graph-node.working .node-surface{stroke:var(--accent)}
 .graph-edge{fill:none;stroke:var(--line);stroke-width:1.5}
 .graph-edge.dependency{stroke:var(--accent);stroke-width:2;stroke-dasharray:6 5;opacity:1;animation:dependency-flow 2s linear infinite}
 .graph-edge.dependency.blocked{stroke:#f26a84;filter:drop-shadow(0 0 3px #f26a8466)}
@@ -107,7 +107,7 @@ header{height:64px;background:transparent!important}
 @media(prefers-reduced-motion:reduce){.card.working::before{background:var(--accent)}.graph-node.working .node-surface{stroke-dasharray:none}}
 .graph-controls{max-width:calc(100% - 28px);flex-wrap:wrap}.graph-controls select{max-width:180px;font-size:12px}
 
-.graph-node.project{letter-spacing:normal;text-transform:none}.graph-node.project .node-meta,.graph-node.task .node-meta{font-size:11px;font-weight:400;fill:var(--muted)}
+.graph-node.project{letter-spacing:normal;text-transform:none}
 
 .graph-node.new-blocker .node-surface{animation:blocker-arrival 1.4s ease-in-out 3;transform-box:fill-box;transform-origin:center}
 @keyframes blocker-arrival{0%,100%{stroke:#f26a84;stroke-width:2;filter:drop-shadow(0 0 6px #ee52675c)}50%{stroke:#ffacc0;stroke-width:4;filter:drop-shadow(0 0 14px #f26a84bb)}}
@@ -116,3 +116,7 @@ header{height:64px;background:transparent!important}
 .card.working .card-top{padding-right:27px}
 .graph-node .working-spinner{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-dasharray:30 14;transform-box:fill-box;transform-origin:center;animation:working-spin .9s linear infinite}
 @keyframes working-spin{to{transform:rotate(360deg)}}
+
+@media(min-width:741px){#workspace.graph-view{padding-top:20px;padding-bottom:12px}.graph-view .page-heading .eyebrow,.graph-view .subtitle,.graph-view>footer{display:none}.graph-view .scope-bar{margin-top:12px}.graph-view .toolbar{margin:12px 0}}
+
+@media(max-width:740px){.graph-view .page-heading .eyebrow,.graph-view .subtitle,.graph-view>footer,.graph-view #result-count{display:none}.graph-view .scope-bar{margin-top:8px}.graph-view .toolbar{margin:12px 0}.graph-view .graph-container svg{height:calc(100dvh - 510px);min-height:200px}}

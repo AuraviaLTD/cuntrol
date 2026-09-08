@@ -158,8 +158,10 @@ ambiguous delivery stays visible, and new checkpoints can expose other blockers.
 Browser vaults, passkeys and external account sessions are not inferred to be open.
 No new scheduler or inference is used before the native dialog.
 
-The graph supports drag, pan, zoom and task opening. Its edges represent project
-membership, explicit `depends_on` IDs, shared task owners and typed access actions.
+The compact spatial graph supports drag, pan, zoom and task opening. Centering
+fits the whole network into view; labels stay visible and full titles appear on
+hover or focus. Its edges represent project membership and explicit `depends_on`
+IDs, directed from prerequisite to dependent. Shared owners do not imply a dependency.
 Optional `attention_groups` maps redundant project/execution IDs to the same group;
 only the redundant project summary is suppressed from attention, while Kanban and
 history retain both records.

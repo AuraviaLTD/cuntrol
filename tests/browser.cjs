@@ -110,9 +110,10 @@ const ready = new Promise((resolve, reject) => {
   await page.unroute('**/api/snapshot');await page.route('**/api/snapshot',route=>route.fulfill({json:newer}));
   await page.reload();await packaging().waitFor();
   await page.unroute('**/api/snapshot');await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
-  await page.getByRole('button',{name:'Mindmap',exact:true}).click();
+  await page.getByRole('button',{name:'Graph',exact:true}).click();
+  const initialZoom=Number.parseInt(await page.locator('.graph-zoom').innerText(),10);
   await page.getByRole('button',{name:'Graph vergrößern',exact:true}).click();
-  if(await page.locator('.graph-zoom').innerText()!=='125%')throw Error('Graph zoom failed');
+  if(Math.abs(Number.parseInt(await page.locator('.graph-zoom').innerText(),10)-initialZoom*1.25)>1.5)throw Error('Graph relative zoom failed');
   await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
   await page.locator('.graph-node.project').filter({hasText:'Luma Studio'}).click();
   if(await page.locator('#detail').isVisible())await page.getByRole('button',{name:'Details schließen'}).click();
@@ -168,28 +169,109 @@ const ready = new Promise((resolve, reject) => {
   if(await page.locator('#detail .dependency-link').count())throw Error('Cross-scope dependency label leaked');
   await page.getByRole('button',{name:'Details schließen'}).click();
   await page.locator('[data-scope=team]').click();
-  await page.getByRole('button',{name:'Mindmap',exact:true}).click();
+  await page.getByRole('button',{name:'Graph',exact:true}).click();
   if(await page.locator('[data-node="card:p:alpha"]').count())throw Error('Duplicate project master node');
   if(!await page.locator('[data-node="card:t:block"].new-blocker').count())throw Error('New graph blocker lacks arrival signal');
-  if(await page.locator('#detail').isVisible())throw Error('Mindmap opened unsolicited modal');
+  if(await page.locator('#detail').isVisible())throw Error('Graph opened unsolicited modal');
   const node=page.locator('[data-node="project:Alpha"]');
   if(await node.locator('text').first().evaluate(el=>getComputedStyle(el).opacity)!=='1')throw Error('Graph labels require hovering');
   const edge=page.locator('.graph-edge.dependency[data-from="card:t:work"][data-to="card:t:block"]');
   if(!await edge.count()||!await edge.getAttribute('marker-end'))throw Error('Missing directional dependency arrow');
   await page.locator('[aria-label="Projekt im Netz finden"]').selectOption('project:Alpha');
   if(!await page.locator('.graph-working-indicator .working-spinner').count())throw Error('Graph working spinner missing');
+  await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
+  const spinnerNodes=[page.locator('[data-node="project:Alpha"]'),page.locator('[data-node="card:t:work"]')];
+  const spinnerTransforms=()=>Promise.all(spinnerNodes.map(n=>n.locator('.working-spinner').evaluate(el=>getComputedStyle(el).transform)));
+  const staticTransforms=await spinnerTransforms();
+  await page.waitForTimeout(220);
+  if(JSON.stringify(staticTransforms)!==JSON.stringify(await spinnerTransforms()))throw Error('Reduced-motion graph spinner moves');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  for(const spinnerNode of spinnerNodes){
+   const spinner=spinnerNode.locator('.working-spinner');
+   await page.mouse.move(0,0);
+   if(await spinner.evaluate(el=>getComputedStyle(el).fill)!=='none')throw Error('Graph spinner appears as a filled disc');
+   await spinnerNode.locator('.node-surface').hover({force:true});
+   if(await spinner.evaluate(el=>getComputedStyle(el).fill)!=='none')throw Error('Hover fills graph spinner');
+  }
+  const movingTransforms=await spinnerTransforms();
+  await page.waitForTimeout(220);
+  const laterTransforms=await spinnerTransforms();
+  if(movingTransforms.some((transform,i)=>transform===laterTransforms[i]))throw Error('Project or task spinner does not rotate');
+  await page.mouse.move(0,0);
   await page.screenshot({path:path.join(root,'output/graph-dependencies.png')});
+  await page.emulateMedia({reducedMotion:'reduce'});
   await page.getByRole('button',{name:'Alle Aufgaben',exact:true}).click();
   if(await page.locator('.card.working').first().evaluate(el=>getComputedStyle(el,'::before').animationName)!=='none')throw Error('Reduced-motion ignored for working border');
   await page.emulateMedia({reducedMotion:'no-preference'});
   if(await page.locator('.card.working').first().evaluate(el=>getComputedStyle(el,'::before').animationName)!=='work-orbit')throw Error('Working border does not animate');
   if(await page.locator('.working-indicator').first().evaluate(el=>getComputedStyle(el).animationName)!=='working-spin')throw Error('Working icon does not spin');
+  const cardSpinner=page.locator('.working-indicator').first();
+  const cardTransform=await cardSpinner.evaluate(el=>getComputedStyle(el).transform);
+  await page.waitForTimeout(220);
+  if(cardTransform===await cardSpinner.evaluate(el=>getComputedStyle(el).transform))throw Error('Card working icon does not rotate');
   await page.setViewportSize({width:375,height:812});
   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('New controls overflow mobile');
   await page.screenshot({path:path.join(root,'output/dependencies-mobile.png'),fullPage:true});
 
+  // A portfolio-sized graph must open as a complete spatial overview, including on mobile.
+  const portfolio=JSON.parse(JSON.stringify(snapshot));portfolio.version=910001;portfolio.cards=[];
+  for(let p=0;p<5;p++)for(let t=0;t<9;t++)portfolio.cards.push({...sample,
+   id:`radar:${p}:${t}`,project:`Radar ${p+1}`,title:t?`Aufgabe ${t}: ${t%3?'Lieferung prüfen':'Ein längerer Titel für die Projektübersicht'}`:`Radar ${p+1} Leitung`,
+   kind:t?'Execution':'Project',status:t===2?'BLOCKER':t===1?'In Progress':'To-Do',
+   needs_owner:t===2,unread:false,visibility:'team',waiting_on:'',choices:[],replies:[],depends_on:[]
+  });
+  await page.unroute('**/api/snapshot');await page.route('**/api/snapshot',route=>route.fulfill({json:portfolio}));
+  await page.setViewportSize({width:1440,height:1040});await page.emulateMedia({reducedMotion:'reduce'});
+  const graphGeometry=()=>page.locator('.graph-container svg').evaluate(svg=>{
+   const bounds=svg.getBoundingClientRect();
+   return {viewport:{left:bounds.left,top:bounds.top,right:bounds.right,bottom:bounds.bottom},nodes:[...svg.querySelectorAll('.graph-node')].map(el=>{
+    const box=el.getBoundingClientRect(),label=el.querySelector('text'),style=label&&getComputedStyle(label);
+    return {id:el.dataset.node,left:box.left,top:box.top,right:box.right,bottom:box.bottom,
+     labelVisible:!!label&&style.opacity==='1'&&style.visibility!=='hidden'&&style.display!=='none'};
+   })};
+  });
+  const assertSpatialOverview=async context=>{
+   const {viewport,nodes}=await graphGeometry();
+   if(nodes.length!==45)throw Error(`${context}: portfolio graph node count changed`);
+   if(await page.locator('.graph-cluster').count())throw Error(`${context}: stacked card clusters remain`);
+   for(const node of nodes){
+    if(!node.labelVisible)throw Error(`${context}: graph label hidden until hover`);
+    if(node.left<viewport.left-1||node.top<viewport.top-1||node.right>viewport.right+1||node.bottom>viewport.bottom+1)throw Error(`${context}: graph node lies outside initial overview`);
+   }
+   for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
+    const a=nodes[i],b=nodes[j];
+    if(Math.min(a.right,b.right)-Math.max(a.left,b.left)>.5&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>.5)throw Error(`${context}: graph node labels overlap`);
+   }
+   for(let p=0;p<5;p++){
+    const members=nodes.filter(n=>n.id.startsWith(`card:radar:${p}:`));
+    const xs=members.map(n=>(n.left+n.right)/2),ys=members.map(n=>(n.top+n.bottom)/2);
+    if(Math.max(...xs)-Math.min(...xs)<10||Math.max(...ys)-Math.min(...ys)<10)throw Error(`${context}: project tasks are stacked on one axis`);
+   }
+  };
+  for(const viewport of [{width:1440,height:1040},{width:375,height:812}]){
+   await page.setViewportSize(viewport);await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
+   await page.getByRole('button',{name:'Graph',exact:true}).click();
+   await assertSpatialOverview(`${viewport.width}px initial`);
+   await page.getByRole('button',{name:'Graph vergrößern',exact:true}).click();
+   const camera=await page.locator('.graph-layer').getAttribute('transform');
+   await page.evaluate(()=>refresh());
+   if(camera!==await page.locator('.graph-layer').getAttribute('transform'))throw Error('Unchanged snapshot resets graph camera');
+   portfolio.version++;await page.evaluate(()=>refresh());
+   if(camera!==await page.locator('.graph-layer').getAttribute('transform'))throw Error('Unchanged graph with a new snapshot version resets camera');
+   await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
+   await assertSpatialOverview(`${viewport.width}px centered`);
+   // Snapshot refresh must retain automatic fit through a later resize.
+   portfolio.version++;await page.evaluate(()=>refresh());
+   await page.setViewportSize({width:viewport.width,height:viewport.height-80});
+   await page.waitForTimeout(80);
+   await assertSpatialOverview(`${viewport.width}px resized after refresh`);
+   await page.setViewportSize(viewport);await page.waitForTimeout(80);
+   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Graph overview overflows page');
+   await page.screenshot({path:path.join(root,`output/graph-overview-${viewport.width}.png`),fullPage:true});
+  }
+
   if (errors.length) throw Error(errors.join('; '));
-  console.log(JSON.stringify({passed: true, checks: ['private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion'], pageErrors: errors}));
+  console.log(JSON.stringify({passed: true, checks: ['private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion', 'visible rotation of project, task and card spinners', '45-node spatial overview without overlap on desktop and mobile', 'graph fit and camera persistence'], pageErrors: errors}));
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {
