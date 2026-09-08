@@ -183,3 +183,55 @@ IDs, directed from prerequisite to dependent. Shared owners do not imply a depen
 Optional `attention_groups` maps redundant project/execution IDs to the same group;
 only the redundant project summary is suppressed from attention, while Kanban and
 history retain both records.
+
+## Machine overview
+
+The authenticated workspace can show a compact live row for the local host,
+followed by explicitly configured cluster nodes. It displays CPU clock,
+CPU temperature, load averages, used/total RAM and swap. Missing readings remain
+unavailable; zero swap capacity means swap is disabled. Failed reads retain their
+last observation time and are visibly stale. Sampling does not redraw cards or
+reset the graph, and no AI call is involved.
+
+Enable it in private configuration (off by default, including the demo):
+
+```json
+{
+  "machines": {
+    "enabled": true,
+    "local_name": "NUC",
+    "interval_seconds": 15,
+    "nodes": [
+      {"id": "control-plane", "name": "Cluster · Control Plane"},
+      {"id": "worker-1", "name": "Cluster · Worker"}
+    ],
+    "cluster": {
+      "rbw_record_id": "00000000-0000-0000-0000-000000000000",
+      "refresh_seconds": 30
+    }
+  }
+}
+```
+
+Omit `nodes` and `cluster` for local readings only. The local Linux reader uses
+`/proc` and CPU-specific sysfs sensors. Clock is an approximate mean of current
+per-core frequencies; RAM used is total minus available (including reclaimable
+cache). The hottest reported CPU sensor is used, never an NVMe/wireless sensor.
+
+The optional existing-cluster adapter reads Kubernetes node capacity and Kubelet
+Summary API with `kubectl`. Its configured rbw record must hold a base64 kubeconfig
+in the password field with one embedded client certificate/key and CA, and permit
+GET nodes and their stats proxy. It never creates credentials, grants permissions,
+installs exporters or modifies workloads. The selected credential is validated and
+kept only in process memory/memfd until expiry. Vault reads first require an unlocked
+CLI and use isolated display, D-Bus and TTY settings so background acquisition cannot
+use the configured desktop pinentry; interaction-required access remains unavailable.
+Secrets, endpoints and raw errors never enter the HTTP response.
+
+This source supplies CPU utilization, RAM working set/total capacity and measured
+swap usage/capacity. CPU percentage is labelled separately from 1/5/15-minute load.
+Hardware clock, temperature and host load stay unavailable when not exposed by the
+source; they are never inferred from VM size or application metrics. Measurements
+are cached independently of card revisions and served only by authenticated
+`GET /api/machines`. The UI polls every 15 seconds while visible; cluster reads run
+at most every 30 seconds. Browser timeouts and stale source timestamps stay visible.

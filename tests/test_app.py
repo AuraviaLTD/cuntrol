@@ -101,6 +101,20 @@ class HTTPTests(unittest.TestCase):
         self.file.write_text('{malformed')
         self.assertEqual(409,self.request('/api/seen',body)[0])
         self.assertEqual(1,len(self.app.store.snapshot()))
+
+    def test_machine_metrics_are_private_cached_and_separate_from_card_versions(self):
+        self.assertEqual(401,self.request('/api/machines')[0])
+        self.login()
+        self.assertEqual(403,self.request('/api/machines',headers={'Host':'evil.invalid'})[0])
+        code,disabled,_=self.request('/api/machines')
+        self.assertEqual(200,code);self.assertFalse(disabled['enabled']);self.assertEqual([],disabled['machines'])
+        version=self.app.version
+        sample=dict(enabled=True,interval_seconds=15,machines=[dict(id='local',name='Synthetic NUC',cpu_mhz=1450)])
+        with patch.object(self.app.telemetry,'snapshot',return_value=sample), patch.object(self.app.telemetry,'tick') as tick:
+            self.assertEqual(sample,self.request('/api/machines')[1])
+            self.assertEqual(sample,self.request('/api/machines')[1])
+            tick.assert_not_called()
+        self.assertEqual(version,self.app.version)
     def test_source_change_before_action_is_rejected(self):
         self.login();c=self.app.store.snapshot()[0]
         changed=card();changed['outcome']='New version';self.file.write_text(json.dumps(changed))

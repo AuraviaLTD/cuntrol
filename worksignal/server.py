@@ -19,6 +19,8 @@ from .action_events import ActionEvents
 from .attachments import attachment_bytes
 from .sources import RecordFieldError, read_records
 from .store import Store
+from .telemetry import MachineTelemetry
+from .cluster_metrics import collect_cluster
 
 WEB = Path(__file__).resolve().parent / 'web'
 
@@ -63,9 +65,11 @@ class App:
         self.attachments = {}
         self.lock = threading.Lock()
         self.closed = threading.Event()
+        self.telemetry = MachineTelemetry(config.get('machines', {}), collect_cluster)
         adapter = config.get('desktop', {})
         self.desktop = Desktop(adapter['socket'], adapter.get('allowed_threads', []), adapter.get('open_unloaded', False)) if adapter.get('socket') else None
         self.refresh()
+        self.telemetry.tick()
 
     def refresh(self):
         with self.lock:
@@ -88,6 +92,7 @@ class App:
             self.refresh()
             self.poll_actions()
             self.wake_deliveries()
+            self.telemetry.tick()
 
     def poll_actions(self):
         with self.action_lock:
@@ -249,7 +254,7 @@ def handler_for(app):
                 self.security_headers()
                 self.end_headers()
                 return
-            static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
             if route in static:
                 name, mime = static[route]
@@ -265,6 +270,8 @@ def handler_for(app):
                 return self.json(200, {'ok': True})
             if not self.authorized():
                 return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.'})
+            if route == '/api/machines':
+                return self.json(200, app.telemetry.snapshot())
             if route.startswith('/api/attachments/'):
                 app.refresh()
                 with app.lock:
