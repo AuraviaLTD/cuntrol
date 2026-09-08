@@ -367,25 +367,37 @@ const ready = new Promise((resolve, reject) => {
   const graphGeometry=()=>page.locator('.graph-container svg').evaluate(svg=>{
    const bounds=svg.getBoundingClientRect();
    return {viewport:{left:bounds.left,top:bounds.top,right:bounds.right,bottom:bounds.bottom},nodes:[...svg.querySelectorAll('.graph-node')].map(el=>{
-    const box=el.getBoundingClientRect(),label=el.querySelector('text'),style=label&&getComputedStyle(label);
-    return {id:el.dataset.node,left:box.left,top:box.top,right:box.right,bottom:box.bottom,
+    const box=el.getBoundingClientRect(),local=el.getBBox(),matrix=el.transform.baseVal.consolidate().matrix,label=el.querySelector('text'),style=label&&getComputedStyle(label);
+    const layout=el.classList.contains('project')?Object.fromEntries(['radius','angle','sector-start','sector-end','child-count'].map(key=>[key,Number(el.getAttribute((['radius','angle'].includes(key)?'data-layout-':'data-')+key))])):null;
+    return {id:el.dataset.node,project:el.dataset.project,kind:el.classList.contains('project')?'project':'task',x:matrix.e,y:matrix.f,box:{x:local.x,y:local.y,width:local.width,height:local.height},layout,left:box.left,top:box.top,right:box.right,bottom:box.bottom,
      labelVisible:!!label&&style.opacity==='1'&&style.visibility!=='hidden'&&style.display!=='none'};
    })};
   });
-  const assertSpatialOverview=async context=>{
+  const graphCircle=points=>{
+   let triangle=null,area=0;
+   for(let i=0;i<points.length;i++)for(let j=i+1;j<points.length;j++)for(let k=j+1;k<points.length;k++){
+    const [a,b,c]=[points[i],points[j],points[k]],cross=Math.abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x));
+    if(cross>area){area=cross;triangle=[a,b,c];}
+   }
+   if(!triangle||area<1e-6)throw Error('Graph hubs collapsed onto one point or line');
+   const [a,b,c]=triangle,d=2*(a.x*(b.y-c.y)+b.x*(c.y-a.y)+c.x*(a.y-b.y)),aa=a.x*a.x+a.y*a.y,bb=b.x*b.x+b.y*b.y,cc=c.x*c.x+c.y*c.y;
+   return {x:(aa*(b.y-c.y)+bb*(c.y-a.y)+cc*(a.y-b.y))/d,y:(aa*(c.x-b.x)+bb*(a.x-c.x)+cc*(b.x-a.x))/d};
+  };
+  const assertSpatialOverview=async (context,{expectedCount=45,weighted=false}={})=>{
    const {viewport,nodes}=await graphGeometry();
-   if(nodes.length!==45)throw Error(`${context}: portfolio graph node count changed`);
+   if(nodes.length!==expectedCount)throw Error(`${context}: portfolio graph node count changed`);
    if(await page.locator('.graph-cluster').count())throw Error(`${context}: stacked card clusters remain`);
    const anchors=await page.locator('.graph-node.project .node-surface').evaluateAll(circles=>circles.map(circle=>{
     const point=new DOMPoint(0,0).matrixTransform(circle.getScreenCTM());
     return {x:point.x,y:point.y,r:Number(circle.getAttribute('r'))};
    }));
    if(anchors.length!==5)throw Error(`${context}: project anchors missing`);
-   const center={x:anchors.reduce((s,n)=>s+n.x,0)/anchors.length,y:anchors.reduce((s,n)=>s+n.y,0)/anchors.length};
+   const center=graphCircle(anchors);
    const radii=anchors.map(n=>Math.hypot(n.x-center.x,n.y-center.y));
    if(Math.min(...radii)<=0||Math.max(...radii)-Math.min(...radii)>.25){await page.screenshot({path:path.join(root,'output/graph-circle-failure.png'),fullPage:true});throw Error(`${context}: largest nodes are not arranged on an equal-radius circle (radii ${radii.map(r=>r.toFixed(2)).join(', ')}px)`);}
    const angles=anchors.map(n=>(Math.atan2(n.y-center.y,n.x-center.x)+Math.PI*2)%(Math.PI*2)).sort((a,b)=>a-b);
-   if(angles.some((angle,i)=>Math.abs((angles[(i+1)%angles.length]+(i===angles.length-1?Math.PI*2:0)-angle)-Math.PI*2/angles.length)>.001))throw Error(`${context}: project anchors are not evenly spaced on the circle`);
+   const angleGaps=angles.map((angle,i)=>angles[(i+1)%angles.length]+(i===angles.length-1?Math.PI*2:0)-angle);
+   if(weighted&&Math.max(...angleGaps)-Math.min(...angleGaps)<.01)throw Error(`${context}: unequal projects retain forced equal angles`);
    for(const node of nodes){
     if(!node.labelVisible)throw Error(`${context}: graph label hidden until hover`);
     if(node.left<viewport.left-1||node.top<viewport.top-1||node.right>viewport.right+1||node.bottom>viewport.bottom+1)throw Error(`${context}: graph node lies outside initial overview`);
@@ -395,12 +407,25 @@ const ready = new Promise((resolve, reject) => {
     const overlap={width:Math.min(a.right,b.right)-Math.max(a.left,b.left),height:Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)};
     if(overlap.width>.5&&overlap.height>.5){await page.screenshot({path:path.join(root,'output/graph-overlap-failure.png'),fullPage:true});throw Error(`${context}: graph node labels overlap: ${a.id} / ${b.id} (${overlap.width.toFixed(1)} × ${overlap.height.toFixed(1)}px)`);}
    }
-   for(let p=0;p<5;p++){
-    const members=nodes.filter(n=>n.id.startsWith(`card:radar:${p}:`));
-    const xs=members.map(n=>(n.left+n.right)/2),ys=members.map(n=>(n.top+n.bottom)/2);
-    if(Math.max(...xs)-Math.min(...xs)<10||Math.max(...ys)-Math.min(...ys)<10)throw Error(`${context}: project tasks are stacked on one axis`);
+   const hubs=nodes.filter(n=>n.kind==='project'),worldCenter=graphCircle(hubs),corners=node=>[[node.box.x,node.box.y],[node.box.x+node.box.width,node.box.y],[node.box.x,node.box.y+node.box.height],[node.box.x+node.box.width,node.box.y+node.box.height]].map(([x,y])=>({x:node.x+x,y:node.y+y}));
+   let sectorSum=0;const groupBoxes=[];
+   for(const hub of hubs){
+    const layout=hub.layout,members=nodes.filter(n=>n.project===hub.project),span=layout['sector-end']-layout['sector-start'];
+    if(!hub.project||!(span>0)||layout['child-count']!==members.length-1)throw Error(`${context}: invalid project-sector metadata`);
+    sectorSum+=span;
+    const points=members.flatMap(corners);groupBoxes.push({id:hub.id,left:Math.min(...points.map(p=>p.x)),top:Math.min(...points.map(p=>p.y)),right:Math.max(...points.map(p=>p.x)),bottom:Math.max(...points.map(p=>p.y))});
+    const right=hub.x>=worldCenter.x,hubEdge=right?Math.max(...corners(hub).map(p=>p.x)):Math.min(...corners(hub).map(p=>p.x));
+    for(const child of members.filter(n=>n!==hub)){const edge=right?Math.min(...corners(child).map(p=>p.x)):Math.max(...corners(child).map(p=>p.x));if(right?edge<hubEdge-1e-5:edge>hubEdge+1e-5)throw Error(`${context}: ${child.id} is not behind its own hub on the assigned half-circle`);}
    }
+   for(let i=0;i<groupBoxes.length;i++)for(let j=i+1;j<groupBoxes.length;j++){
+    const a=groupBoxes[i],b=groupBoxes[j],x=Math.min(a.right,b.right)-Math.max(a.left,b.left),y=Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
+    if(x>1e-5&&y>1e-5)throw Error(`${context}: project hulls ${a.id} and ${b.id} overlap`);
+   }
+   if(Math.abs(sectorSum-Math.PI*2)>1e-5)throw Error(`${context}: project sectors do not partition a full circle`);
+   const orderedSectors=hubs.map(h=>h.layout).sort((a,b)=>a['sector-start']-b['sector-start']);
+   if(orderedSectors.slice(1).some((sector,i)=>Math.abs(sector['sector-start']-orderedSectors[i]['sector-end'])>1e-5))throw Error(`${context}: adjacent project sectors overlap or leave a gap`);
   };
+  const stableGraphPositions=async()=>JSON.stringify((await graphGeometry()).nodes.map(({id,x,y})=>({id,x,y})).sort((a,b)=>a.id.localeCompare(b.id)));
   for(const viewport of [{width:1440,height:1040},{width:375,height:812}]){
    await page.setViewportSize(viewport);await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
    await page.getByRole('button',{name:'Graph',exact:true}).click();
@@ -412,6 +437,17 @@ const ready = new Promise((resolve, reject) => {
    if(camera!==await page.locator('.graph-layer').getAttribute('transform'))throw Error('Unchanged snapshot resets graph camera');
    portfolio.version++;await page.evaluate(()=>refresh());
    if(camera!==await page.locator('.graph-layer').getAttribute('transform'))throw Error('Unchanged graph with a new snapshot version resets camera');
+   // A manual camera keeps its layout after a viewport resize and snapshot remount.
+   const manualPositions=await stableGraphPositions(),resized={width:viewport.width>740?980:540,height:viewport.height>900?740:660};
+   await page.setViewportSize(resized);await page.waitForTimeout(80);
+   if(await stableGraphPositions()!==manualPositions)throw Error('Manual zoom layout moved during viewport resize');
+   portfolio.version++;await page.evaluate(()=>refresh());
+   const remountedPositions=await stableGraphPositions();
+   if(remountedPositions!==manualPositions){const before=JSON.parse(manualPositions),after=JSON.parse(remountedPositions),changed=after.filter((node,i)=>node.x!==before[i].x||node.y!==before[i].y).slice(0,3).map(node=>({id:node.id,before:before.find(n=>n.id===node.id),after:node}));throw Error(`${viewport.width}→${resized.width}px: resized manual zoom layout moved after an otherwise identical new snapshot: ${JSON.stringify(changed)}`);}
+   if(camera!==await page.locator('.graph-layer').getAttribute('transform'))throw Error('Resized manual zoom camera changed after snapshot remount');
+   await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
+   await assertSpatialOverview(`${viewport.width}px manual zoom → ${resized.width}px resize → snapshot → centered`);
+   await page.setViewportSize(viewport);await page.waitForTimeout(80);
    await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
    await assertSpatialOverview(`${viewport.width}px centered`);
    // Snapshot refresh must retain automatic fit through a later resize.
@@ -422,6 +458,29 @@ const ready = new Promise((resolve, reject) => {
    await page.setViewportSize(viewport);await page.waitForTimeout(80);
    if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Graph overview overflows page');
    await page.screenshot({path:path.join(root,`output/graph-overview-${viewport.width}.png`),fullPage:true});
+  }
+
+  for(const [caseIndex,counts] of [[0,[0,1,3,8,18]],[1,[0,1,2,3,40]]]){
+   const weightedSnapshot={...snapshot,version:930000+caseIndex*100,cards:[]};
+   counts.forEach((count,p)=>{
+    const project=`Weighted group ${p+1}`;
+    weightedSnapshot.cards.push({...sample,id:`weighted:${p}:master`,project,title:`${project} master`,kind:'Project',status:'In Progress',needs_owner:false,unread:false,visibility:'team',urgency:'normal',due_at:null,attachments:[],depends_on:[],choices:[],replies:[]});
+    for(let t=0;t<count;t++)weightedSnapshot.cards.push({...sample,id:`weighted:${p}:${t}`,project,title:`${project}: ${t%3?'Aufgabe prüfen':'Längerer Titel für eine Aufgabe im Projekt'} ${t+1}`,kind:'Execution',status:t%3?'To-Do':'In Progress',needs_owner:false,unread:false,visibility:'team',urgency:'normal',due_at:null,attachments:[],depends_on:[],choices:[],replies:[]});
+   });
+   await page.unroute('**/api/snapshot');await page.route('**/api/snapshot',route=>route.fulfill({json:weightedSnapshot}));
+   for(const viewport of [{width:1440,height:1040},{width:375,height:812}]){
+    await page.setViewportSize(viewport);await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
+    await page.getByRole('button',{name:'Graph',exact:true}).click();
+    const context=`weighted ${counts.join('/')} at ${viewport.width}px`,options={expectedCount:counts.reduce((a,b)=>a+b,0)+counts.length,weighted:true};
+    await assertSpatialOverview(context,options);
+    const positions=await stableGraphPositions();
+    weightedSnapshot.cards.reverse();weightedSnapshot.version++;await page.evaluate(()=>refresh());
+    if(await stableGraphPositions()!==positions)throw Error(`${context}: input shuffle changes measured node positions`);
+    weightedSnapshot.cards=weightedSnapshot.cards.map((c,i)=>({...c,unread:!c.unread,status:i%2?'Waiting':'In Progress'}));weightedSnapshot.version++;await page.evaluate(()=>refresh());
+    if(await stableGraphPositions()!==positions)throw Error(`${context}: status/unread updates change measured node positions`);
+    await assertSpatialOverview(context+' after status/unread update',options);
+    await page.screenshot({path:path.join(root,`output/graph-weighted-${caseIndex}-${viewport.width}.png`),fullPage:true});
+   }
   }
 
   // Urgency comes from explicit source data; scope counts deduplicate decisions and project masters.
@@ -481,7 +540,7 @@ const ready = new Promise((resolve, reject) => {
   await page.screenshot({path:path.join(root,'output/urgency-and-scope-counts.png'),fullPage:true});
 
   if (errors.length) throw Error(errors.join('; '));
-  console.log(JSON.stringify({passed: true, checks: ['Cuntrol document, wordmark and installable app branding', 'view URL reload, browser history and invalid-view fallback', 'private scope URL and history isolation', 'Escape closes cards and preserves drafts', 'table, metric and local image results with compact preview', 'result sources and escaped cell content', 'mobile result dialog without overflow', 'visible graph legend and expanded view with Escape', 'graph labels open their tasks by mouse', 'explicit urgency and local deadlines without false alarms', 'deduplicated red scope counts and critical counts across private/team', 'due-critical inbox priority remains after delivery until Done', 'private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion', 'visible inbox rotation including owner questions', 'explicit work motion overrides only small indicators and persists across reload', 'work-motion switch and return to system preference', 'centered project and task spinner rings', 'visible rotation of project, task and card spinners', '45-node spatial overview without overlap on desktop and mobile', 'largest nodes evenly arranged on a circle', 'graph fit and camera persistence'], pageErrors: errors}));
+  console.log(JSON.stringify({passed: true, checks: ['Cuntrol document, wordmark and installable app branding', 'view URL reload, browser history and invalid-view fallback', 'private scope URL and history isolation', 'Escape closes cards and preserves drafts', 'table, metric and local image results with compact preview', 'result sources and escaped cell content', 'mobile result dialog without overflow', 'visible graph legend and expanded view with Escape', 'graph labels open their tasks by mouse', 'explicit urgency and local deadlines without false alarms', 'deduplicated red scope counts and critical counts across private/team', 'due-critical inbox priority remains after delivery until Done', 'private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion', 'visible inbox rotation including owner questions', 'explicit work motion overrides only small indicators and persists across reload', 'work-motion switch and return to system preference', 'centered project and task spinner rings', 'visible rotation of project, task and card spinners', '45-node spatial overview without overlap on desktop and mobile', 'largest nodes on a true circle with weighted project sectors', 'unequal 0/1/3/8/18 and dominant groups stay coherent without label overlap', 'shuffled and status/unread updates preserve measured layout', 'graph fit and camera persistence', 'manual zoom survives resize and snapshot remount until explicit centering'], pageErrors: errors}));
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {

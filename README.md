@@ -23,6 +23,8 @@ never reach an agent. Use a private persistent directory for real work.
 ## What works
 
 - Attention inbox, Kanban, interactive project network, search and unread filter.
+- [Size-aware graph layout](docs/graph-layout.md): project hubs stay on a circle;
+  each complete child group gets reserved space based on its measured labels.
 - Card choices send immediately; choices inside the detail dialog only fill the
   editable answer field. Ctrl/Cmd+Enter sends the form. Confirmed replies appear
   in a separate answered view.
