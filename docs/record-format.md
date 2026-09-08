@@ -38,6 +38,95 @@ and sequence, independently from task status. A changed source invalidates an
 old action even before the next watcher interval. Read-state storage supports
 viewer identifiers, but the local alpha only authenticates one owner.
 
+## Urgency and explicit deadline
+
+`urgency` is optional and accepts exactly `normal`, `urgent` or `critical`, shown
+as **Normal**, **Dringend** and **Kritisch**. Missing urgency means normal. The
+importer does not infer it from `status`, `needs_owner`, an existing `priority`
+field or the card's prose. It does not rewrite existing records. Snapshots supply
+the normal default without changing an existing stored revision or read state.
+
+`due_at` is an optional explicit deadline, for example
+`"2026-09-09T18:00:00+03:00"` or `"2026-09-09T15:00:00Z"`. Include a calendar
+date, `T`, hours/minutes and a timezone (`Z` or `±HH:MM`); seconds and up to six
+fractional digits are optional. The absolute instant must be from 1970 through
+2100. Date-only values, local times without a timezone and impossible dates are
+rejected. Omit the field or use null to remove a deadline.
+
+The importer normalizes deadlines to UTC ISO8601 with `Z`, and explicit urgency
+or deadline changes participate in the card revision. Equal instants written
+with different timezone offsets normalize identically. The browser displays the
+deadline in its local timezone and determines today's and overdue items there;
+the importer does not change urgency when time passes. Invalid urgency or
+deadline fields stop import and provide a field-specific message without
+including private card contents or filesystem paths.
+
+## Structured results
+
+An optional `attachments` list puts concrete results alongside the card's outcome.
+Publish a curated comparison, measured values or an explicitly selected image;
+do not attach transcripts, raw mail or an entire operational report containing
+private details. A team record's `team_safe: true` also covers its attachments.
+
+```json
+{
+  "attachments": [
+    {
+      "type": "table",
+      "title": "Provider comparison",
+      "columns": ["Provider", "Monthly estimate", "Basis"],
+      "rows": [["Example provider", "EUR 25", "Illustrative, including storage"]],
+      "caption": "Example data, not a current commercial offer.",
+      "sources": [{"label": "Official pricing", "url": "https://example.org/pricing"}]
+    },
+    {
+      "type": "metrics",
+      "title": "Verified pilot",
+      "items": [{"label": "Successful checks", "value": "12 / 12", "detail": "Current pilot only"}]
+    },
+    {
+      "type": "image",
+      "title": "Measured result",
+      "path": "assets/pilot-chart.png",
+      "alt": "The pilot measurements plotted by run",
+      "caption": "Chart exported from the verified pilot data."
+    }
+  ]
+}
+```
+
+Each card supports at most eight attachments. Titles are optional plain text up
+to 120 characters; captions up to 1,000. Tables contain 1–10 text column headings
+(80 characters each), 1–50 rows and exactly one cell per column. Cells contain
+only text, finite numbers, booleans or null, normalized to display strings of at
+most 500 characters. Metrics contain 1–12 items with a required `label` (80
+characters), scalar `value` (120) and optional plain-text `detail` (300).
+Malformed or oversized attachments fail source import instead of silently
+truncating a result. HTML, executable content and nested objects are unsupported.
+
+Every attachment may include at most eight `sources`, each with a required
+plain-text `label` (120 characters) and an HTTP/HTTPS `url` (2,000). Credentials,
+control characters and other URL schemes are rejected. Source links are not
+fetched by the importer or loaded as images; they open only after a user click.
+
+Image paths must begin with `assets/` and resolve beneath that source directory,
+for example `/private/team-records/assets/pilot-chart.png` for a record in
+`/private/team-records/`. Absolute paths, parent traversal, symlink components,
+hard-linked files and remote URLs are rejected. Use PNG or JPEG of at most 5 MiB,
+at most 8,192 pixels per side and 16 million pixels overall. Images require
+plain-text `alt` of 1–300 characters. Create the image first, then atomically
+publish the record referencing it. Keep private images in the private source's
+own `assets/` directory.
+
+Snapshots replace image paths with opaque same-origin URLs, dimensions and
+the supplied display text. These URLs require the existing authenticated owner
+session, match the owning record's team/private scope and are served without
+browser caching. No filesystem path is sent to the browser. Image content is
+bound to the card revision; replacing a file changes its URL and revision, and
+old URLs stop serving. Removing a card or changing its scope also revokes the
+previous URL. This preserves source separation within the existing single-owner
+account; it does not introduce multiuser authorization.
+
 For a one-time readable migration, deployment config may supply a `presentation`
 map keyed by record ID. Each entry must carry `source_hash`, the SHA256 of the
 original JSON serialized with sorted keys and Unicode preserved, and optional

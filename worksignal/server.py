@@ -10,12 +10,13 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .desktop import Desktop, DeliveryError
 from .actions import LocalActions, public_actions
 from .access import resume_dependents
-from .sources import read_records
+from .attachments import attachment_bytes
+from .sources import RecordFieldError, read_records
 from .store import Store
 
 WEB = Path(__file__).resolve().parent / 'web'
@@ -55,6 +56,7 @@ class App:
         self.actions = LocalActions()
         self.version = 0
         self.error = None
+        self.attachments = {}
         self.lock = threading.Lock()
         self.closed = threading.Event()
         adapter = config.get('desktop', {})
@@ -64,13 +66,15 @@ class App:
     def refresh(self):
         with self.lock:
             try:
-                cards = read_records(self.config)
+                attachments = {}
+                cards = read_records(self.config, attachments)
                 changed = self.store.import_cards(cards)
+                self.attachments = attachments
                 if self.error or changed:
                     self.version += 1
                 self.error = None
-            except (OSError, ValueError):
-                error = 'Eine Datenquelle ist nicht lesbar. Der letzte bekannte Stand bleibt sichtbar.'
+            except (OSError, ValueError) as exc:
+                error = str(exc) if isinstance(exc, RecordFieldError) else 'Eine Datenquelle ist nicht lesbar. Der letzte bekannte Stand bleibt sichtbar.'
                 if self.error != error:
                     self.version += 1
                 self.error = error
@@ -98,6 +102,7 @@ class App:
     def snapshot(self):
         cards = self.store.snapshot()
         for card in cards:
+            card.setdefault('urgency', 'normal')
             card['actions'] = public_actions(card, self.config)
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
         return dict(cards=cards, local_action=self.actions.snapshot(), version=self.version, source_error=self.error,
@@ -212,6 +217,28 @@ def handler_for(app):
                 return self.json(200, {'ok': True})
             if not self.authorized():
                 return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.'})
+            if route.startswith('/api/attachments/'):
+                app.refresh()
+                with app.lock:
+                    asset = app.attachments.get(route.removeprefix('/api/attachments/'))
+                    scope = parse_qs(urlsplit(self.path).query).get('scope')
+                    if app.error or not asset or scope != [asset['visibility']]:
+                        return self.json(404, {'error': 'Dieser Bildanhang ist nicht verfügbar.'})
+                    try:
+                        card, _ = app.store.get(asset['card_id'])
+                        if card.get('visibility') != asset['visibility']:
+                            raise ValueError('Image owner changed')
+                        data, mime = attachment_bytes(asset)
+                    except (OSError, ValueError):
+                        return self.json(404, {'error': 'Dieser Bildanhang ist nicht verfügbar.'})
+                self.send_response(200)
+                self.send_header('Content-Type', mime)
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Content-Disposition', 'inline')
+                self.security_headers()
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if route == '/api/snapshot':
                 return self.json(200, app.snapshot())
             if route == '/api/events':

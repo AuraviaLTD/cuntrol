@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from worksignal.sources import read_records
+from worksignal.server import App
+from worksignal.store import Store, revision
 
 
 class SourceTests(unittest.TestCase):
@@ -50,3 +52,82 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(['b'],read_records(config)[0]['depends_on'])
             record['waiting_on']='Something else';p.write_text(json.dumps(record))
             self.assertNotIn('depends_on',read_records(config)[0])
+
+
+class TimingSourceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.source = self.root / 'records'
+        self.source.mkdir()
+        self.path = self.source / 'card.json'
+        self.config = dict(sources=[dict(path=str(self.source), visibility='team')])
+        self.record = dict(id='timing', title='A scheduled result', project='Example', status='BLOCKER',
+                           needs_owner=True, visibility='team', team_safe=True, priority='critical')
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def read(self, **fields):
+        self.path.write_text(json.dumps({**self.record, **fields}))
+        return read_records(self.config)[0]
+
+    def test_missing_urgency_defaults_without_rewriting_revision_or_inferencing_priority(self):
+        record = self.read()
+        self.assertNotIn('urgency', record)
+        self.assertNotIn('priority', record)
+        state = self.root / 'state'
+        state.mkdir()
+        store = Store(state / 'worksignal.sqlite3')
+        store.import_cards([record])
+        store.mark_seen(record['id'], revision(record))
+        app = App(self.config, state)
+        try:
+            snapshot = app.snapshot()['cards'][0]
+            self.assertEqual('normal', snapshot['urgency'])
+            self.assertEqual(revision(record), snapshot['revision'])
+            self.assertFalse(snapshot['unread'])
+            self.assertNotIn('urgency', app.store.get(record['id'])[0])
+        finally:
+            app.closed.set()
+            app.instance_lock.close()
+
+    def test_explicit_levels_and_deadline_change_revision(self):
+        records = [self.read(urgency=level) for level in ('normal', 'urgent', 'critical')]
+        self.assertEqual(['normal', 'urgent', 'critical'], [c['urgency'] for c in records])
+        self.assertEqual(3, len({revision(c) for c in records}))
+        due = self.read(urgency='urgent', due_at='2026-09-09T18:30:00+03:00')
+        self.assertEqual('2026-09-09T15:30:00Z', due['due_at'])
+        self.assertNotEqual(revision(records[1]), revision(due))
+        self.assertEqual(revision(due), revision(self.read(urgency='urgent', due_at='2026-09-09T15:30Z')))
+        self.assertNotIn('due_at', self.read(due_at=None))
+
+    def test_due_at_preserves_instant_across_day_boundary_and_fractional_seconds(self):
+        self.assertEqual('2026-09-08T22:30:00Z', self.read(due_at='2026-09-09T00:30:00+02:00')['due_at'])
+        self.assertEqual('2026-09-09T00:30:00.123456Z', self.read(due_at='2026-09-08T20:30:00.123456-04:00')['due_at'])
+        self.assertEqual('1970-01-01T00:00:00Z', self.read(due_at='1970-01-01T00:00Z')['due_at'])
+        self.assertEqual('2100-12-31T23:59:59Z', self.read(due_at='2100-12-31T23:59:59Z')['due_at'])
+
+    def test_invalid_urgency_and_deadlines_fail_with_field_specific_errors(self):
+        for value in ('Critical', 'high', '', None, 3, []):
+            with self.subTest(urgency=value):
+                with self.assertRaisesRegex(ValueError, 'urgency'):
+                    self.read(urgency=value)
+        for value in ('2026-09-09', '2026-09-09T18:00', '2026-02-30T18:00Z', '2101-01-01T00:00Z',
+                      '1969-12-31T23:59:59Z', '2026-09-09T18:00+25:00', '0001-01-01T00:00+03:00',
+                      '2026-09-09T18:00:00.1234567Z', '', 17, []):
+            with self.subTest(due_at=value):
+                with self.assertRaisesRegex(ValueError, 'due_at'):
+                    self.read(due_at=value)
+
+    def test_public_validation_error_contains_field_but_no_private_record_data(self):
+        self.path.write_text(json.dumps({**self.record, 'title': 'PRIVATE EXAMPLE TITLE', 'due_at': 'tomorrow'}))
+        app = App(self.config, self.root / 'state')
+        try:
+            self.assertIn('due_at', app.error)
+            self.assertNotIn('PRIVATE EXAMPLE TITLE', app.error)
+            self.assertNotIn(self.temp.name, app.error)
+            self.assertEqual([], app.snapshot()['cards'])
+        finally:
+            app.closed.set()
+            app.instance_lock.close()

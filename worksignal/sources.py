@@ -1,20 +1,44 @@
 """Read explicit, curated checkpoint records. Never read transcripts or credentials."""
 import json
 import hashlib
+import re
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
+from .attachments import normalize_attachments
 
 FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waiting_on',
-          'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'choices', 'actions')
+          'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'choices', 'actions', 'attachments',
+          'urgency', 'due_at')
 STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done'}
+URGENCIES = {'normal', 'urgent', 'critical'}
+DUE_PATTERN = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$')
 
 
-def read_records(config):
+class RecordFieldError(ValueError):
+    """A user-facing field error containing no source paths or record contents."""
+
+
+def normalize_due_at(value):
+    if not isinstance(value, str) or len(value) > 40 or not DUE_PATTERN.fullmatch(value):
+        raise RecordFieldError('Die Frist due_at benötigt Datum, Uhrzeit und Zeitzone, z. B. 2026-09-08T18:00:00+03:00.')
+    try:
+        instant = datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(timezone.utc)
+        if not datetime(1970, 1, 1, tzinfo=timezone.utc) <= instant < datetime(2101, 1, 1, tzinfo=timezone.utc):
+            raise ValueError('Outside supported timestamp range')
+    except (ValueError, OverflowError) as exc:
+        raise RecordFieldError('Die Frist due_at muss ein gültiger Zeitpunkt zwischen 1970 und 2100 sein.') from exc
+    return instant.isoformat().replace('+00:00', 'Z')
+
+
+def read_records(config, attachments=None):
     records = []
     for source in config['sources']:
         if not Path(source['path']).is_dir():
             raise OSError('Checkpoint source directory unavailable')
         visibility = source.get('visibility', 'team')
+        if visibility not in ('team', 'private'):
+            raise ValueError('Eine Quelle muss team oder private als Sichtbarkeit verwenden.')
         for path in sorted(Path(source['path']).glob('*.json')):
             if path.is_symlink():
                 continue
@@ -29,6 +53,13 @@ def read_records(config):
             if source.get('kinds') and raw.get('kind') not in source['kinds']:
                 continue
             card = {k: raw[k] for k in FIELDS if k in raw}
+            if 'urgency' in card and (not isinstance(card['urgency'], str) or card['urgency'] not in URGENCIES):
+                raise RecordFieldError('Die Dringlichkeit urgency muss normal, urgent oder critical sein.')
+            # Omitted urgency stays absent in storage, preserving existing revisions/read state.
+            if card.get('due_at') is not None:
+                card['due_at'] = normalize_due_at(card['due_at'])
+            else:
+                card.pop('due_at', None)
             hint = config.get('dependency_hints', {}).get(card['id'], {})
             waiting_hash = hashlib.sha256(str(raw.get('waiting_on', '')).encode()).hexdigest()
             if hint.get('waiting_sha256') == waiting_hash:
@@ -59,6 +90,8 @@ def read_records(config):
             card['choices'] = [c for c in card.get('choices', []) if isinstance(c, str) and 0 < len(c) <= 160][:8]
             if 'actions' in card:
                 card['actions'] = [a for a in card['actions'] if isinstance(a,str)][:8] if isinstance(card['actions'],list) else []
+            if 'attachments' in card:
+                card['attachments'] = normalize_attachments(card['attachments'], source['path'], card['id'], visibility, attachments)
             records.append(card)
     if len({r['id'] for r in records}) != len(records):
         raise ValueError('Zwei Quellen verwenden dieselbe Karten-ID.')

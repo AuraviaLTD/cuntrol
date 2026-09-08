@@ -75,6 +75,11 @@ const ready = new Promise((resolve, reject) => {
   await page.getByRole('button',{name:'Details schließen'}).click();
   await packaging().getByRole('button',{name:'Ansehen & antworten'}).click();
   if(await page.locator('#reply').inputValue()!=='Mein Entwurf')throw Error('Saved draft lost');
+  await page.locator('#reply').press('Escape');
+  await page.locator('#detail').waitFor({state:'hidden'});
+  if(sends)throw Error('Escape sent the draft');
+  await packaging().getByRole('button',{name:'Ansehen & antworten'}).click();
+  if(await page.locator('#reply').inputValue()!=='Mein Entwurf')throw Error('Escape lost the saved draft');
   if(!await page.locator('#reply').evaluate(el=>el===document.activeElement))throw Error('Composer not focused');
   if(await page.locator('#detail').evaluate(el=>el.scrollTop)!==0)throw Error('Modal not at top');
   await page.locator('#choices').getByRole('button',{name:'Salbeigrün',exact:true}).click();
@@ -139,15 +144,26 @@ const ready = new Promise((resolve, reject) => {
   await page.reload();await packaging().waitFor();
   await page.unroute('**/api/snapshot');await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
   await page.getByRole('button',{name:'Graph',exact:true}).click();
+  const assertGraphLegend=async()=>{
+   const legend=page.locator('.graph-legend');await legend.waitFor({state:'visible'});
+   for(const text of ['Großer Punkt: Projekt','Linie: gehört zum Projekt','Pfeil: Voraussetzung → Folgeaufgabe','Rot: blockiert oder heute kritisch','Ring: in Arbeit']){
+    if(!await legend.getByText(text,{exact:false}).isVisible())throw Error(`Graph legend does not visibly explain ${text}`);
+   }
+  };
+  await assertGraphLegend();
   const initialZoom=Number.parseInt(await page.locator('.graph-zoom').innerText(),10);
   await page.getByRole('button',{name:'Graph vergrößern',exact:true}).click();
   if(Math.abs(Number.parseInt(await page.locator('.graph-zoom').innerText(),10)-initialZoom*1.25)>1.5)throw Error('Graph relative zoom failed');
   await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
-  await page.locator('.graph-node.project').filter({hasText:'Luma Studio'}).click();
+  await page.locator('.graph-node.project').filter({hasText:'Luma Studio'}).locator('.node-surface').click();
   if(await page.locator('#detail').isVisible())await page.getByRole('button',{name:'Details schließen'}).click();
-  await page.locator('.graph-node.task').filter({hasText:'Verpackung'}).click();
+  await page.locator('.graph-node.task').filter({hasText:'Verpackung'}).locator('.node-surface').click();
   await page.locator('#detail').waitFor({state:'visible'});
   await page.getByRole('button',{name:'Details schließen'}).click();
+  await page.locator('.graph-node.task').filter({hasText:'Verpackung'}).locator('.graph-label-hit').click();
+  await page.locator('#detail').waitFor({state:'visible'});
+  if(!await page.locator('#detail-body h2').innerText().then(text=>text.includes('Verpackung')))throw Error('Clicking a graph label did not open its task');
+  await page.keyboard.press('Escape');await page.locator('#detail').waitFor({state:'hidden'});
   await page.getByRole('button', {name: 'Alle Aufgaben', exact: true}).click();
   if (await page.locator('.lane').count() !== 5) throw Error('Missing lanes');
   await page.locator('#more-nav summary').click();
@@ -167,9 +183,14 @@ const ready = new Promise((resolve, reject) => {
   const fixture=JSON.parse(JSON.stringify(snapshot));fixture.version=900001;
   fixture.cards=fixture.cards.map(c=>({...c,status:'Done',needs_owner:false,unread:false,replies:[]}));
   const sample=fixture.cards[0];
+  const resultAttachments=[
+   {type:'table',title:'Synthetischer Anbietervergleich',columns:['Anbieter','Monat netto','Preisbedingung'],rows:[['Demo Cloud','46,26 €','<b>Nur Text</b>'],['Demo Compute','92,93 €','Monatsoption; unverbindliche Testdaten'],['Demo Platform','144,16 €','Backup im Testmodell enthalten'],['Vierter Tarif','80,97 €','Keine Bestellung']],caption:'Synthetische UI-Prüfung, kein echtes Anbieterangebot.',sources:[{label:'Offizielle Beispielquelle',url:'https://example.org/pricing'}]},
+   {type:'metrics',title:'Synthetische Budgetkennzahlen',items:[{label:'Modelle',value:'4',detail:'Vergleichbare Testmodelle'},{label:'Monatliches Modell',value:'46,26 € netto',detail:'Mit synthetischem Backupansatz'}]},
+   {type:'image',title:'Synthetischer Bildanhang',alt:'Lokales Ergebnisbild für die UI-Prüfung',url:'/icon-192.png',width:192,height:192,caption:'Lokales App-Icon als Bildfixture.'}
+  ];
   fixture.cards.push(
    {...sample,id:'p:alpha',title:'Alpha master',project:'Alpha',kind:'Project',status:'In Progress',unread:true},
-   {...sample,id:'t:work',title:'Lieferbestand prüfen',project:'Alpha',kind:'Execution',status:'In Progress',unread:true,needs_owner:false},
+   {...sample,id:'t:work',title:'Lieferbestand prüfen',project:'Alpha',kind:'Execution',status:'In Progress',unread:true,needs_owner:false,attachments:resultAttachments},
    {...sample,id:'t:work-owner',title:'Laufende Arbeit mit Rückfrage',project:'Alpha',kind:'Execution',status:'In Progress',unread:true,needs_owner:true,waiting_on:'Eine konkrete Rückfrage zur laufenden Arbeit',choices:[],depends_on:[]},
    {...sample,id:'t:block',title:'Angebot freigeben',project:'Alpha',kind:'Execution',status:'BLOCKER',unread:true,needs_owner:true,depends_on:['t:work'],waiting_on:'Deine Angebotsfreigabe',choices:['Freigeben']},
    {...sample,id:'m:private',title:'PRIVATE MAIL FIXTURE',project:'Privater Alltag',kind:'Mail',visibility:'private',status:'BLOCKER',needs_owner:true,unread:true,waiting_on:'Private Auswahl',depends_on:['t:work']}
@@ -181,6 +202,25 @@ const ready = new Promise((resolve, reject) => {
   if(await page.locator('#project-filter').innerText().then(t=>t.includes('Privater Alltag')))throw Error('Private project leaked into team filter');
   if(!await page.locator('.card.working .working-indicator').count())throw Error('Working border missing');
   if(!await page.locator('.dependency-link').filter({hasText:'Lieferbestand prüfen'}).count())throw Error('Dependency title missing from card');
+  const resultCard=()=>page.locator('.card').filter({has:page.getByRole('heading',{name:'Lieferbestand prüfen',exact:true})});
+  const preview=resultCard().locator('.card-results-preview');
+  if(!await preview.isVisible()||await preview.locator('.result-table tbody tr').count()!==3)throw Error('Card result preview is absent or no longer compact');
+  await preview.getByRole('button',{name:'3 Ergebnisse ansehen',exact:false}).click();
+  await page.locator('#detail .card-results').waitFor({state:'visible'});
+  if(await page.locator('#detail .result-table tbody tr').count()!==4)throw Error('Full result table omits rows');
+  if(!await page.locator('#detail .result-table').getByText('<b>Nur Text</b>',{exact:true}).isVisible()||await page.locator('#detail .result-table td b').count())throw Error('Result table cell markup was not escaped');
+  if(!await page.locator('#detail .result-metrics').getByText('46,26 € netto',{exact:true}).isVisible())throw Error('Result metric value missing');
+  const resultSource=page.locator('#detail .card-results').getByRole('link',{name:'Offizielle Beispielquelle',exact:false});
+  if(await resultSource.getAttribute('href')!=='https://example.org/pricing'||!(await resultSource.getAttribute('rel')||'').includes('noopener'))throw Error('Result source link is missing or unsafe');
+  const resultImage=page.locator('#detail .result-image img');
+  await resultImage.scrollIntoViewIfNeeded();
+  await resultImage.evaluate(image=>image.decode());
+  if(await resultImage.getAttribute('alt')!=='Lokales Ergebnisbild für die UI-Prüfung'||!await resultImage.evaluate(image=>image.naturalWidth===192&&image.naturalHeight===192))throw Error('Result image did not load with accessible text');
+  await page.locator('#reply').fill('Ergebnis-Entwurf erhalten');
+  await page.locator('#reply').press('Escape');await page.locator('#detail').waitFor({state:'hidden'});
+  await resultCard().locator('.results-open').click();
+  if(await page.locator('#reply').inputValue()!=='Ergebnis-Entwurf erhalten')throw Error('Escape lost the draft on a result card');
+  await page.locator('#reply').press('Escape');await page.locator('#detail').waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Für mich'}).click();
   if(!await page.locator('.blocker-group').count())throw Error('Connected blocker group missing');
   if(await page.locator('#detail').isVisible())throw Error('Unsolicited blocker modal');
@@ -284,6 +324,15 @@ const ready = new Promise((resolve, reject) => {
   await page.waitForTimeout(220);
   const laterTransforms=await spinnerTransforms();
   if(movingTransforms.some((transform,i)=>transform===laterTransforms[i]))throw Error('Project or task spinner does not rotate');
+  await assertGraphLegend();
+  const expand=page.locator('[data-graph="expand"]'),compactBounds=await page.locator('.graph-container').boundingBox();
+  await expand.click();
+  if(await expand.getAttribute('aria-pressed')!=='true')throw Error('Large graph view did not activate');
+  const expandedBounds=await page.locator('.graph-container').boundingBox();
+  if(expandedBounds.height<=compactBounds.height)throw Error('Large graph view does not create more display space');
+  await assertGraphLegend();
+  await page.keyboard.press('Escape');
+  if(await expand.getAttribute('aria-pressed')!=='false')throw Error('Escape did not return from large graph view');
   await page.mouse.move(0,0);
   await page.screenshot({path:path.join(root,'output/graph-dependencies.png')});
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -299,6 +348,12 @@ const ready = new Promise((resolve, reject) => {
   await page.setViewportSize({width:375,height:812});
   if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('New controls overflow mobile');
   await page.screenshot({path:path.join(root,'output/dependencies-mobile.png'),fullPage:true});
+  await resultCard().locator('.results-open').click();
+  await page.locator('#detail .card-results').waitFor({state:'visible'});
+  if(await page.locator('#detail').evaluate(dialog=>dialog.scrollWidth>dialog.clientWidth))throw Error('Rich results overflow the mobile dialog');
+  if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Rich results overflow the mobile page');
+  await page.screenshot({path:path.join(root,'output/result-attachments-mobile.png'),fullPage:true});
+  await page.keyboard.press('Escape');await page.locator('#detail').waitFor({state:'hidden'});
 
   // A portfolio-sized graph must open as a complete spatial overview, including on mobile.
   const portfolio=JSON.parse(JSON.stringify(snapshot));portfolio.version=910001;portfolio.cards=[];
@@ -349,6 +404,7 @@ const ready = new Promise((resolve, reject) => {
   for(const viewport of [{width:1440,height:1040},{width:375,height:812}]){
    await page.setViewportSize(viewport);await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
    await page.getByRole('button',{name:'Graph',exact:true}).click();
+   await assertGraphLegend();
    await assertSpatialOverview(`${viewport.width}px initial`);
    await page.getByRole('button',{name:'Graph vergrößern',exact:true}).click();
    const camera=await page.locator('.graph-layer').getAttribute('transform');
@@ -368,8 +424,64 @@ const ready = new Promise((resolve, reject) => {
    await page.screenshot({path:path.join(root,`output/graph-overview-${viewport.width}.png`),fullPage:true});
   }
 
+  // Urgency comes from explicit source data; scope counts deduplicate decisions and project masters.
+  const dueDates=await page.evaluate(()=>{const now=new Date(),day=offset=>new Date(now.getFullYear(),now.getMonth(),now.getDate()+offset,12).toISOString();return {past:day(-1),today:day(0),future:day(1)};});
+  const urgencyFixture={...snapshot,version:920001,cards:[]};
+  const urgencyCard=(id,title,fields={})=>({...sample,id,title,project:'Urgency test',kind:'Execution',status:'In Progress',visibility:'team',needs_owner:false,unread:true,urgency:'normal',due_at:null,replies:[],choices:[],attachments:[],depends_on:[],waiting_on:'',attention_group:'',thread_id:id,...fields});
+  urgencyFixture.cards=[
+   urgencyCard('u:master','Urgency master',{kind:'Project',needs_owner:true,thread_id:'urgency-owner'}),
+   urgencyCard('u:today','Critical today',{urgency:'critical',due_at:dueDates.today,needs_owner:true,thread_id:'urgency-owner'}),
+   urgencyCard('u:past','Critical overdue',{urgency:'critical',due_at:dueDates.past,replies:[{id:'u-critical-reply',revision:sample.revision,state:'delivered',body:'Accepted; task still running',at:Date.now()/1000,receipt:'Fixture receipt'}]}),
+   urgencyCard('u:future','Critical tomorrow',{urgency:'critical',due_at:dueDates.future,needs_owner:true}),
+   urgencyCard('u:normal','Normal tomorrow',{due_at:dueDates.future}),
+   urgencyCard('u:urgent','Urgent tomorrow',{urgency:'urgent',due_at:dueDates.future}),
+   urgencyCard('u:done','Completed critical',{status:'Done',urgency:'critical',due_at:dueDates.past,needs_owner:true}),
+   urgencyCard('u:dup-a','Shared decision A',{status:'BLOCKER',needs_owner:true,attention_group:'same-decision'}),
+   urgencyCard('u:dup-b','Shared decision B',{status:'BLOCKER',needs_owner:true,attention_group:'same-decision'}),
+   urgencyCard('u:answered','Answered decision',{status:'BLOCKER',needs_owner:true,replies:[{id:'u-reply',revision:sample.revision,state:'demo',body:'Fixture answer',at:Date.now()/1000,receipt:'Demo'}]}),
+   urgencyCard('u:private-today','PRIVATE URGENCY FIXTURE',{project:'Private urgency',visibility:'private',urgency:'critical',due_at:dueDates.today,needs_owner:true}),
+   urgencyCard('u:private-a','PRIVATE DECISION A',{project:'Private urgency',visibility:'private',status:'BLOCKER',needs_owner:true,attention_group:'private-decision'}),
+   urgencyCard('u:private-b','PRIVATE DECISION B',{project:'Private urgency',visibility:'private',status:'BLOCKER',needs_owner:true,attention_group:'private-decision'})
+  ];
+  await page.unroute('**/api/snapshot');await page.route('**/api/snapshot',route=>route.fulfill({json:urgencyFixture}));
+  await page.setViewportSize({width:1440,height:1040});await page.getByRole('button',{name:'Alle Aufgaben',exact:true}).click();await page.evaluate(()=>refresh());
+  const urgencyCardByTitle=title=>page.locator('.card').filter({has:page.getByRole('heading',{name:title,exact:true})});
+  for(const title of ['Critical today','Critical overdue']){
+   const card=urgencyCardByTitle(title);
+   if(!await card.evaluate(el=>el.classList.contains('today-critical'))||!await card.locator('.urgency-badge').getByText('Heute kritisch',{exact:true}).isVisible())throw Error(`${title} lacks its explicit today-critical alarm`);
+   if(!await card.locator('.deadline time[data-deadline][datetime]').count())throw Error(`${title} lacks a dated deadline`);
+  }
+  for(const title of ['Critical tomorrow','Normal tomorrow','Urgent tomorrow','Completed critical']){
+   if(await urgencyCardByTitle(title).evaluate(el=>el.classList.contains('today-critical')))throw Error(`${title} incorrectly has a today-critical alarm`);
+  }
+  if(!await urgencyCardByTitle('Critical tomorrow').locator('.urgency-badge').getByText('Kritisch',{exact:true}).isVisible())throw Error('Future critical urgency is missing');
+  if(!await urgencyCardByTitle('Urgent tomorrow').locator('.urgency-badge').getByText('Dringend',{exact:true}).isVisible())throw Error('Urgent source marker is missing');
+  if(await urgencyCardByTitle('Normal tomorrow').locator('.urgency-badge').count())throw Error('Normal urgency invents an alarm badge');
+  const assertScopeCounts=async()=>{
+   for(const [scope,count,critical] of [['team',4,2],['private',2,1]]){
+    const scopeButton=page.locator(`[data-scope="${scope}"]`),badge=scopeButton.locator('.scope-count'),criticalBadge=scopeButton.locator('.scope-critical-count');
+    if(!await badge.isVisible()||Number(await badge.innerText())!==count)throw Error(`${scope} scope count lost decision/master/answered deduplication`);
+    if(!await criticalBadge.isVisible()||!(await criticalBadge.innerText()).includes(`${critical} heute kritisch`))throw Error(`${scope} scope today-critical count is wrong`);
+    const red=await badge.evaluate(el=>[getComputedStyle(el).color,getComputedStyle(el).backgroundColor].some(color=>{const values=color.match(/[\d.]+/g)?.map(Number)||[];return values.length>=3&&(values.length<4||values[3]>0)&&values[0]>values[1]+20&&values[0]>values[2]+10;}));
+    if(!red)throw Error(`${scope} scope attention count is not visibly red`);
+   }
+  };
+  await assertScopeCounts();
+  await page.getByRole('button',{name:'Für mich'}).click();
+  const firstAttention=await page.locator('.card').evaluateAll(cards=>cards.slice(0,2).map(card=>card.classList.contains('today-critical')));
+  if(firstAttention.length!==2||!firstAttention.every(Boolean))throw Error('Inbox does not put explicit due-critical tasks first, including answered running work');
+  if(!await urgencyCardByTitle('Critical overdue').isVisible())throw Error('Delivered reply hid a still-open critical task');
+  await page.getByRole('button',{name:'Alle Aufgaben',exact:true}).click();
+  if(await page.locator('#board').innerText().then(text=>text.includes('PRIVATE URGENCY FIXTURE')))throw Error('Private urgency details leaked into team cards');
+  await page.locator('[data-scope="private"]').click();await assertScopeCounts();
+  if(await page.locator('.card.today-critical').count()!==1||!await urgencyCardByTitle('PRIVATE URGENCY FIXTURE').isVisible())throw Error('Private today-critical card is absent or mixed with team alarms');
+  await page.locator('[data-scope="team"]').click();await page.setViewportSize({width:375,height:812});
+  await assertScopeCounts();
+  if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Urgency or scope badges overflow mobile');
+  await page.screenshot({path:path.join(root,'output/urgency-and-scope-counts.png'),fullPage:true});
+
   if (errors.length) throw Error(errors.join('; '));
-  console.log(JSON.stringify({passed: true, checks: ['Cuntrol document, wordmark and installable app branding', 'view URL reload, browser history and invalid-view fallback', 'private scope URL and history isolation', 'private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion', 'visible inbox rotation including owner questions', 'explicit work motion overrides only small indicators and persists across reload', 'work-motion switch and return to system preference', 'centered project and task spinner rings', 'visible rotation of project, task and card spinners', '45-node spatial overview without overlap on desktop and mobile', 'largest nodes evenly arranged on a circle', 'graph fit and camera persistence'], pageErrors: errors}));
+  console.log(JSON.stringify({passed: true, checks: ['Cuntrol document, wordmark and installable app branding', 'view URL reload, browser history and invalid-view fallback', 'private scope URL and history isolation', 'Escape closes cards and preserves drafts', 'table, metric and local image results with compact preview', 'result sources and escaped cell content', 'mobile result dialog without overflow', 'visible graph legend and expanded view with Escape', 'graph labels open their tasks by mouse', 'explicit urgency and local deadlines without false alarms', 'deduplicated red scope counts and critical counts across private/team', 'due-critical inbox priority remains after delivery until Done', 'private login', 'waiting reason on card', 'duplicate copy suppressed without losing distinct outcome', 'direct action bypasses reply path', 'inline choice sends immediately and preserves draft', 'modal choice fills only', 'Ctrl/Cmd+Enter validation and single send', 'relative card and reply timestamps with exact tooltips', 'answered inbox and persistence', 'uncertain and new revisions remain visible', 'network graph zoom and task opening', 'seen persistence', 'Kanban lanes', 'project drilldown', '375px no overflow', 'reduced motion', 'dark mode', 'private mail scope', 'visual graph blocker arrival without unsolicited modals', 'draft interruption protection', 'merged master and dependency arrows', 'connected blocker grouping', 'working border and reduced motion', 'visible inbox rotation including owner questions', 'explicit work motion overrides only small indicators and persists across reload', 'work-motion switch and return to system preference', 'centered project and task spinner rings', 'visible rotation of project, task and card spinners', '45-node spatial overview without overlap on desktop and mobile', 'largest nodes evenly arranged on a circle', 'graph fit and camera persistence'], pageErrors: errors}));
 })().catch(e => { console.error(e); process.exitCode = 1; }).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {
