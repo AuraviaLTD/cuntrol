@@ -1,5 +1,5 @@
  'use strict';
-const graphCameras=new Map();
+const graphCameras=new Map(),surfacedBlockers=new Map();
 // Only recorded dependencies create cross-project edges. An owner is not a dependency.
 function graphModel(cards){
  const nodes=[],edges=[],aliases=new Map();
@@ -43,11 +43,16 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
  svg.setAttribute('viewBox','0 0 1000 660');
  edges.forEach(e=>{const blocked=byId.get(e.a).card?.status==='BLOCKER'||byId.get(e.b).card?.status==='BLOCKER';e.el=element('path',{class:'graph-edge '+e.kind+(blocked&&e.kind==='dependency'?' blocked':''),'data-from':e.a,'data-to':e.b,...(e.kind==='dependency'?{'marker-end':'url(#dependency-arrow)'}:{})},layer);const t=element('title',{},e.el);t.textContent=e.kind==='dependency'?'Erst '+byId.get(e.a).label+', dann '+byId.get(e.b).label:'Gehört zu '+byId.get(e.a).label;});
  nodes.forEach(n=>{
-  n.el=element('g',{class:'graph-node '+n.kind+(n.card?.status==='BLOCKER'?' blocked':'')+(n.card?.status==='In Progress'?' working':''),tabindex:0,role:'button','aria-label':n.label,'data-node':n.id},layer);
+  const signalKey=JSON.stringify([n.card?.status,n.card?.needs_owner,n.card?.waiting_on,n.card?.choices]);
+  if(n.card&&n.card.status!=='BLOCKER'&&!n.card.needs_owner)surfacedBlockers.delete(n.card.id);
+  const signal=n.card&&(n.card.status==='BLOCKER'||n.card.needs_owner)&&n.card.unread&&surfacedBlockers.get(n.card.id)!==signalKey;
+  if(signal)surfacedBlockers.set(n.card.id,signalKey);
+  n.el=element('g',{class:'graph-node '+n.kind+(n.card?.status==='BLOCKER'?' blocked':'')+(n.card?.status==='In Progress'?' working':'')+(signal?' new-blocker':''),tabindex:0,role:'button','aria-label':n.label,'data-node':n.id},layer);
   element('rect',{x:-135,y:-30,width:270,height:102,rx:13,class:'node-surface'},n.el);
+  if(n.card?.status==='In Progress'){const spinner=element('g',{transform:'translate(112 -11)',class:'graph-working-indicator','aria-label':'In Arbeit'},n.el);element('circle',{r:7,class:'working-spinner'},spinner);}
   const text=element('text',{x:-120,y:-7,'text-anchor':'start'},n.el);
-  const words=n.label.match(/\S{1,29}(?:\s|$)|\S{1,29}/g)||[n.label];let lines=[''];
-  for(const raw of words){const word=raw.trim();if((lines.at(-1)+' '+word).trim().length>29)lines.push(word);else lines[lines.length-1]=(lines.at(-1)+' '+word).trim();}
+  const words=n.label.match(/\S{1,27}(?:\s|$)|\S{1,27}/g)||[n.label];let lines=[''];
+  for(const raw of words){const word=raw.trim();if((lines.at(-1)+' '+word).trim().length>27)lines.push(word);else lines[lines.length-1]=(lines.at(-1)+' '+word).trim();}
   // Full titles remain visible, including long titles; node height adapts below.
   lines.forEach((line,i)=>{const span=element('tspan',{x:-120,dy:i?17:0},text);span.textContent=line;});
   const height=Math.max(102,lines.length*17+44);n.height=height;n.el.querySelector('rect').setAttribute('height',height);

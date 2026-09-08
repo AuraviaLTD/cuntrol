@@ -103,13 +103,14 @@ agent heartbeat. Publish `Waiting` when execution pauses. Motion respects the
 browser's reduced-motion setting. Connected open dependencies group blockers in
 the inbox; red graph nodes and directional arrows identify blocked paths.
 
-Unanswered, unread attention cards open automatically once per question in the
-current scope. Changes to outcomes or timestamps alone do not repeat a popup.
-An open dialog, draft for that card or active text editing defers interruption.
-The owner can turn automatic opening off. Delivery still does not mark a task Done.
+New unread blockers briefly glow red in the graph. The highlight does not replay
+on ordinary outcome/timestamp updates within that page session. No dialog opens
+automatically: details and the composer open only after a click. In Progress cards
+and graph nodes also have a clearly rotating corner indicator. Reduced motion
+keeps the status visible without animation.
 
 Private sources are shown under **Privat · Mail & Alltag**, with separate filters,
-counts, graph and automatic attention. This is visual separation within a single
+counts and graph. This is visual separation within a single
 owner account, not multiuser authorization. All configured records are accessible
 to that authenticated owner. A source may use `kinds: ["Mail", "Execution"]` to
 load current assistant records without historical decision mirrors. Future triage

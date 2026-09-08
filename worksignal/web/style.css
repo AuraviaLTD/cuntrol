@@ -108,3 +108,11 @@ header{height:64px;background:transparent!important}
 .graph-controls{max-width:calc(100% - 28px);flex-wrap:wrap}.graph-controls select{max-width:180px;font-size:12px}
 
 .graph-node.project{letter-spacing:normal;text-transform:none}.graph-node.project .node-meta,.graph-node.task .node-meta{font-size:11px;font-weight:400;fill:var(--muted)}
+
+.graph-node.new-blocker .node-surface{animation:blocker-arrival 1.4s ease-in-out 3;transform-box:fill-box;transform-origin:center}
+@keyframes blocker-arrival{0%,100%{stroke:#f26a84;stroke-width:2;filter:drop-shadow(0 0 6px #ee52675c)}50%{stroke:#ffacc0;stroke-width:4;filter:drop-shadow(0 0 14px #f26a84bb)}}
+
+.working-indicator{position:absolute;top:21px;right:19px;display:block;width:17px;height:17px;border:2px solid color-mix(in srgb,var(--accent),transparent 70%);border-top-color:var(--accent);border-right-color:var(--accent);border-radius:50%;animation:working-spin .9s linear infinite;pointer-events:none}
+.card.working .card-top{padding-right:27px}
+.graph-node .working-spinner{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-dasharray:30 14;transform-box:fill-box;transform-origin:center;animation:working-spin .9s linear infinite}
+@keyframes working-spin{to{transform:rotate(360deg)}}
