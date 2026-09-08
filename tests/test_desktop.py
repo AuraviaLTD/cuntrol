@@ -1,4 +1,9 @@
+import json
+import socket
+import struct
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 from worksignal.desktop import Desktop, DeliveryError
 
@@ -9,14 +14,39 @@ class Context:
 
 
 class FakeDesktop(Desktop):
-    def __init__(self,responses):
+    def __init__(self,responses,state='active'):
         super().__init__('unused',['a'])
-        self.responses=iter(responses);self.calls=[]
+        self.responses=iter(responses);self.calls=[];self.state=state
     def connect(self):return Context()
     def discover(self,thread,s):return 'client','owner'
+    def runtime_state(self,*args):return self.state
     def request(self,s,method,params,*args):
         self.calls.append((method,params))
         return next(self.responses)
+
+
+def snapshot(status='idle'):
+    return {'type':'broadcast','method':'thread-stream-state-changed','version':11,
+            'sourceClientId':'owner','params':{'conversationId':'a','hostId':'local',
+            'change':{'type':'snapshot','revision':1,'conversationState':{
+                'id':'a','hostId':'local','resumeState':'resumed',
+                'threadRuntimeStatus':{'type':status},
+                # Stale optimistic history must not cause an idle task to steer.
+                'turns':[{'status':'inProgress','turnId':None}]}}}}
+
+
+class Wire(Context):
+    def __init__(self,events=(),raw=None,fragment=7):
+        self.buffer=bytearray(raw if raw is not None else b''.join(
+            struct.pack('<I',len(data))+data for data in [json.dumps(e).encode() for e in events]))
+        self.timeout=18;self.timeouts=[];self.sent=[];self.fragment=fragment
+    def gettimeout(self):return self.timeout
+    def settimeout(self,value):self.timeout=value;self.timeouts.append(value)
+    def sendall(self,data):self.sent.append(json.loads(data[4:]))
+    def recv(self,n):
+        if not self.buffer:raise socket.timeout('no snapshot')
+        n=min(n,self.fragment,len(self.buffer));data=bytes(self.buffer[:n]);del self.buffer[:n]
+        return data
 
 
 class DesktopTests(unittest.TestCase):
@@ -27,6 +57,141 @@ class DesktopTests(unittest.TestCase):
         self.assertIn('turn-new',receipt)
         self.assertEqual(['thread-follower-steer-turn','thread-follower-start-turn'],[c[0] for c in adapter.calls])
         self.assertEqual('stable-id',adapter.calls[1][1]['turnStart']['request']['clientUserMessageId'])
+    def test_missing_active_id_can_continue_only_for_the_exact_owner(self):
+        for error,accepted in [
+            ('Cannot steer conversation a without an active turn id',True),
+            ('Cannot steer conversation b without an active turn id',False),
+            ('Cannot steer conversation b because its active turn already ended',False),
+            ('Cannot steer conversation a without an active turn id; timeout',False)]:
+            with self.subTest(error=error):
+                adapter=FakeDesktop([{'resultType':'error','error':error},
+                    {'resultType':'success','result':{'result':{'turn':{'id':'new-turn'}}}}])
+                if accepted:
+                    self.assertIn('new-turn',adapter.send('a','hello','stable-id'))
+                    self.assertEqual(2,len(adapter.calls))
+                else:
+                    with self.assertRaises(DeliveryError) as cm:adapter.send('a','hello','stable-id')
+                    self.assertTrue(cm.exception.ambiguous);self.assertEqual(1,len(adapter.calls))
+
+    def test_success_with_error_field_never_falls_back(self):
+        for result in ({'result':{'turnId':'already-accepted'}},None):
+            with self.subTest(result=result):
+                adapter=FakeDesktop([{'resultType':'success','error':
+                    'Cannot steer conversation a because its active turn already ended','result':result}])
+                if result:
+                    self.assertIn('already-accepted',adapter.send('a','hello','stable-id'))
+                else:
+                    with self.assertRaises(DeliveryError) as cm:adapter.send('a','hello','stable-id')
+                    self.assertTrue(cm.exception.ambiguous)
+                self.assertEqual(1,len(adapter.calls))
+
+    def test_verified_idle_starts_and_active_steers(self):
+        for state,method in [('idle','thread-follower-start-turn'),('active','thread-follower-steer-turn')]:
+            with self.subTest(state=state):
+                adapter=FakeDesktop([{'resultType':'success','result':{'result':{'turnId':'accepted-turn'}}}],state)
+                self.assertIn('accepted-turn',adapter.send('a','hello','stable-id'))
+                self.assertEqual([method],[c[0] for c in adapter.calls])
+
+    def test_real_wire_snapshot_routes_idle_without_steering_stale_history(self):
+        adapter=Desktop('unused',['a']);wire=Wire([snapshot()])
+        with patch.object(adapter,'connect',return_value=wire),patch.object(adapter,'discover',return_value=('client','owner')), \
+                patch.object(adapter,'request',return_value={'resultType':'success','result':{'result':{'turnId':'accepted'}}}) as request:
+            adapter.send('a','hello','stable-id')
+        self.assertEqual('thread-follower-start-turn',request.call_args.args[1])
+        self.assertEqual('stable-id',request.call_args.args[2]['turnStart']['request']['clientUserMessageId'])
+        self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
+        self.assertTrue(all(e['targetClientIds']==['owner'] for e in wire.sent))
+        self.assertEqual(18,wire.timeout)
+
+    def test_snapshot_ignores_other_owners_threads_hosts_versions_and_patches(self):
+        wrong=[]
+        for field,value in [('sourceClientId','other'),('version',10),('method','thread-queued-followups-changed'),('type','request')]:
+            event=snapshot();event[field]=value;wrong.append(event)
+        for field,value in [('conversationId','other'),('hostId','remote')]:
+            event=snapshot();event['params'][field]=value;wrong.append(event)
+        event=snapshot();event['params']['change']['type']='patches';wrong.append(event)
+        wire=Wire(wrong+[snapshot('active')]);adapter=Desktop('unused',['a'])
+        self.assertEqual('active',adapter.runtime_state(wire,'a','client','owner'))
+        self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
+        self.assertEqual(18,wire.timeout)
+
+    def test_invalid_snapshot_or_timeout_blocks_before_any_message(self):
+        invalid=[[]]
+        for field,value in [('id','other'),('hostId','remote'),('resumeState','pending'),
+                            ('threadRuntimeStatus',{'type':'unknown'}),('threadRuntimeStatus',None)]:
+            event=snapshot();event['params']['change']['conversationState'][field]=value;invalid.append([event])
+        for events in invalid:
+            with self.subTest(events=events):
+                adapter=Desktop('unused',['a']);wire=Wire(events)
+                with patch.object(adapter,'connect',return_value=wire),patch.object(adapter,'discover',return_value=('client','owner')), \
+                        patch.object(adapter,'request') as request:
+                    with self.assertRaises(DeliveryError) as cm:adapter.send('a','hello','stable-id')
+                    self.assertFalse(cm.exception.ambiguous);request.assert_not_called()
+                self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
+                self.assertEqual(18,wire.timeout)
+
+    def test_snapshot_size_limit_and_absolute_deadline(self):
+        adapter=Desktop('unused',['a'])
+        wire=Wire(raw=struct.pack('<I',32*1024*1024+1))
+        with self.assertRaises(DeliveryError) as cm:adapter.runtime_state(wire,'a','client','owner')
+        self.assertFalse(cm.exception.ambiguous);self.assertEqual(18,wire.timeout)
+        self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
+        # A stream of unrelated frames must not extend the five-second budget.
+        wire=Wire([{'type':'broadcast','method':'other'}]*3,fragment=4096)
+        with patch('worksignal.desktop.time.monotonic',side_effect=[0,1,2,6]):
+            with self.assertRaises(DeliveryError):adapter.runtime_state(wire,'a','client','owner')
+        self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
+        self.assertEqual(18,wire.timeout)
+
+    def test_request_deadline_covers_unrelated_frames_and_slow_fragments(self):
+        for wire in (Wire([{'requestId':'unrelated'}]*4,fragment=4096),
+                     Wire([{'requestId':'expected','resultType':'success'}],fragment=1)):
+            with self.subTest(fragment=wire.fragment):
+                wire.timeout=9
+                with patch('worksignal.desktop.time.monotonic',side_effect=[0,1,2,19]):
+                    with self.assertRaises(TimeoutError):Desktop.request(wire,'initialize',{})
+                self.assertEqual(9,wire.timeout)
+                self.assertEqual(1,len(wire.sent))
+
+    def test_request_accepts_matching_fragmented_reply_and_restores_timeout(self):
+        wire=Wire([{'requestId':'other'},{'requestId':'expected','resultType':'success'}])
+        wire.timeout=9
+        with patch('worksignal.desktop.uuid.uuid4',return_value='expected'):
+            result=Desktop.request(wire,'initialize',{})
+        self.assertEqual('success',result['resultType']);self.assertEqual(9,wire.timeout)
+
+    def test_request_wire_failure_restores_timeout(self):
+        wire=Wire(raw=struct.pack('<I',32*1024*1024+1));wire.timeout=9
+        with self.assertRaises(ConnectionError):Desktop.request(wire,'initialize',{})
+        self.assertEqual(9,wire.timeout)
+
+    def test_sends_to_the_same_owner_wait_then_read_fresh_state(self):
+        adapter=FakeDesktop([{'resultType':'success','result':{'result':{'turnId':'accepted'}}}]*2)
+        first_read=threading.Event();release=threading.Event();second_started=threading.Event();second_read=threading.Event()
+        states=[]
+        def state(*args):
+            states.append(len(states))
+            if len(states)==1:
+                first_read.set()
+                if not release.wait(2):raise AssertionError('test did not release first send')
+                return 'idle'
+            second_read.set();return 'active'
+        def second():
+            second_started.set();return adapter.send('a','next','second-id')
+        with patch.object(adapter,'runtime_state',side_effect=state),ThreadPoolExecutor(max_workers=2) as pool:
+            first=pool.submit(adapter.send,'a','hello','first-id')
+            self.assertTrue(first_read.wait(2));other=pool.submit(second)
+            try:
+                self.assertTrue(second_started.wait(2));self.assertFalse(second_read.wait(.05))
+            finally:release.set()
+            first.result(timeout=2);other.result(timeout=2)
+        self.assertEqual(['thread-follower-start-turn','thread-follower-steer-turn'],[c[0] for c in adapter.calls])
+
+    def test_unlisted_owner_never_connects(self):
+        adapter=Desktop('unused',['a'])
+        with patch.object(adapter,'connect') as connect:
+            with self.assertRaises(DeliveryError) as cm:adapter.send('other','hello','stable-id')
+            self.assertFalse(cm.exception.ambiguous);connect.assert_not_called()
     def test_unloaded_task_opens_before_any_prompt(self):
         adapter=Desktop('unused',['a'],open_unloaded=True)
         responses=iter([{'result':{'clientId':'client'}},{'resultType':'error','error':'no-client-found'}, {'resultType':'success','handledByClientId':'owner'}])
@@ -41,13 +206,21 @@ class DesktopTests(unittest.TestCase):
             opened.assert_not_called()
 
     def test_uncertain_error_never_starts_another_turn(self):
-        adapter=FakeDesktop([{'resultType':'error','error':'timeout'}])
-        with self.assertRaises(DeliveryError) as cm:adapter.send('a','hello','stable-id')
-        self.assertTrue(cm.exception.ambiguous);self.assertEqual(1,len(adapter.calls))
+        for state in ('active','idle'):
+            for error in ('timeout','thread-follower-steer-turn-timeout','thread-follower-start-turn-timeout'):
+                with self.subTest(state=state,error=error):
+                    adapter=FakeDesktop([{'resultType':'error','error':error}],state)
+                    with self.assertRaises(DeliveryError) as cm:adapter.send('a','hello','stable-id')
+                    self.assertTrue(cm.exception.ambiguous);self.assertEqual(1,len(adapter.calls))
     def test_success_envelope_without_turn_receipt_is_not_delivery(self):
-        adapter=FakeDesktop([{'resultType':'success','result':{}}])
-        with self.assertRaises(DeliveryError) as cm:adapter.send('a','hello','stable-id')
-        self.assertTrue(cm.exception.ambiguous)
+        for result in (None,[],True,'bad',{}, {'result':None},{'result':[]},
+                       {'result':{'turn':None}},{'result':{'turn':[]}},{'result':{'turn':True}},
+                       {'result':{'turn':{'id':None}}},{'result':{'turnId':True}},
+                       {'result':{'turnId':' '}}):
+            with self.subTest(result=result):
+                adapter=FakeDesktop([{'resultType':'success','result':result}])
+                with self.assertRaises(DeliveryError) as cm:adapter.send('a','hello','stable-id')
+                self.assertTrue(cm.exception.ambiguous);self.assertEqual(1,len(adapter.calls))
 
 
 if __name__=='__main__':unittest.main()

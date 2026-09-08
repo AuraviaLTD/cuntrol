@@ -17,6 +17,7 @@ class Store:
               CREATE TABLE IF NOT EXISTS cards(id TEXT PRIMARY KEY, revision TEXT, body TEXT, updated REAL);
               CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, card TEXT, revision TEXT, body TEXT, at REAL);
               CREATE TABLE IF NOT EXISTS seen(viewer TEXT, card TEXT, revision TEXT, seq INTEGER, PRIMARY KEY(viewer,card));
+              CREATE TABLE IF NOT EXISTS archived(viewer TEXT, card TEXT, at REAL, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, body TEXT, state TEXT, receipt TEXT, at REAL);
             ''')
             # A crash after dispatch is ambiguous. Never resend automatically.
@@ -54,12 +55,14 @@ class Store:
 
     def snapshot(self, viewer='owner'):
         with self.db() as db:
-            rows = db.execute('''SELECT c.*,s.revision AS seen_revision,s.seq AS seen_seq FROM cards c
-                LEFT JOIN seen s ON s.card=c.id AND s.viewer=?''', (viewer,)).fetchall()
+            rows = db.execute('''SELECT c.*,s.revision AS seen_revision,s.seq AS seen_seq,a.at AS archived_at FROM cards c
+                LEFT JOIN seen s ON s.card=c.id AND s.viewer=?
+                LEFT JOIN archived a ON a.card=c.id AND a.viewer=?''', (viewer, viewer)).fetchall()
             cards = []
             for row in rows:
                 card = json.loads(row['body'])
-                card.update(revision=row['revision'], unread=row['revision'] != row['seen_revision'])
+                card.update(revision=row['revision'], unread=row['revision'] != row['seen_revision'],
+                            archived=row['archived_at'] is not None, archived_at=row['archived_at'])
                 changes = db.execute('SELECT body,at FROM changes WHERE card=? AND seq>? ORDER BY seq DESC LIMIT 8',
                                      (card['id'], row['seen_seq'] or 0)).fetchall()
                 card['changes'] = [dict(summary=json.loads(c['body']).get('outcome', ''), at=c['at']) for c in changes]
@@ -82,6 +85,20 @@ class Store:
                 raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
             seq = db.execute('SELECT MAX(seq) FROM changes WHERE card=?', (card_id,)).fetchone()[0]
             db.execute('INSERT OR REPLACE INTO seen VALUES(?,?,?,?)', (viewer, card_id, expected, seq))
+
+    def set_archived(self, card_id, expected, archived, viewer='owner'):
+        if not isinstance(archived, bool):
+            raise ValueError('Der Archivstatus muss wahr oder falsch sein.')
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            current = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
+            if not current or current['revision'] != expected:
+                raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+            if archived:
+                # Repeated clicks keep the first archive time and do not change source history.
+                db.execute('INSERT OR IGNORE INTO archived VALUES(?,?,?)', (viewer, card_id, time.time()))
+            else:
+                db.execute('DELETE FROM archived WHERE viewer=? AND card=?', (viewer, card_id))
 
     def begin_reply(self, reply_id, card_id, expected, text):
         with self.db() as db:

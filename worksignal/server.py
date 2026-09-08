@@ -360,6 +360,13 @@ def handler_for(app):
                 card_id, expected = body.get('card'), body.get('revision')
                 if not isinstance(card_id, str) or not isinstance(expected, str):
                     raise ValueError('Karte oder Stand fehlt.')
+                if route == '/api/archive':
+                    archived = body.get('archived')
+                    if not isinstance(archived, bool):
+                        raise ValueError('Der Archivstatus muss wahr oder falsch sein.')
+                    app.store.set_archived(card_id, expected, archived)
+                    app.version += 1
+                    return self.json(200, {'ok': True})
                 if route == '/api/action-retry':
                     card, revision = app.store.get(card_id)
                     if revision != expected:

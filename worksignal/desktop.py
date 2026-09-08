@@ -6,11 +6,11 @@ Never spawn/resume a CLI agent, change permissions, or retry an ambiguous send.
 """
 import json
 import os
-import re
 import socket
 import stat
 import struct
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -27,6 +27,7 @@ class Desktop:
         self.path = path
         self.allowed = set(allowed)
         self.open_unloaded = open_unloaded
+        self._send_locks = {thread: threading.Lock() for thread in self.allowed}
 
     def open_thread(self, thread_id):
         # Load the existing Desktop task through its registered link handler.
@@ -47,29 +48,102 @@ class Desktop:
         return s
 
     @staticmethod
+    def write(s, msg):
+        data = json.dumps(msg).encode()
+        s.sendall(struct.pack('<I', len(data)) + data)
+
+    @staticmethod
+    def read(s, deadline=None):
+        def read(n):
+            data = b''
+            while len(data) < n:
+                if deadline is not None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError('Snapshot deadline exceeded')
+                    s.settimeout(remaining)
+                part = s.recv(n - len(data))
+                if not part:
+                    raise ConnectionError('Connection closed')
+                data += part
+            return data
+        size = struct.unpack('<I', read(4))[0]
+        if size > 32 * 1024 * 1024:
+            raise ConnectionError('Frame too large')
+        result = json.loads(read(size))
+        if not isinstance(result, dict):
+            raise ValueError('Invalid IPC envelope')
+        return result
+
+    @staticmethod
     def request(s, method, params, client='initializing-client', version=0, target=None):
         rid = str(uuid.uuid4())
         msg = dict(type='request', requestId=rid, sourceClientId=client, version=version,
                    method=method, params=params, timeoutMs=15000)
         if target:
             msg['targetClientId'] = target
-        data = json.dumps(msg).encode()
-        s.sendall(struct.pack('<I', len(data)) + data)
-        def read(n):
-            data = b''
-            while len(data) < n:
-                part = s.recv(n - len(data))
-                if not part:
-                    raise ConnectionError('Connection closed')
-                data += part
-            return data
-        while True:
-            size = struct.unpack('<I', read(4))[0]
-            if size > 32 * 1024 * 1024:
-                raise ConnectionError('Frame too large')
-            result = json.loads(read(size))
-            if result.get('requestId') == rid:
-                return result
+        previous_timeout = s.gettimeout()
+        deadline = time.monotonic() + 18
+        try:
+            s.settimeout(18)
+            Desktop.write(s, msg)
+            while True:
+                result = Desktop.read(s, deadline)
+                if result.get('requestId') == rid:
+                    return result
+        finally:
+            s.settimeout(previous_timeout)
+
+    def runtime_state(self, s, thread_id, client, target):
+        """Read the discovered owner's current state without submitting input.
+
+        Renderer turn history can retain a pending turn with no ID after the
+        runtime is idle. The runtime status in an owner snapshot is authoritative
+        for choosing start versus steer; failure to read it stops before sending.
+        """
+        message = dict(type='broadcast', method='thread-stream-following-changed',
+                       version=1, sourceClientId=client, targetClientIds=[target],
+                       params=dict(conversationId=thread_id, hostId='local', following=True))
+        previous_timeout = s.gettimeout()
+        subscribed = False
+        try:
+            s.settimeout(5)
+            self.write(s, message)
+            subscribed = True
+            deadline = time.monotonic() + 5
+            while True:
+                event = self.read(s, deadline)
+                if (event.get('type') != 'broadcast' or event.get('version') != 11
+                        or event.get('method') != 'thread-stream-state-changed'
+                        or event.get('sourceClientId') != target):
+                    continue
+                params = event.get('params')
+                if not isinstance(params, dict) or params.get('conversationId') != thread_id or params.get('hostId') != 'local':
+                    continue
+                change = params.get('change')
+                if not isinstance(change, dict) or change.get('type') != 'snapshot':
+                    continue
+                state = change.get('conversationState')
+                if (not isinstance(state, dict) or state.get('id') != thread_id
+                        or state.get('hostId') != 'local' or state.get('resumeState') != 'resumed'):
+                    raise ValueError('Invalid owner snapshot')
+                status = state.get('threadRuntimeStatus')
+                if not isinstance(status, dict) or status.get('type') not in ('idle', 'active'):
+                    raise ValueError('Unavailable runtime state')
+                return status['type']
+        except (OSError, ValueError) as exc:
+            raise DeliveryError('Der Zustand der Codex-Aufgabe ist gerade nicht abrufbar. Die Antwort wurde noch nicht gesendet und bleibt gespeichert.') from exc
+        finally:
+            try:
+                if subscribed:
+                    message['params']['following'] = False
+                    s.settimeout(1)
+                    self.write(s, message)
+            except OSError:
+                # Closing the connection also removes the temporary subscriber.
+                pass
+            finally:
+                s.settimeout(previous_timeout)
 
     def discover(self, thread_id, s):
         if thread_id not in self.allowed:
@@ -90,11 +164,19 @@ class Desktop:
             raise DeliveryError('Die zuständige Aufgabe ist in Codex Desktop nicht erreichbar. Bitte dort öffnen; die Antwort bleibt hier erhalten.')
         return client, owner['handledByClientId']
 
-    def send(self, thread_id, text, message_id, mode='steer'):
+    def send(self, thread_id, text, message_id):
+        if thread_id not in self.allowed:
+            raise DeliveryError('Für diese Aufgabe ist noch keine Zustellung eingerichtet.')
+        # Manual replies and action results share one ordered channel per owner.
+        with self._send_locks[thread_id]:
+            return self._send_locked(thread_id, text, message_id)
+
+    def _send_locked(self, thread_id, text, message_id):
         dispatched = False
         try:
             with self.connect() as s:
                 client, target = self.discover(thread_id, s)
+                mode = 'start' if self.runtime_state(s, thread_id, client, target) == 'idle' else 'steer'
                 user_input = [{'type': 'text', 'text': text, 'text_elements': []}]
                 if mode == 'steer':
                     method, version = 'thread-follower-steer-turn', 1
@@ -106,10 +188,12 @@ class Desktop:
                         'input': user_input, 'clientUserMessageId': message_id}, 'context': {'inheritThreadSettings': True}})
                 dispatched = True
                 response = self.request(s, method, params, client, version, target)
-                # Only this exact pre-submission rejection permits a start in the same owner.
+                # Only these exact pre-submission rejections permit a start in the same owner.
                 # All other failures remain ambiguous and are never retried.
                 inactive = response.get('error', '')
-                if mode == 'steer' and isinstance(inactive, str) and re.fullmatch(r'Cannot steer conversation [0-9a-f-]+ because its active turn already ended', inactive):
+                inactive_errors = (f'Cannot steer conversation {thread_id} because its active turn already ended',
+                                   f'Cannot steer conversation {thread_id} without an active turn id')
+                if mode == 'steer' and response.get('resultType') == 'error' and inactive in inactive_errors:
                     method = 'thread-follower-start-turn'
                     params = dict(conversationId=thread_id, turnStart={'request': {'threadId': thread_id,
                         'input': user_input, 'clientUserMessageId': message_id}, 'context': {'inheritThreadSettings': True}})
@@ -117,8 +201,11 @@ class Desktop:
                 if response.get('resultType') != 'success':
                     # No automatic fallback; a failed IPC response can follow a committed turn.
                     raise DeliveryError('Codex hat die Zustellung nicht bestätigt. Prüfe die Aufgabe vor einem erneuten Versuch.', ambiguous=True)
-                receipt = response.get('result', {}).get('result', {})
-                if not isinstance(receipt, dict) or not (receipt.get('turnId') or receipt.get('turn', {}).get('id')):
+                envelope = response.get('result')
+                receipt = envelope.get('result') if isinstance(envelope, dict) else None
+                turn = receipt.get('turn') if isinstance(receipt, dict) else None
+                turn_id = (receipt.get('turnId') or (turn.get('id') if isinstance(turn, dict) else None)) if isinstance(receipt, dict) else None
+                if not isinstance(turn_id, str) or not turn_id.strip():
                     raise DeliveryError('Codex hat keinen eindeutigen Empfangsnachweis geliefert. Bitte die Aufgabe prüfen.', ambiguous=True)
                 return json.dumps({'method': method, 'reply': response.get('result')}, ensure_ascii=False)
         except DeliveryError:

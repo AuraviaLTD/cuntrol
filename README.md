@@ -249,3 +249,31 @@ meaning and clear a status filter when opened; selecting a status there returns
 to the inbox. Explicit inbox status filters show every matching card without the
 usual additional news section. Graphs retain all tasks by default and clearly
 identify an explicitly filtered view.
+
+
+## Compact navigation and archive
+
+The desktop sidebar reserves a 64px icon rail. Labels expand to 176px over the
+workspace on pointer hover or keyboard focus, then collapse automatically without
+moving the graph. Mobile keeps the bottom navigation. Decorative sidebar copy,
+page subtitles and the repeated footer have been removed.
+
+Cards have an archive icon and an **Archivieren** button in their detail dialog.
+Archiving closes the dialog and hides the card from the normal views and counts.
+**Mehr → Archiv** shows archived cards in the selected Projects/Private scope and
+provides **Wiederherstellen**. Archive state is stored per viewer and stable card ID;
+source updates and restarts do not undo it. Source status, owner work, replies and
+local drafts are preserved. Authenticated `POST /api/archive` requires the current
+card revision and a boolean `archived`; rejected requests leave the UI in place.
+
+## Desktop delivery state
+
+Before sending, the optional Desktop adapter reads an authenticated owner's
+short-lived runtime snapshot and chooses start for idle tasks or steer for active
+tasks. Calls to one owner are serialized. The snapshot must match the discovered
+owner, task, host and protocol version; a missing snapshot blocks before submission.
+The two known, exact pre-submission inactive-turn rejections may switch to start.
+Timeouts or other uncertain responses never cause an automatic duplicate send.
+An explicit turn receipt is required before showing accepted delivery. Historical
+failures replaced by a separately verified later answer may be marked superseded;
+this does not label the failed original send as successful.
