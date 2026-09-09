@@ -26,7 +26,10 @@ const isOpen = c => c.status !== 'Done';
 const ownerUnavailable=c=>['archived','removed'].includes(c?.owner_state);
 const codexRuntime=c=>c?.codex&&typeof c.codex==='object'?c.codex:null;
 function runtimeState(c){const r=codexRuntime(c);return !r?null:r.stale?'stale':r.state||'unknown';}
-function isWorking(c){const r=codexRuntime(c);return r?runtimeState(c)==='active'&&r.active_for_card!==false:c.status==='In Progress';}
+// The published card state remains meaningful when live Codex telemetry is
+// delayed, stale, or temporarily unavailable.  Runtime activity can add the
+// working marker, but must never hide an explicit "In Progress" checkpoint.
+function isWorking(c){const r=codexRuntime(c);return c.status==='In Progress'||!!(r&&runtimeState(c)==='active'&&r.active_for_card!==false);}
 function cardCodexRequests(c){return (codexRuntime(c)?.requests||[]).filter(request=>request.request_scope!=='owner');}
 function ownerCodexRequests(c){const r=codexRuntime(c);return [...(r?.owner_requests||[]),...(r?.requests||[]).filter(request=>request.request_scope==='owner')].filter((request,index,all)=>all.findIndex(other=>other.id===request.id&&other.revision===request.revision)===index);}
 function isWaiting(c){return hasRuntimeRequest(c)||c.status==='Waiting';}
@@ -499,7 +502,9 @@ function applyTheme(theme, persist=false){const dark=theme!=='light';document.bo
 let savedTheme='dark';try{savedTheme=localStorage.getItem('cuntrol-theme')||'dark';}catch{}
 applyTheme(savedTheme);
 $('#theme').onclick=()=>applyTheme(document.body.classList.contains('dark')?'light':'dark',true);
-// Explicitly chosen work motion overrides the system preference only for these small indicators.
+// An explicit choice applies to every operational animation.  "Auto" still
+// follows the system preference; a user who turns indicators on expects the
+// card, graph, and spinner to agree.
 const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
 let workMotion='auto';try{workMotion=localStorage.getItem('cuntrol-work-motion')||'auto';}catch{}
 function applyWorkMotion(choice,persist=false){workMotion=choice;const enabled=choice==='on'||(choice!=='off'&&!motionPreference.matches);document.body.dataset.workMotion=enabled?'on':'off';const label='Arbeitsanzeigen: '+(enabled?'an':'aus');$('#motion-label').textContent=label;$('#motion-toggle').setAttribute('aria-label',label);$('#motion-toggle').title=label;$('#motion-toggle').setAttribute('aria-pressed',String(enabled));if(persist){try{localStorage.setItem('cuntrol-work-motion',choice);}catch{}}}

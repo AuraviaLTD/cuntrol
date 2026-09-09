@@ -129,8 +129,15 @@ header{height:64px;background:transparent!important}
 
 @media(max-width:740px){.graph-view .page-heading .eyebrow,.graph-view .subtitle,.graph-view>footer,.graph-view #result-count{display:none}.graph-view .scope-bar{margin-top:8px}.graph-view .toolbar{margin:12px 0}.graph-view .graph-container svg{height:calc(100dvh - 510px);min-height:200px}}
 
+/* The global reduced-motion rule above protects the automatic mode.  A
+   deliberate in-app "Arbeitsanzeigen: an" must win for every work signal,
+   otherwise the toggle leaves static cards and graph edges behind. */
 body[data-work-motion="on"] .working-spinner{animation:working-spin .8s linear infinite!important}
-body[data-work-motion="off"] .working-spinner{animation:none!important}
+body[data-work-motion="on"] .card.working::before{background:conic-gradient(from var(--work-angle),transparent 35%,var(--accent) 65%,transparent 85%)!important;animation:work-orbit 5s linear infinite!important}
+body[data-work-motion="on"] .graph-edge.dependency{animation:dependency-flow 2s linear infinite!important}
+body[data-work-motion="on"] .graph-node.new-blocker .node-surface{animation:blocker-arrival 1.4s ease-in-out 3!important}
+body[data-work-motion="on"] .card.pulse{animation:signal 1.6s ease-in-out 3!important}
+body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .card.working::before,body[data-work-motion="off"] .graph-edge.dependency,body[data-work-motion="off"] .graph-node.new-blocker .node-surface,body[data-work-motion="off"] .card.pulse{animation:none!important}
 
 /* Give the permanent graph the available workspace, and keep its key in view. */
 #workspace.graph-view{padding:12px 24px;display:grid;grid-template-columns:auto 1fr;column-gap:18px;align-items:center}
