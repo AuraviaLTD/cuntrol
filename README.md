@@ -136,6 +136,20 @@ key, not an OpenAI API key; never put it in source control or a chat. The authen
 session persists on that browser. Enable Tailscale DNS on the client if the hostname
 does not resolve; preserve intentional custom DNS settings on managed hosts.
 
+Authenticated snapshots renew the existing HttpOnly cookie for another 30 days,
+so regularly used devices stay signed in. Service restarts and signing in on a
+second device preserve the same persisted session. Cookies issued before the
+product rename are validated against that same secret, replaced with the current
+cookie, and removed automatically; they do not require entering the access key
+again. Clearing a browser's site data still removes its login.
+
+A connection failure shows a reconnecting state and retries read-only loading,
+including during startup. Only an actual authentication rejection shows the
+login form. If a restart changes the CSRF value while a tab is asleep, the server
+rejects the old value before any mutation with `csrf_expired`. The browser then
+loads a fresh snapshot and retries the identical request once. Other failed or
+uncertain writes are never automatically replayed.
+
 The proxy does not replace application authentication. Exact Host/Origin checks,
 CSRF, and HttpOnly cookies still apply; HTTPS sessions also use Secure cookies.
 All devices use the same owner account and share read state and answers. Per-device

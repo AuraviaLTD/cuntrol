@@ -160,7 +160,8 @@ class ArchiveHTTPTests(unittest.TestCase):
     def test_auth_csrf_origin_host_and_body_size_guards(self):
         before = self.app.store.snapshot()
         version = self.app.version
-        for headers in ({'Cookie': ''}, {'X-Cuntrol-CSRF': ''},
+        self.assertEqual(401, self.request(self.body, {'Cookie': ''})[0])
+        for headers in ({'X-Cuntrol-CSRF': ''},
                         {'Origin': 'https://evil.invalid'}, {'Host': 'evil.invalid'}):
             with self.subTest(headers=headers):
                 self.assertEqual(403, self.request(self.body, headers)[0])

@@ -88,7 +88,40 @@ function updateTimes(){document.querySelectorAll('time[datetime]:not([data-deadl
 setInterval(updateTimes,30000);
 
 function notify(text){ $('#toast').textContent=text; $('#toast').hidden=false; clearTimeout(notify.timer); notify.timer=setTimeout(()=>$('#toast').hidden=true,5000); }
-async function api(path, body){ const r = await fetch('/api/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Cuntrol-CSRF':data.csrf||''}:{},body:body?JSON.stringify(body):undefined}); const result=await r.json(); if(!r.ok) throw new Error(result.error||'Die Verbindung ist unterbrochen.'); return result; }
+let sessionRequired=false,recoveryTimer=null,recoveryAttempt=0;
+function apiError(message,status=0,code='network_error'){return Object.assign(new Error(message),{status,code});}
+async function requestAPI(path,serialized,csrf=''){
+ const controller=serialized===undefined?new AbortController():null,timer=controller?setTimeout(()=>controller.abort(),10000):null;
+ try{
+  const response=await fetch('/api/'+path,{method:serialized===undefined?'GET':'POST',headers:serialized===undefined?{}:{'Content-Type':'application/json','X-Cuntrol-CSRF':csrf},body:serialized,signal:controller?.signal});
+  let result;try{result=await response.json();}catch{throw apiError(response.status===401?'Bitte melde dich erneut an.':'Der Server hat noch keine gültige Antwort geliefert.',response.status,response.status===401?'session_required':'invalid_response');}
+  if(!response.ok)throw apiError(typeof result?.error==='string'?result.error:'Die Anfrage konnte nicht abgeschlossen werden.',response.status,result?.code||'request_failed');
+  return result;
+ }catch(error){if(error.status!==undefined)throw error;throw apiError('Die Verbindung ist unterbrochen.');}
+ finally{clearTimeout(timer);}
+}
+async function api(path,body){
+ const serialized=body===undefined?undefined:JSON.stringify(body);let csrf=data.csrf||'';
+ try{
+  for(let attempt=0;attempt<2;attempt++){
+   try{return await requestAPI(path,serialized,csrf);}
+   catch(error){
+    // This explicit server rejection is guaranteed to precede any mutation.
+    if(serialized===undefined||attempt!==0||error.status!==403||error.code!=='csrf_expired')throw error;
+    const fresh=await requestAPI('snapshot');
+    if(typeof fresh?.csrf!=='string'||!fresh.csrf)throw apiError('Der Sitzungsschutz konnte noch nicht erneuert werden.',200,'invalid_response');
+    csrf=fresh.csrf;
+    // Security-only fetch: never apply a parallel snapshot over the serialized
+    // UI stream, change a draft revision, or await the in-flight refresh here.
+    resync();
+   }
+  }
+ }catch(error){
+  if(error.status===401)requireSession(error);
+  else if(!error.status||error.status>=500||error.code==='invalid_response')recoverConnection();
+  throw error;
+ }
+}
 let refreshPromise=null,refreshQueued=false,loadedFrontendVersion=null,pendingFrontendVersion=null,reloadTimer=null,reloading=false;
 function saveViewForReload(){
  disposeGraph?.();disposeGraph=null;
@@ -110,33 +143,71 @@ function noteFrontendVersion(version){
 let resumeView=null;
 try{resumeView=JSON.parse(sessionStorage.getItem('cuntrol:resume-view'));sessionStorage.removeItem('cuntrol:resume-view');if(resumeView?.url!==location.href)resumeView=null;if(resumeView)for(const [key,camera] of resumeView.cameras||[])graphCameras.set(key,camera);}catch{resumeView=null;}
 function applySnapshot(fresh){
+ if(!fresh||!Array.isArray(fresh.cards))throw apiError('Der Arbeitsraum konnte noch nicht gelesen werden.',200,'invalid_response');
+ const previousData=data,previousRevision=selectedRevision,wasHidden=$('#workspace').hidden;
  if(fresh.instance_id===data.instance_id&&Number.isFinite(fresh.version)&&Number.isFinite(data.version)&&fresh.version<data.version)return;
  const changed=fresh.instance_id!==data.instance_id||fresh.version!==data.version,previous=data.cards.find(c=>c.id===selected);
- fresh.cards=canonicalProjectCards(fresh.cards);data=fresh;
+ fresh.cards=canonicalProjectCards(fresh.cards);
+ try{
+ data=fresh;
  $('#workspace').hidden=false;window.machineTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error;$('#source-error').textContent=data.source_error||data.thread_error||'';
- noteFrontendVersion(fresh.frontend_version);
  if(changed){
   if(resumeView){$('#search').value=resumeView.search||'';const option=document.createElement('option');option.value=resumeView.project||'';$('#project-filter').append(option);$('#project-filter').value=option.value;}
   const current=data.cards.find(c=>c.id===selected),removed=$('#detail').open&&(!current||Boolean(previous?.archived)!==Boolean(current.archived));
-  if(removed)closeDialog($('#detail'));
   render();
+  if(removed)closeDialog($('#detail'));
   if($('#detail').open&&current)renderDetail(current);
   if(removed){$('#board').focus({preventScroll:true});notify(!current?'Die Karte wurde entfernt. Dein Entwurf bleibt gespeichert.':current.archived?'Die Karte wurde archiviert. Dein Entwurf bleibt gespeichert.':'Die Karte wurde wiederhergestellt. Dein Entwurf bleibt gespeichert.');}
   if(resumeView){window.scrollTo(resumeView.scrollX||0,resumeView.scrollY||0);resumeView=null;}
+ }
+ noteFrontendVersion(fresh.frontend_version);
+ }catch(error){
+  // Keep the last good data version eligible for the next render, including a
+  // retry of the exact same snapshot after a transient rendering failure.
+  data=previousData;selectedRevision=previousRevision;$('#workspace').hidden=wasHidden;
+  if(wasHidden)window.machineTelemetry?.stop();
+  else try{render();const previousCard=data.cards.find(c=>c.id===selected);if($('#detail').open&&previousCard)renderDetail(previousCard);}catch{}
+  throw error;
  }
 }
 function refresh(){
  refreshQueued=true;
  if(refreshPromise)return refreshPromise;
- refreshPromise=(async()=>{while(refreshQueued){refreshQueued=false;applySnapshot(await api('snapshot'));}})().finally(()=>{refreshPromise=null;});
+ refreshPromise=(async()=>{
+  while(refreshQueued){refreshQueued=false;applySnapshot(await api('snapshot'));connectionRecovered();}
+  if(!stream||stream.readyState===EventSource.CLOSED)connect();
+ })().catch(error=>{if(error.status===401)requireSession(error);else recoverConnection();throw error;}).finally(()=>{refreshPromise=null;$('#retry-connection').disabled=false;});
  return refreshPromise;
 }
 function connectionStatus(live,label){$('#connection').classList.toggle('live',live);$('#connection').title=label;$('#connection').setAttribute('aria-label',label);$('#connection-label').textContent=label;}
-function resync(){if(!$('#workspace').hidden&&!document.hidden)refresh().catch(()=>connectionStatus(false,'Verbindung unterbrochen'));}
-function connect(){stream?.close();stream=new EventSource('/api/events');stream.onopen=()=>{connectionStatus(true,'Verbunden');resync();};stream.onmessage=()=>refresh().catch(()=>connectionStatus(false,'Verbindung unterbrochen'));stream.onerror=()=>connectionStatus(false,'Verbindung unterbrochen');}
+function requireSession(error){
+ sessionRequired=true;clearTimeout(recoveryTimer);recoveryTimer=null;stream?.close();stream=null;window.machineTelemetry?.stop();
+ if($('#detail').open)closeDialog($('#detail'));
+ $('#workspace').hidden=true;$('#login').hidden=false;$('#connection-recovery').hidden=true;
+ connectionStatus(false,'Privater Zugang erforderlich');
+ if(error?.code==='invalid_access_token'){$('#login-error').textContent='Der Zugangsschlüssel ist nicht gültig.';$('#login-error').hidden=false;}
+}
+function recoverConnection(){
+ connectionStatus(false,'Verbindung wird wiederhergestellt');$('#connection-recovery').hidden=false;
+ $('#recovery-message').textContent=$('#workspace').hidden?'Verbindung wird wiederhergestellt. Dein Arbeitsraum wird automatisch geladen.':'Verbindung wird wiederhergestellt. Der letzte Stand und deine Entwürfe bleiben erhalten.';
+ if(recoveryTimer||sessionRequired||document.hidden)return;
+ const delay=[2000,4000,8000,15000][Math.min(recoveryAttempt++,3)];
+ recoveryTimer=setTimeout(()=>{recoveryTimer=null;resync();},delay);
+}
+function connectionRecovered(){
+ sessionRequired=false;recoveryAttempt=0;clearTimeout(recoveryTimer);recoveryTimer=null;$('#connection-recovery').hidden=true;$('#login-error').hidden=true;
+ connectionStatus(stream?.readyState===EventSource.OPEN,stream?.readyState===EventSource.OPEN?'Verbunden':'Aktueller Stand geladen');
+}
+function resync(force=false){if(document.hidden||(sessionRequired&&!force))return;refresh().catch(()=>{});}
+function connect(){
+ stream?.close();stream=new EventSource('/api/events');
+ stream.onopen=()=>{if(!$('#connection-recovery').hidden)return resync();connectionStatus(true,'Verbunden');resync();};
+ stream.onmessage=()=>resync();stream.onerror=()=>{recoverConnection();resync();};
+}
 // Deterministic read-only recovery covers a sleeping tab or a silent SSE proxy gap.
-for(const event of ['online','focus','pageshow'])window.addEventListener(event,resync);
-document.addEventListener('visibilitychange',resync);
+for(const event of ['online','focus','pageshow'])window.addEventListener(event,()=>resync(true));
+document.addEventListener('visibilitychange',()=>resync(true));
+$('#retry-connection').onclick=()=>{$('#retry-connection').disabled=true;resync(true);};
 setInterval(resync,15000);
 function baseFiltered(){ const q=$('#search').value.toLowerCase();return scopedCards().filter(c=>(!$('#project-filter').value||c.project===$('#project-filter').value)&&(!q||[c.title,c.project,c.outcome,c.next,c.waiting_on,...(c.attachments||[]).map(a=>[a.title,a.caption,...(a.rows||[]).flat(),...(a.items||[]).map(i=>[i.label,i.value,i.detail].join(' '))].join(' '))].join(' ').toLowerCase().includes(q))); }
 function filterStatus(cards,filter=statusFilter){
@@ -436,9 +507,20 @@ const requestedMotion=new URLSearchParams(location.search).get('motion');
 if(requestedMotion==='on'||requestedMotion==='off'){applyWorkMotion(requestedMotion,true);const url=new URL(location.href);url.searchParams.delete('motion');history.replaceState(null,'',url);}else applyWorkMotion(workMotion);
 motionPreference.addEventListener('change',()=>{if(workMotion==='auto')applyWorkMotion('auto');});
 $('#motion-toggle').onclick=()=>applyWorkMotion(document.body.dataset.workMotion==='on'?'off':'on',true);
-async function login(token){await api('session',{token});await refresh();connect();}
-$('#login-form').onsubmit=async e=>{e.preventDefault();try{await login($('#access').value);$('#access').value='';}catch(err){notify(err.message);}};
-(async()=>{const token=new URLSearchParams(location.hash.slice(1)).get('token');if(token){const clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean);}saveLocation(true);try{if(token)await login(token);else{await refresh();connect();}}catch(err){window.machineTelemetry?.stop();$('#login').hidden=false;$('#workspace').hidden=true;connectionStatus(false,'Privater Zugang erforderlich');if(token)notify(err.message);}})();
+async function login(token){await api('session',{token});sessionRequired=false;$('#access').value='';await refresh();}
+$('#login-form').onsubmit=async e=>{
+ e.preventDefault();const button=$('#login-form button');button.disabled=true;$('#login-error').hidden=true;
+ try{await login($('#access').value);}
+ catch(error){
+  if(error.status===401)requireSession(error);
+  else{sessionRequired=false;$('#login-error').textContent='Der Arbeitsraum ist gerade nicht erreichbar. Die Verbindung wird erneut geprüft.';$('#login-error').hidden=false;recoverConnection();}
+ }finally{button.disabled=false;}
+};
+(async()=>{
+ const token=new URLSearchParams(location.hash.slice(1)).get('token');if(token){const clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean);}saveLocation(true);
+ try{if(token)await login(token);else await refresh();}
+ catch(error){if(error.status===401)requireSession(error);else{sessionRequired=false;recoverConnection();}}
+})();
 
 $('#pair-device').onclick=async()=>{
  $('#pair-device').disabled=true;

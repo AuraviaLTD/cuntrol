@@ -231,7 +231,7 @@ class HTTPTests(unittest.TestCase):
 
     def test_pairing_is_authenticated_single_use_host_bound_and_expiring(self):
         self.app.remote_origin='https://demo.example.ts.net'
-        self.assertEqual(403,self.request('/api/pair',{})[0])
+        self.assertEqual(401,self.request('/api/pair',{})[0])
         self.login()
         self.assertEqual(403,self.request('/api/pair',{}, {'X-Cuntrol-CSRF':''})[0])
         code,ticket,_=self.request('/api/pair',{})

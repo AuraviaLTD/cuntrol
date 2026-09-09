@@ -188,7 +188,8 @@ class RuntimeIntegrationTests(unittest.TestCase):
         self.desktop.open_thread.assert_not_called()
 
     def test_native_response_requires_auth_csrf_origin_and_valid_body(self):
-        for headers in ({'Cookie': ''}, {'X-Cuntrol-CSRF': ''}, {'Origin': 'https://invalid.example'}, {'Host': 'invalid.example'}):
+        self.assertEqual(401, self.post(headers={'Cookie': ''})[0])
+        for headers in ({'X-Cuntrol-CSRF': ''}, {'Origin': 'https://invalid.example'}, {'Host': 'invalid.example'}):
             with self.subTest(headers=headers):
                 self.assertEqual(403, self.post(headers=headers)[0])
         invalid = [dict(id='not-a-uuid'), dict(request_id=''), dict(request_id='x' * 513),

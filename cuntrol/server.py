@@ -371,8 +371,8 @@ def handler_for(app):
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(data)))
             self.security_headers()
-            if cookie:
-                self.send_header('Set-Cookie', cookie)
+            for value in ([cookie] if isinstance(cookie, str) else cookie or []):
+                self.send_header('Set-Cookie', value)
             self.end_headers()
             self.wfile.write(data)
 
@@ -392,9 +392,21 @@ def handler_for(app):
             secure = '; Secure' if app.remote_origin and self.headers.get('Host') == urlsplit(app.remote_origin).netloc else ''
             return f'cuntrol={app.session}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/{secure}'
 
+        def session_cookies(self):
+            cookies = [self.session_cookie()]
+            # The product rename must not revoke already authenticated devices.
+            # Consume their old cookie and leave only the current cookie behind.
+            if any(c.strip().startswith('worksignal=') for c in self.headers.get('Cookie', '').split(';')):
+                secure = '; Secure' if app.remote_origin and self.headers.get('Host') == urlsplit(app.remote_origin).netloc else ''
+                cookies.append(f'worksignal=; HttpOnly; SameSite=Strict; Max-Age=0; Path=/{secure}')
+            return cookies
+
         def authorized(self):
             cookies = self.headers.get('Cookie', '').split(';')
-            return any(hmac.compare_digest(c.strip(), 'cuntrol=' + app.session) for c in cookies)
+            # Both names require the same persisted secret; no new authority is
+            # granted by migrating the previous name to the current session.
+            return any(hmac.compare_digest(c.strip(), name + '=' + app.session)
+                       for c in cookies for name in ('cuntrol', 'worksignal'))
 
         def origin_ok(self):
             host = self.headers.get('Host')
@@ -421,7 +433,8 @@ def handler_for(app):
                 self.send_response(303)
                 self.send_header('Location', '/')
                 self.send_header('Content-Length', '0')
-                self.send_header('Set-Cookie', self.session_cookie())
+                for cookie in self.session_cookies():
+                    self.send_header('Set-Cookie', cookie)
                 self.security_headers()
                 self.end_headers()
                 return
@@ -445,7 +458,8 @@ def handler_for(app):
                 self.send_response(303)
                 self.send_header('Location', '/')
                 self.send_header('Content-Length', '0')
-                self.send_header('Set-Cookie', self.session_cookie())
+                for cookie in self.session_cookies():
+                    self.send_header('Set-Cookie', cookie)
                 self.security_headers()
                 self.end_headers()
                 return
@@ -464,7 +478,7 @@ def handler_for(app):
             if route == '/health':
                 return self.json(200, {'ok': True})
             if not self.authorized():
-                return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.'})
+                return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
             if route == '/api/machines':
                 return self.json(200, app.telemetry.snapshot())
             if route.startswith('/api/attachments/'):
@@ -490,7 +504,9 @@ def handler_for(app):
                 self.wfile.write(data)
                 return
             if route == '/api/snapshot':
-                return self.json(200, app.snapshot())
+                # Active devices keep their existing HttpOnly session. A service
+                # restart never replaces this key or invalidates another device.
+                return self.json(200, app.snapshot(), self.session_cookies())
             if route == '/api/events':
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
@@ -528,10 +544,14 @@ def handler_for(app):
                 route = urlsplit(self.path).path
                 if route == '/api/session':
                     if not isinstance(body.get('token'), str) or not hmac.compare_digest(body['token'], app.token):
-                        return self.json(401, {'error': 'Dieser Zugangslink ist ungültig.'})
-                    return self.json(200, {'ok': True}, self.session_cookie())
-                if not self.authorized() or not hmac.compare_digest(self.headers.get('X-Cuntrol-CSRF', ''), app.csrf):
-                    return self.json(403, {'error': 'Bitte den privaten Zugangslink erneut öffnen.'})
+                        return self.json(401, {'error': 'Dieser Zugangsschlüssel ist ungültig.', 'code': 'invalid_access_token'})
+                    return self.json(200, {'ok': True}, self.session_cookies())
+                if not self.authorized():
+                    return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
+                if not hmac.compare_digest(self.headers.get('X-Cuntrol-CSRF', ''), app.csrf):
+                    # This rejection happens before any mutation or dispatch. The
+                    # client may refresh its snapshot and retry the same request.
+                    return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
                 if route == '/api/pair':
                     if not app.remote_origin:
                         raise ValueError('Für diesen Arbeitsraum ist noch kein privater Fernzugang eingerichtet.')
