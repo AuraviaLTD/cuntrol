@@ -121,6 +121,32 @@ class ClusterMetricsTests(unittest.TestCase):
                     metrics.collect_cluster({**self.config, 'nodes': [dict(id=name)]})
             credential.assert_not_called()
 
+    def test_overview_pages_only_running_pods_for_displayed_nodes(self):
+        inventory = dict(items=[
+            dict(metadata=dict(name='control', labels={}), spec={}, status=dict(conditions=[])),
+            dict(metadata=dict(name='worker', labels={}), spec={}, status=dict(conditions=[])),
+        ])
+        paths = []
+
+        def get(_fd, path):
+            paths.append(path)
+            if 'nodeName%3Dcontrol' in path:
+                return dict(metadata={}, items=[dict(
+                    metadata=dict(name='controller', namespace='system'),
+                    spec=dict(nodeName='control'), status=dict(phase='Running', hostIP='10.0.0.1', containerStatuses=[
+                        dict(name='manager', ready=True, restartCount=2, state=dict(running=dict()))
+                    ]))])
+            return dict(metadata={}, items=[])
+
+        with patch.object(metrics, '_get', side_effect=get):
+            overview = metrics._overview(7, inventory, ['control', 'worker'])
+
+        self.assertEqual('ok', overview['workload_state'])
+        self.assertEqual([dict(node='10.0.0.1', node_name='control', namespace='system', pod='controller',
+                               container='manager', ready=True, restarts=2)], overview['workloads'])
+        self.assertEqual(2, len(paths))
+        self.assertTrue(all('limit=200' in path and 'status.phase%3DRunning' in path for path in paths))
+
     def config_document(self):
         encoded = base64.b64encode(b'synthetic fixture').decode()
         return dict(clusters=[dict(cluster={'server': 'https://cluster.example:6443', 'certificate-authority-data': encoded})],

@@ -12,6 +12,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from .telemetry import empty_machine, finite
 
@@ -221,6 +222,36 @@ def _node_name(node):
     return f'{provider} · {role}' if name else 'Talos'
 
 
+def _running_workloads(fd, nodes):
+    """Read only bounded pages for the displayed nodes, never the whole cluster."""
+    workloads, truncated = [], False
+    for node in nodes:
+        selector = quote(f'spec.nodeName={node},status.phase=Running', safe='')
+        path = f'/api/v1/pods?limit=200&fieldSelector={selector}'
+        for _ in range(5):
+            page = _get(fd, path)
+            for pod in page.get('items', []):
+                status, metadata = pod.get('status', {}), pod.get('metadata', {})
+                for container in status.get('containerStatuses', []):
+                    # Kubernetes represents a running state as an object; it
+                    # may legitimately be empty while startedAt is pending.
+                    if container.get('state', {}).get('running') is None:
+                        continue
+                    workloads.append(dict(node=status.get('hostIP') or pod.get('spec', {}).get('nodeName'),
+                        node_name=pod.get('spec', {}).get('nodeName'), namespace=metadata.get('namespace', 'default'),
+                        pod=metadata.get('name', ''), container=container.get('name', ''),
+                        ready=bool(container.get('ready')), restarts=min(1000000, int(container.get('restartCount', 0) or 0))))
+                    if len(workloads) >= 2000:
+                        return workloads, True
+            continuation = page.get('metadata', {}).get('continue')
+            if not isinstance(continuation, str) or not continuation:
+                break
+            path = f'/api/v1/pods?limit=200&fieldSelector={selector}&continue={quote(continuation, safe="")}'
+        else:
+            truncated = True
+    return workloads, truncated
+
+
 def _overview(fd, inventory, nodes):
     by_name = {item.get('metadata', {}).get('name'): item for item in inventory.get('items', [])}
     health = []
@@ -231,20 +262,9 @@ def _overview(fd, inventory, nodes):
                            pid_pressure=_condition(node, 'PIDPressure'), schedulable=not bool(node.get('spec', {}).get('unschedulable'))))
     result = dict(nodes=health, workloads=[], workload_state='unavailable')
     try:
-        pods = _get(fd, '/api/v1/pods?limit=2000').get('items', [])
-        for pod in pods:
-            status, metadata = pod.get('status', {}), pod.get('metadata', {})
-            if status.get('phase') != 'Running':
-                continue
-            for container in status.get('containerStatuses', []):
-                if not container.get('state', {}).get('running'):
-                    continue
-                result['workloads'].append(dict(node=status.get('hostIP') or pod.get('spec', {}).get('nodeName'),
-                    node_name=pod.get('spec', {}).get('nodeName'), namespace=metadata.get('namespace', 'default'),
-                    pod=metadata.get('name', ''), container=container.get('name', ''), ready=bool(container.get('ready')),
-                    restarts=min(1000000, int(container.get('restartCount', 0) or 0))))
+        result['workloads'], truncated = _running_workloads(fd, nodes)
         result['workloads'].sort(key=lambda item: (item['node_name'], item['namespace'], item['pod'], item['container']))
-        result['workload_state'] = 'ok'
+        result['workload_state'] = 'partial' if truncated else 'ok'
     except Exception:
         pass
     return result
