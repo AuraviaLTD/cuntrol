@@ -206,6 +206,50 @@ def _row(node, summary, configured):
     return row
 
 
+def _condition(node, name):
+    for item in node.get('status', {}).get('conditions', []):
+        if item.get('type') == name:
+            return item.get('status') == 'True'
+    return None
+
+
+def _node_name(node):
+    name = node.get('metadata', {}).get('name', '')
+    labels = node.get('metadata', {}).get('labels', {})
+    role = 'Control plane' if 'node-role.kubernetes.io/control-plane' in labels else 'Worker'
+    provider = 'OVH' if any('ovh' in str(value).lower() for value in labels.values()) else 'Talos'
+    return f'{provider} · {role}' if name else 'Talos'
+
+
+def _overview(fd, inventory, nodes):
+    by_name = {item.get('metadata', {}).get('name'): item for item in inventory.get('items', [])}
+    health = []
+    for name in nodes:
+        node = by_name.get(name, {})
+        health.append(dict(id=name, name=_node_name(node), ready=_condition(node, 'Ready'),
+                           disk_pressure=_condition(node, 'DiskPressure'), memory_pressure=_condition(node, 'MemoryPressure'),
+                           pid_pressure=_condition(node, 'PIDPressure'), schedulable=not bool(node.get('spec', {}).get('unschedulable'))))
+    result = dict(nodes=health, workloads=[], workload_state='unavailable')
+    try:
+        pods = _get(fd, '/api/v1/pods?limit=2000').get('items', [])
+        for pod in pods:
+            status, metadata = pod.get('status', {}), pod.get('metadata', {})
+            if status.get('phase') != 'Running':
+                continue
+            for container in status.get('containerStatuses', []):
+                if not container.get('state', {}).get('running'):
+                    continue
+                result['workloads'].append(dict(node=status.get('hostIP') or pod.get('spec', {}).get('nodeName'),
+                    node_name=pod.get('spec', {}).get('nodeName'), namespace=metadata.get('namespace', 'default'),
+                    pod=metadata.get('name', ''), container=container.get('name', ''), ready=bool(container.get('ready')),
+                    restarts=min(1000000, int(container.get('restartCount', 0) or 0))))
+        result['workloads'].sort(key=lambda item: (item['node_name'], item['namespace'], item['pod'], item['container']))
+        result['workload_state'] = 'ok'
+    except Exception:
+        pass
+    return result
+
+
 def collect_cluster(config):
     cluster = config.get('cluster') or {}
     if not cluster:
@@ -213,7 +257,7 @@ def collect_cluster(config):
     try:
         record = str(uuid.UUID(cluster['rbw_record_id']))
         nodes = config.get('nodes', [])
-        if not isinstance(nodes, list) or not 1 <= len(nodes) <= 16:
+        if not isinstance(nodes, list) or not 0 <= len(nodes) <= 16:
             raise ValueError('node_count')
         if any(not isinstance(n, dict) or not isinstance(n.get('id'), str)
                or len(n['id']) > 253 or not _NODE.fullmatch(n['id']) for n in nodes):
@@ -237,6 +281,12 @@ def collect_cluster(config):
         fd = _memory_file(_credential(record))
         try:
             inventory = _get(fd, '/api/v1/nodes')
+            if cluster.get('discover_nodes') is True:
+                configured_by_id = {item['id']: item for item in nodes}
+                nodes = [dict(id=item['metadata']['name'], name=configured_by_id.get(item['metadata']['name'], {}).get('name') or _node_name(item))
+                         for item in inventory.get('items', []) if _NODE.fullmatch(item.get('metadata', {}).get('name', ''))]
+                if not nodes:
+                    raise ClusterUnavailable('Keine Clusterknoten wurden erkannt.')
             by_name = {n['metadata']['name']: n for n in inventory.get('items', [])}
             def sample(configured):
                 node_id = configured['id']
@@ -255,10 +305,11 @@ def collect_cluster(config):
                     return row
             with ThreadPoolExecutor(max_workers=4) as pool:
                 rows = list(pool.map(sample, nodes))
+            result = dict(machines=rows, cluster=_overview(fd, inventory, [row['id'] for row in rows])) if cluster.get('overview') is True else rows
         finally:
             os.close(fd)
         if len(_SAMPLES) >= 4:
             _SAMPLES.pop(next(iter(_SAMPLES)))
-        _SAMPLES[key] = (time.monotonic() + interval, copy.deepcopy(rows))
+        _SAMPLES[key] = (time.monotonic() + interval, copy.deepcopy(result))
         _RETRY_AFTER.pop(key, None)
-        return rows
+        return result

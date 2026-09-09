@@ -110,6 +110,7 @@ class MachineTelemetry:
         self.running = False
         self.rows = [empty_machine('local', config.get('local_name') or socket.gethostname(), 'local')]
         self.rows.extend(empty_machine(node['id'], node.get('name', node['id']), 'cluster') for node in config.get('nodes', []))
+        self.cluster = None
 
     def tick(self):
         with self.lock:
@@ -132,7 +133,13 @@ class MachineTelemetry:
                 old_cluster = copy.deepcopy([row for row in self.rows if row['role'] == 'cluster'])
                 self.rows = [local] + old_cluster
             try:
-                cluster = self.cluster_reader(self.config) if self.cluster_reader else old_cluster
+                collected = self.cluster_reader(self.config) if self.cluster_reader else old_cluster
+                if isinstance(collected, dict):
+                    cluster = collected.get('machines', [])
+                    self.cluster = copy.deepcopy(collected.get('cluster'))
+                else:
+                    cluster = collected
+                    self.cluster = None
                 previous = {row['id']: row for row in old_cluster}
                 for index, row in enumerate(cluster):
                     old = previous.get(row['id'])
@@ -164,4 +171,6 @@ class MachineTelemetry:
                     continue
                 if age > max(60, self.interval * 3):
                     row.update(state='stale', unavailable_reason='Letzte Messung ist veraltet.')
-        return dict(enabled=self.enabled, interval_seconds=self.interval, machines=rows)
+        with self.lock:
+            cluster = copy.deepcopy(self.cluster)
+        return dict(enabled=self.enabled, interval_seconds=self.interval, machines=rows, cluster=cluster)
