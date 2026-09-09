@@ -53,8 +53,8 @@ Keep the deployment config and runtime database **outside this repository**.
 Configure explicit directories of curated JSON checkpoint records. See
 [the record format](docs/record-format.md) and the ready-to-copy
 [agent checkpoint instructions](docs/agent-checkpoint-instructions.md). Existing
-Notion checkpoint files can be read directly; this app does not become another
-Notion writer.
+Local checkpoint files can be read directly; this app does not become another
+remote system writer.
 
 ```json
 {

@@ -14,7 +14,7 @@ Inspected before building:
    agent identity, issue attribution and wakeup machinery.
 3. Existing bounded Codex CLI router: suitable for disposable restricted jobs,
    not for answering in the existing full-capability Desktop task. Kept unchanged.
-4. Existing curated portfolio/Notion checkpoints: reused directly as the source
+4. Existing curated portfolio checkpoints: reused directly as the source
    of truth, preserving the sole writer and scheduled project ownership.
 
 No distinct checkout or attributable patch set for the remembered Paperclip mod
