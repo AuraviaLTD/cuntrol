@@ -22,7 +22,8 @@ publish outcomes as part of their existing work. No separate summarizer.
 ```
 
 Statuses: `To-Do`, `In Progress`, `Waiting`, `BLOCKER`, `Done`.
-Optional: `waiting_on`, `evidence`, `depends_on` (explicit record IDs).
+Optional: `waiting_on`, `evidence`, `parent_id` (the containing Project record),
+`depends_on` (explicit prerequisite record IDs).
 The `choices` field is a list of at most eight short answer strings. Selecting
 one on the card sends that exact text immediately. In the modal it only fills
 the editable reply field.
@@ -186,6 +187,12 @@ the result message.
 
 
 ## Dependencies and attention
+
+`parent_id` links an execution record to its explicit `kind: Project` record.
+The graph displays this as a solid, labelled Project → Task arrow. The parent
+must be visible in the same scope and belong to the same project. For records
+managed by another writer, deployment config may supply the same relationship
+through `parent_hints`, keyed by child record ID. It does not create a blocker.
 
 `depends_on` contains prerequisite **record IDs**, never task-owner IDs or prose.
 An arrow runs from the prerequisite to the dependent task. Shared project

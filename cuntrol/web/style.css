@@ -151,13 +151,14 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .card
 .graph-legend{display:flex;gap:10px 22px;flex-wrap:wrap;padding:12px 16px 4px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
 .graph-legend>span{display:inline-flex;align-items:center;gap:8px}
 .graph-legend i{display:inline-block;flex-shrink:0}.legend-project{width:12px;height:12px;border-radius:50%;background:var(--accent)}
-.legend-membership{width:25px;border-top:2px solid #79adbb}.legend-arrow{position:relative;width:28px;border-top:2px dashed var(--accent);margin-right:3px}
-.legend-arrow::after{content:'';position:absolute;right:-2px;top:-5px;border-left:6px solid var(--accent);border-top:4px solid transparent;border-bottom:4px solid transparent}
+.legend-membership{width:25px;border-top:2px solid #79adbb}.legend-arrow,.legend-parent-arrow{position:relative;width:28px;border-top:2px dashed var(--accent);margin-right:3px}.legend-parent-arrow{border-top-style:solid}
+.legend-arrow::after,.legend-parent-arrow::after{content:'';position:absolute;right:-2px;top:-5px;border-left:6px solid var(--accent);border-top:4px solid transparent;border-bottom:4px solid transparent}
 .legend-blocker{width:8px;height:8px;background:#f26a84;border-radius:50%}.legend-working{width:14px;height:14px;border-radius:50%;border:2px solid var(--accent);border-right-color:transparent}
 .graph-footer{border:0;font-size:11px;padding:8px 16px 12px}.graph-container.expanded{position:fixed;inset:10px;z-index:15;display:flex;flex-direction:column;background:var(--bg);margin:0!important}
 .graph-container.expanded>svg{height:auto!important;min-height:0!important;flex:1}.graph-container.expanded .graph-legend,.graph-container.expanded .graph-footer{flex-shrink:0}
-.graph-edge.project{stroke:var(--project-color);opacity:.4;stroke-width:1.2}.graph-node.project .node-surface,.graph-node.task:not(.blocked) .node-surface{fill:var(--project-color)}
+.graph-edge.project{stroke:var(--project-color);opacity:.4;stroke-width:1.2}.graph-edge.parent{stroke:var(--project-color);opacity:.95;stroke-width:2}.graph-edge-label{fill:var(--ink);font-size:9px;font-weight:650;paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round;pointer-events:none}.graph-node.project .node-surface,.graph-node.task:not(.blocked) .node-surface{fill:var(--project-color)}
 .graph-edge.dependency{animation:none;stroke-width:1.6;opacity:.85}.graph-edge.selected{opacity:1;stroke-width:2.5}.graph-layer.has-highlight .graph-edge:not(.selected){opacity:.15}
+.graph-layer.has-highlight .graph-edge-label:not(.selected){opacity:.15}
 .graph-node.project text{fill:var(--ink);font-size:14px;font-weight:750}.graph-node.blocked text{fill:#f26a84}.graph-node.near text{font-weight:650}
 .graph-node.blocked.project .node-surface{fill:#f26a84}
 @media(max-width:1100px){#workspace.graph-view{display:block;padding:10px 18px}.graph-view .scope-bar{margin:0 0 8px}.graph-view .toolbar{justify-content:flex-start;margin:0 0 10px}.graph-view .graph-container>svg{height:calc(100dvh - 280px)}}

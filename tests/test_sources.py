@@ -53,6 +53,16 @@ class SourceTests(unittest.TestCase):
             record['waiting_on']='Something else';p.write_text(json.dumps(record))
             self.assertNotIn('depends_on',read_records(config)[0])
 
+    def test_parent_hint_adds_structure_without_a_dependency(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p=Path(temp)/'card.json'
+            p.write_text(json.dumps(dict(id='task:a', title='Task', project='A', kind='Execution',
+                                         visibility='team', team_safe=True)))
+            card=read_records(dict(sources=[dict(path=temp,visibility='team')],
+                                   parent_hints={'task:a':'project:a'}))[0]
+            self.assertEqual('project:a',card['parent_id'])
+            self.assertNotIn('depends_on',card)
+
 
 class TimingSourceTests(unittest.TestCase):
     def setUp(self):

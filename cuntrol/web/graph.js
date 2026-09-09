@@ -37,9 +37,10 @@ function canonicalProjectCards(cards){
  }
  return cards.map(c=>{const project=labels.get(identity(c));return project===c.project?c:{...c,project};});
 }
-// Only recorded dependencies create cross-project edges. An owner is not a dependency.
+// Only explicit parent/dependency metadata creates directed edges. An owner is
+// neither project structure nor a dependency.
 function graphModel(cards){
- const nodes=[],edges=[],aliases=new Map();
+ const nodes=[],edges=[],aliases=new Map(),cardsById=new Map(cards.map(c=>[c.id,c]));
  // Spread busy projects around the circle, keeping placement stable across unread updates.
  const ranked=[...new Set(cards.map(c=>c.project))].sort((a,b)=>cards.filter(c=>c.project===b).length-cards.filter(c=>c.project===a).length||a.localeCompare(b));
  const projects=Array(ranked.length).fill(null);
@@ -55,6 +56,15 @@ function graphModel(cards){
  for(const c of cards)for(const id of Array.isArray(c.depends_on)?c.depends_on:[]){
   const a=aliases.get(id),b=aliases.get(c.id);
   if(a&&b&&a!==b&&!edges.some(e=>e.kind==='dependency'&&e.a===a&&e.b===b))edges.push({a,b,kind:'dependency'});
+ }
+ for(const c of cards){
+  const parent=cardsById.get(c.parent_id),a=aliases.get(c.parent_id),b=aliases.get(c.id);
+  // Parent links are explicit project structure. Missing/filtered parents,
+  // cross-scope links and ordinary task-to-task relations stay invisible.
+  if(!parent||parent.kind!=='Project'||parent.visibility!==c.visibility||parent.project!==c.project||!a||!b||a===b)continue;
+  const membership=edges.find(e=>e.kind==='project'&&e.a===a&&e.b===b);
+  if(membership)membership.kind='parent';
+  else if(!edges.some(e=>e.kind==='parent'&&e.a===a&&e.b===b))edges.push({a,b,kind:'parent'});
  }
  return {nodes,edges};
 }
@@ -127,7 +137,7 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
  // Reserve red for blocked/critical work, so the legend remains unambiguous.
  const projectHues=[255,175,210,135,285,195,235,155,270,185,220,115];
  const colors=new Map(projects.map((p,i)=>[p.project,`hsl(${projectHues[i%projectHues.length]} 62% 65%)`]));
- edges.forEach(e=>{const blocked=byId.get(e.a).card?.status==='BLOCKER'||byId.get(e.b).card?.status==='BLOCKER';e.el=element('path',{class:'graph-edge '+e.kind+(blocked&&e.kind==='dependency'?' blocked':''),'data-from':e.a,'data-to':e.b,...(e.kind==='dependency'?{'marker-end':'url(#dependency-arrow)'}:{})},layer);if(e.kind==='project')e.el.style.setProperty('--project-color',colors.get(byId.get(e.a).project));const t=element('title',{},e.el);t.textContent=e.kind==='dependency'?'Erst '+byId.get(e.a).label+', dann '+byId.get(e.b).label:'Gehört zu '+byId.get(e.a).label;});
+ edges.forEach(e=>{const blocked=byId.get(e.a).card?.status==='BLOCKER'||byId.get(e.b).card?.status==='BLOCKER',arrow=e.kind==='dependency'||e.kind==='parent';e.el=element('path',{class:'graph-edge '+e.kind+(blocked&&e.kind==='dependency'?' blocked':''),'data-from':e.a,'data-to':e.b,...(arrow?{'marker-end':'url(#dependency-arrow)'}:{})},layer);if(e.kind==='project'||e.kind==='parent')e.el.style.setProperty('--project-color',colors.get(byId.get(e.a).project));const t=element('title',{},e.el);t.textContent=e.kind==='dependency'?'Erst '+byId.get(e.a).label+', dann '+byId.get(e.b).label:e.kind==='parent'?'Projekt '+byId.get(e.a).label+' enthält Aufgabe '+byId.get(e.b).label:'Gehört zu '+byId.get(e.a).label;if(e.kind==='parent'){e.label=element('text',{class:'graph-edge-label','text-anchor':'middle','aria-hidden':'true'},layer);e.label.textContent='Projekt → Aufgabe';}});
  nodes.forEach(n=>{
   const signalKey=JSON.stringify([n.card?.status,n.card?.needs_owner,n.card?.waiting_on,n.card?.choices]);
   if(n.card&&n.card.status!=='BLOCKER'&&!n.card.needs_owner)surfacedBlockers.delete(n.card.id);
@@ -190,7 +200,7 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
  for(const p of projects){const o=document.createElement('option');o.value=p.id;o.textContent=p.label;jump.append(o);}
  container.querySelector('.graph-controls').append(jump);
  jump.onchange=()=>{const n=byId.get(jump.value);if(n){fitted=false;zoom=Math.max(1,zoom);pan={x:(svg.clientWidth||1000)/2-n.x*zoom,y:140-n.y*zoom};highlight(n.id);draw();}};
- function highlight(id){const neighbors=new Set(id?[id]:[]);edges.forEach(e=>{const linked=e.a===id||e.b===id;e.el.classList.toggle('selected',linked);if(linked){neighbors.add(e.a);neighbors.add(e.b);}});nodes.forEach(n=>n.el.classList.toggle('near',neighbors.has(n.id)));layer.classList.toggle('has-highlight',!!id);}
+ function highlight(id){const neighbors=new Set(id?[id]:[]);edges.forEach(e=>{const linked=e.a===id||e.b===id;e.el.classList.toggle('selected',linked);e.label?.classList.toggle('selected',linked);if(linked){neighbors.add(e.a);neighbors.add(e.b);}});nodes.forEach(n=>n.el.classList.toggle('near',neighbors.has(n.id)));layer.classList.toggle('has-highlight',!!id);}
  function activate(n){if(n.card){onOpen(n.card.id);return;}focused=n.id;highlight(n.id);container.querySelector('.graph-selection').textContent=n.label;const button=container.querySelector('.graph-show-project');button.hidden=false;button.onclick=()=>onProject(n.project);}
  function draw(){
   svg.setAttribute('viewBox',`0 0 ${svg.clientWidth||1000} ${svg.clientHeight||660}`);layer.setAttribute('transform',`translate(${pan.x} ${pan.y}) scale(${zoom})`);
@@ -198,13 +208,14 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   const families=new Map(projects.map(p=>{const children=nodes.filter(n=>n.kind==='task'&&n.project===p.project);return[p.id,{count:children.length,top:Math.min(...children.map(n=>n.y+n.box.y))-5,bottom:Math.max(...children.map(n=>n.y+n.box.y+n.box.height))+5}];}));
   edges.forEach(e=>{
    const a=byId.get(e.a),b=byId.get(e.b),dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1;
-   if(e.kind==='project'&&families.get(a.id).count>1){
+   if((e.kind==='project'||e.kind==='parent')&&families.get(a.id)?.count>1){
     const side=dx<0?-1:1,family=families.get(a.id),trunk=a.x+(side<0?a.box.x-6:a.box.x+a.box.width+6),branch=b.x-side*(b.r+18),corridor=b.y<a.y?family.top:family.bottom;
     // Shared branches run in the gaps around the group, never through another child's label.
     e.el.setAttribute('d',`M${a.x+side*(a.r+3)},${a.y} H${trunk} V${corridor} H${branch} V${b.y} H${b.x-side*(b.r+4)}`);
    }else{
     const ax=a.x+dx/d*(a.r+3),ay=a.y+dy/d*(a.r+3),bx=b.x-dx/d*(b.r+5),by=b.y-dy/d*(b.r+5);e.el.setAttribute('d',`M${ax},${ay} L${bx},${by}`);
    }
+   if(e.label){const point=e.el.getPointAtLength(e.el.getTotalLength()/2);e.label.setAttribute('x',point.x);e.label.setAttribute('y',point.y-6);}
   });
   container.querySelector('.graph-zoom').textContent=Math.round(zoom*100)+'%';
  }

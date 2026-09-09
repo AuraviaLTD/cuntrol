@@ -199,8 +199,10 @@ No new scheduler or inference is used before the native dialog.
 
 The compact spatial graph supports drag, pan, zoom and task opening. Centering
 fits the whole network into view; labels stay visible and full titles appear on
-hover or focus. Its edges represent project membership and explicit `depends_on`
-IDs, directed from prerequisite to dependent. Shared owners do not imply a dependency.
+hover or focus. Its edges represent project membership, explicit `parent_id`
+structure directed from project to task, and explicit `depends_on` IDs directed
+from prerequisite to dependent. Shared owners do not imply a dependency. Stable
+deployment-only relationships can be supplied with `parent_hints`, keyed by child ID.
 Optional `attention_groups` maps redundant project/execution IDs to the same group;
 only the redundant project summary is suppressed from attention, while Kanban and
 history retain both records.

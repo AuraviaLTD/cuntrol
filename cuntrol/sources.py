@@ -8,7 +8,7 @@ from pathlib import Path
 from .attachments import normalize_attachments
 
 FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waiting_on',
-          'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'choices', 'actions', 'attachments',
+          'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'parent_id', 'choices', 'actions', 'attachments',
           'urgency', 'due_at')
 STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done'}
 URGENCIES = {'normal', 'urgent', 'critical'}
@@ -68,6 +68,11 @@ def read_records(config, attachments=None):
             if 'depends_on' in card:
                 deps = card['depends_on']
                 card['depends_on'] = list(dict.fromkeys(d for d in deps if isinstance(d, str) and d and d != card['id']))[:50] if isinstance(deps, list) else []
+            parent = card.get('parent_id') or config.get('parent_hints', {}).get(card['id'])
+            if isinstance(parent, str) and 0 < len(parent) <= 200 and parent != card['id']:
+                card['parent_id'] = parent
+            else:
+                card.pop('parent_id', None)
             if card.get('status') not in STATUSES:
                 card['status'] = 'To-Do'
             presentation = config.get('presentation', {}).get(card['id'], {})
