@@ -27,7 +27,7 @@ from .telemetry import MachineTelemetry
 from .cluster_metrics import collect_cluster
 
 WEB = Path(__file__).resolve().parent / 'web'
-FRONTEND_ASSETS = ('index.html', 'app.js', 'graph.js', 'machines.js', 'style.css', 'manifest.webmanifest', 'sw.js')
+FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'style.css', 'manifest.webmanifest', 'sw.js')
 
 
 def reply_progress(reply, runtime):
@@ -463,7 +463,7 @@ def handler_for(app):
                 self.security_headers()
                 self.end_headers()
                 return
-            static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
             if route in static:
                 name, mime = static[route]

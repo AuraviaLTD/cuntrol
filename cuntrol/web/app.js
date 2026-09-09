@@ -74,7 +74,7 @@ function attentionCards(cards){
 }
 
 const timestamp = value => new Date(value==null||value===''?NaN:typeof value === 'number'?value*1000:value);
-const relativeFormat = new Intl.RelativeTimeFormat('de',{numeric:'auto'});
+let relativeFormat = new Intl.RelativeTimeFormat(window.cuntrolI18n.locale(),{numeric:'auto'});
 function relativeTime(value){
  const d=timestamp(value);if(Number.isNaN(d.getTime()))return 'Zeitpunkt fehlt';
  const seconds=(d.getTime()-Date.now())/1000,age=Math.abs(seconds);
@@ -83,7 +83,7 @@ function relativeTime(value){
   if(age>=size||unit==='minute')return relativeFormat.format(Math.round(seconds/size),unit);
  }
 }
-function timeTag(value){const d=timestamp(value);if(Number.isNaN(d.getTime()))return '<span>Zeitpunkt fehlt</span>';const absolute=d.toLocaleString('de-DE',{dateStyle:'full',timeStyle:'long'});return `<time datetime="${d.toISOString()}" title="${esc(absolute)}">${esc(relativeTime(value))}</time>`;}
+function timeTag(value){const d=timestamp(value);if(Number.isNaN(d.getTime()))return '<span>Zeitpunkt fehlt</span>';const absolute=d.toLocaleString(window.cuntrolI18n.locale(),{dateStyle:'full',timeStyle:'long'});return `<time datetime="${d.toISOString()}" title="${esc(absolute)}">${esc(relativeTime(value))}</time>`;}
 function updateTimes(){document.querySelectorAll('time[datetime]:not([data-deadline])').forEach(el=>{el.textContent=relativeTime(el.dateTime);});if(lastLocalDay!==localDay()){lastLocalDay=localDay();if(!$('#workspace').hidden)render();}}
 setInterval(updateTimes,30000);
 
@@ -556,3 +556,4 @@ async function archiveCard(id,archived,expected=null){
 }
 $('#board').addEventListener('click',event=>{const button=event.target.closest('[data-card-archive]');if(button)archiveCard(button.dataset.cardArchive,button.dataset.archived==='true');});
 $('#archive-detail').onclick=()=>archiveCard(selected,$('#archive-detail').dataset.archived==='true',data.cards.find(c=>c.id===selected)?.revision);
+window.addEventListener('cuntrol:languagechange',()=>{relativeFormat=new Intl.RelativeTimeFormat(window.cuntrolI18n.locale(),{numeric:'auto'});render();if(selected&&$('#detail').open){const current=data.cards.find(card=>card.id===selected);if(current)renderDetail(current);}window.cuntrolI18n.localize();});
