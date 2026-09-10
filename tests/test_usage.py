@@ -16,8 +16,11 @@ class UsageSnapshotTests(unittest.TestCase):
             freshness=dict(state='fresh', observed_at=now.isoformat(), max_age_seconds=1800),
             coverage=dict(accounts_expected=2, accounts_observed=1, profiles_configured=1,
                           attribution='known_account_and_unknown_historical'),
-            policy=dict(mode='monitor-only', reserve_percent=20, reserve_state='not_enforced', actionable=False,
-                        active_account_ref='desktop-default', active_runtime='desktop-default'),
+            policy=dict(mode='reset-first', reserve_percent=20, reserve_state='not_enforced', actionable=False,
+                        active_account_ref='desktop-default', active_runtime='desktop-default',
+                        authorization_expires_at=(now+timedelta(days=1)).isoformat(), trigger_remaining_percent=1,
+                        reset_allowance=1, resets_consumed=0, reset_state='armed_no_trigger',
+                        switch_state='unsupported_no_safe_activation'),
             accounts=[dict(account_ref='desktop-default', identity_state='observed', secret='discard me',
                 provider_snapshot=dict(state='observed', observed_at=now.isoformat(),
                     buckets=[dict(limit_id='codex', window='primary', remaining_percent=39,
@@ -46,6 +49,8 @@ class UsageSnapshotTests(unittest.TestCase):
         self.assertEqual(30, result['interval_seconds'])
         self.assertEqual(2, result['coverage']['accounts_expected'])
         self.assertEqual('desktop-default', result['policy']['active_account_ref'])
+        self.assertEqual(1, result['policy']['trigger_remaining_percent'])
+        self.assertIsNotNone(result['policy']['authorization_expires_at'])
         self.assertEqual(39, result['accounts'][0]['provider_snapshot']['buckets'][0]['remaining_percent'])
         self.assertEqual(2, result['accounts'][0]['provider_snapshot']['reset_credits']['available_count'])
         self.assertEqual('Unattributed', result['history']['buckets'][0]['model'])
@@ -65,4 +70,3 @@ class UsageSnapshotTests(unittest.TestCase):
         self.fixture['accounts'][0]['account_ref']='owner@example.test'
         self.write()
         self.assertEqual([],UsageSnapshot(dict(snapshot=str(self.path))).snapshot()['accounts'])
-
