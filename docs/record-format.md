@@ -24,7 +24,10 @@ publish outcomes as part of their existing work. No separate summarizer.
 Statuses: `To-Do`, `In Progress`, `Waiting`, `BLOCKER`, `Done`.
 Optional: `waiting_on`, `evidence`, `parent_id` (the containing Project record),
 `depends_on` (explicit prerequisite record IDs).
-The `choices` field is a list of at most eight short answer strings. Selecting
+The `choices` field is a list of at most eight short answer strings. Every choice
+must be a complete instruction about this record only. Do not combine decisions
+for sibling records, even when they share a `thread_id`; give each card its own
+next step and choices. Selecting
 one on the card sends that exact text immediately. In the modal it only fills
 the editable reply field.
 

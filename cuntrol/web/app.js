@@ -14,7 +14,7 @@ window.addEventListener('popstate',()=>{readLocation();$('#project-filter').valu
 const inScope=(c,selectedScope=scope)=>selectedScope==='all'||(c.visibility==='private'?'private':'team')===selectedScope;
 const scopedCards=()=>data.cards.filter(c=>inScope(c)&&(view==='archived'?c.archived:!c.archived));
 const archiving=new Set();
-const pulsed = new Set();
+const updatedBlocks=new Map();
 const actionRequests = new Set();
 const actionDeliveryRequests = new Set();
 const codexRequestSends=new Map();
@@ -145,6 +145,19 @@ function noteFrontendVersion(version){
 }
 let resumeView=null;
 try{resumeView=JSON.parse(sessionStorage.getItem('cuntrol:resume-view'));sessionStorage.removeItem('cuntrol:resume-view');if(resumeView?.url!==location.href)resumeView=null;if(resumeView)for(const [key,camera] of resumeView.cameras||[])graphCameras.set(key,camera);}catch{resumeView=null;}
+function resultSignature(card){return JSON.stringify((card.attachments||[]).filter(a=>['image','metrics','table'].includes(a.type)));}
+function noteMeaningfulCardUpdates(previousCards,nextCards,wasHidden){
+ updatedBlocks.clear();
+ if(wasHidden||!previousCards.length)return;
+ const previousById=new Map(previousCards.map(card=>[card.id,card]));
+ for(const nextCard of nextCards){
+  const previousCard=previousById.get(nextCard.id);if(!previousCard)continue;
+  const before=cardTextParts(previousCard),after=cardTextParts(nextCard),blocks=new Set();
+  for(const key of ['outcome','waiting','next'])if(before[key]!==after[key])blocks.add(key);
+  if(resultSignature(previousCard)!==resultSignature(nextCard))blocks.add('results');
+  if(blocks.size)updatedBlocks.set(nextCard.id,blocks);
+ }
+}
 function applySnapshot(fresh){
  if(!fresh||!Array.isArray(fresh.cards))throw apiError('Der Arbeitsraum konnte noch nicht gelesen werden.',200,'invalid_response');
  const previousData=data,previousRevision=selectedRevision,wasHidden=$('#workspace').hidden;
@@ -152,6 +165,7 @@ function applySnapshot(fresh){
  const changed=fresh.instance_id!==data.instance_id||fresh.version!==data.version,previous=data.cards.find(c=>c.id===selected);
  fresh.cards=canonicalProjectCards(fresh.cards);
  try{
+ if(changed)noteMeaningfulCardUpdates(data.cards,fresh.cards,wasHidden);else updatedBlocks.clear();
  data=fresh;
  $('#workspace').hidden=false;window.machineTelemetry?.start();window.usageTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error;$('#source-error').textContent=data.source_error||data.thread_error||'';
  if(changed){
@@ -160,6 +174,7 @@ function applySnapshot(fresh){
   render();
   if(removed)closeDialog($('#detail'));
   if($('#detail').open&&current)renderDetail(current);
+  updatedBlocks.clear();
   if(removed){$('#board').focus({preventScroll:true});notify(!current?'Die Karte wurde entfernt. Dein Entwurf bleibt gespeichert.':current.archived?'Die Karte wurde archiviert. Dein Entwurf bleibt gespeichert.':'Die Karte wurde wiederhergestellt. Dein Entwurf bleibt gespeichert.');}
   if(resumeView){window.scrollTo(resumeView.scrollX||0,resumeView.scrollY||0);resumeView=null;}
  }
@@ -168,6 +183,7 @@ function applySnapshot(fresh){
   // Keep the last good data version eligible for the next render, including a
   // retry of the exact same snapshot after a transient rendering failure.
   data=previousData;selectedRevision=previousRevision;$('#workspace').hidden=wasHidden;
+  updatedBlocks.clear();
   if(wasHidden){window.machineTelemetry?.stop();window.usageTelemetry?.stop();}
   else try{render();const previousCard=data.cards.find(c=>c.id===selected);if($('#detail').open&&previousCard)renderDetail(previousCard);}catch{}
   throw error;
@@ -229,11 +245,15 @@ function renderStatusFilters(){
 }
 const copyKey = text => String(text||'').toLocaleLowerCase('de').replace(/[\s.,;:!?–—-]+/g,' ').trim();
 function cardText(c){
+ const parts=cardTextParts(c),highlight=updatedBlocks.get(c.id)||new Set(),flash=key=>highlight.has(key)?' card-update-highlight':'';
+ return `${parts.outcome?`<p class="summary${flash('outcome')}">${esc(parts.outcome)}</p>`:''}${parts.waiting?`<div class="waiting${flash('waiting')}"><strong>Worauf es wartet</strong>${esc(parts.waiting)}</div>`:''}${parts.next?`<div class="next${flash('next')}"><strong>Nächster Schritt</strong>${esc(parts.next)}</div>`:''}`;
+}
+function cardTextParts(c){
  const waiting=String(c.waiting_on||'').trim();
  const next=copyKey(c.next)===copyKey(waiting)?'':String(c.next||'').trim();
  const repeated=new Set([waiting,next].filter(Boolean).flatMap(t=>[t,...t.split(/(?<=[.!?])\s+/)]).map(copyKey));
  const outcome=String(c.outcome||'').split(/(?<=[.!?])\s+/).filter(t=>!repeated.has(copyKey(t))).join(' ').trim();
- return `${outcome?`<p class="summary">${esc(outcome)}</p>`:''}${waiting?`<div class="waiting"><strong>Worauf es wartet</strong>${esc(waiting)}</div>`:''}${next?`<div class="next"><strong>Nächster Schritt</strong>${esc(next)}</div>`:''}`;
+ return {outcome,waiting,next};
 }
 function directActions(c){
  const actions=isOpen(c)&&!ownerUnavailable(c)?c.actions||[]:[],result=c.action_results?.[0];
@@ -297,7 +317,8 @@ function resultContent(a,preview=false){
 function cardResults(c,preview=false){
  const all=(c.attachments||[]).filter(a=>['image','metrics','table'].includes(a.type));if(!all.length)return '';
  const items=preview?all.slice(0,1):all;
- return `<section class="${preview?'card-results-preview':'card-results'}" aria-label="Ergebnisse">${items.map(a=>`<section class="result-block"><h3>${esc(a.title||'Bild')}</h3>${resultContent(a,preview)}${a.caption&&a.type!=='image'?`<p class="result-caption">${esc(a.caption)}</p>`:''}${!preview&&a.sources?.length?`<div class="result-sources"><span>Quellen</span>${a.sources.map(source=>`<a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.label)} ↗</a>`).join('')}</div>`:''}</section>`).join('')}${preview?`<button class="open results-open" data-id="${esc(c.id)}">${all.length} ${all.length===1?'Ergebnis':'Ergebnisse'} ansehen ↗</button>`:''}</section>`;
+ const flash=updatedBlocks.get(c.id)?.has('results')?' card-update-highlight':'';
+ return `<section class="${preview?'card-results-preview':'card-results'}${flash}" aria-label="Ergebnisse">${items.map(a=>`<section class="result-block"><h3>${esc(a.title||'Bild')}</h3>${resultContent(a,preview)}${a.caption&&a.type!=='image'?`<p class="result-caption">${esc(a.caption)}</p>`:''}${!preview&&a.sources?.length?`<div class="result-sources"><span>Quellen</span>${a.sources.map(source=>`<a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.label)} ↗</a>`).join('')}</div>`:''}</section>`).join('')}${preview?`<button class="open results-open" data-id="${esc(c.id)}">${all.length} ${all.length===1?'Ergebnis':'Ergebnisse'} ansehen ↗</button>`:''}</section>`;
 }
 function codexRuntimeMarkup(c){
  const r=codexRuntime(c);if(!r)return '';
@@ -375,13 +396,13 @@ async function sendCodexRequest(form,decision=null){
 }
 function archiveButton(c){if(ownerUnavailable(c))return '<span class="hint">Aufgabe in Codex archiviert</span>';const label=c.archived?'Wiederherstellen':'Archivieren';return `<button type="button" class="quiet card-archive" data-card-archive="${esc(c.id)}" data-archived="${!c.archived}" title="${label}" aria-label="${esc(c.title)}: ${label}" ${archiving.has(c.id)?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3Z"/><path d="${c.archived?'m9 15 3-3 3 3M12 12v6':'M9 13h6'}"/></svg></button>`;}
 function card(c){
- const answered=isAnswered(c),needs=(isAttention(c)&&!answered)||hasRuntimeRequest(c),key=c.id+c.revision,pulse=needs&&c.unread&&!pulsed.has(key);if(pulse)pulsed.add(key);
+ const answered=isAnswered(c),needs=(isAttention(c)&&!answered)||hasRuntimeRequest(c);
  const badge=codexRuntime(c)?labels[c.status]||c.status:answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.status==='In Progress'?'In Arbeit':c.unread?'Neu':labels[c.status];
- return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${pulse?'pulse':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''}">${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${cardText(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
+ return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''}" data-card-id="${esc(c.id)}">${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${cardText(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
 }
 function empty(title,text){return `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;}
 function group(title,cards,note=''){return `<div class="section-label">${esc(title)} <small>${cards.length} ${esc(note)}</small></div><div class="grid">${cards.map(card).join('')}</div>`;}
-function render(){$('#workspace').classList.toggle('graph-view',view==='mindmap');disposeGraph?.();disposeGraph=null;$('#nav-count').textContent=attentionCards(data.cards.filter(c=>inScope(c)&&!c.archived)).length;$('#metrics').hidden=view==='archived';
+function render(){const now=performance.now();document.documentElement.style.setProperty('--working-spin-delay',`${-(now%800)}ms`);document.documentElement.style.setProperty('--working-orbit-delay',`${-(now%5000)}ms`);$('#workspace').classList.toggle('graph-view',view==='mindmap');disposeGraph?.();disposeGraph=null;$('#nav-count').textContent=attentionCards(data.cards.filter(c=>inScope(c)&&!c.archived)).length;$('#metrics').hidden=view==='archived';
  const project=$('#project-filter').value;const names=[...new Set(scopedCards().map(c=>c.project))].sort();$('#project-filter').innerHTML='<option value="">Alle Projekte</option>'+names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');$('#project-filter').value=names.includes(project)?project:'';renderStatusFilters();
  const cards=filtered().sort((a,b)=>urgencyRank(b)-urgencyRank(a)||Number(b.unread)-Number(a.unread)||String(b.verified_at).localeCompare(String(a.verified_at)));$('#result-count').textContent=`${cards.length} Meldungen${statusFilter!=='all'?' · '+statusFilters[statusFilter]:''}`;
  const titles={mindmap:'Graph',answered:'Beantwortet',inbox:'Für mich',kanban:'Alle Aufgaben',projects:'Projekte',changes:'Neue Meldungen',archived:'Archiv'};$('#view-title').textContent=view==='inbox'&&statusFilter!=='all'?statusFilters[statusFilter]:titles[view];document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false');});
@@ -419,7 +440,8 @@ function renderDetail(c){
  $('#detail-project').textContent=c.project+(c.visibility==='private'?' · Nur für dich':'');
  const status=`<span class="badge ${isAttention(c)?'warn':''}" title="Projektstand">${codexRuntime(c)?'Projektstand: ':''}${esc(labels[c.status])}</span>${workingIndicator(c)}`;
  if($('#detail-status').innerHTML!==status)$('#detail-status').innerHTML=status;
- const template=document.createElement('template');template.innerHTML=`<div data-detail-block="heading">${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}</div><div data-detail-block="summary">${codexRuntime(c)?'<h3>Projektmeldung</h3>':''}<p class="detail-summary">${esc(c.outcome)}</p></div><div data-detail-block="results">${cardResults(c)}</div><div data-detail-block="next"><div class="next"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div></div><div data-detail-block="waiting">${c.waiting_on?`<h3>Worauf es wartet</h3><p>${esc(c.waiting_on)}</p>`:''}</div><div data-detail-block="codex-requests"></div><div data-detail-block="runtime">${codexRuntimeMarkup(c)}</div><div data-detail-block="actions">${directActions(c)}</div><div data-detail-block="dependencies">${dependencyLinks(c)}</div><div data-detail-block="meta"><p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p></div><div data-detail-block="history">${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}</div><div data-detail-block="replies">${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p>${r.progress?`<p class="reply-progress" data-progress="${esc(r.progress.state)}">${esc(r.progress.label)}</p>`:''}<p class="hint">${r.state==='delivered'&&!r.progress?'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.':esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" ${sending?'disabled':''} data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}</div><div data-detail-block="owner-requests"></div><div data-detail-block="original">${c.original?`<details data-detail-section="original"><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}</div><div data-detail-block="evidence"><details data-detail-section="evidence"><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details></div>`;
+ const changed=updatedBlocks.get(c.id)||new Set(),flash=key=>changed.has(key)?' card-update-highlight':'';
+ const template=document.createElement('template');template.innerHTML=`<div data-detail-block="heading">${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}</div><div data-detail-block="summary">${codexRuntime(c)?'<h3>Projektmeldung</h3>':''}<p class="detail-summary${flash('outcome')}">${esc(c.outcome)}</p></div><div data-detail-block="results">${cardResults(c)}</div><div data-detail-block="next"><div class="next${flash('next')}"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div></div><div data-detail-block="waiting">${c.waiting_on?`<h3>Worauf es wartet</h3><p class="${flash('waiting').trim()}">${esc(c.waiting_on)}</p>`:''}</div><div data-detail-block="codex-requests"></div><div data-detail-block="runtime">${codexRuntimeMarkup(c)}</div><div data-detail-block="actions">${directActions(c)}</div><div data-detail-block="dependencies">${dependencyLinks(c)}</div><div data-detail-block="meta"><p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p></div><div data-detail-block="history">${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}</div><div data-detail-block="replies">${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p>${r.progress?`<p class="reply-progress" data-progress="${esc(r.progress.state)}">${esc(r.progress.label)}</p>`:''}<p class="hint">${r.state==='delivered'&&!r.progress?'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.':esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" ${sending?'disabled':''} data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}</div><div data-detail-block="owner-requests"></div><div data-detail-block="original">${c.original?`<details data-detail-section="original"><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}</div><div data-detail-block="evidence"><details data-detail-section="evidence"><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details></div>`;
  for(const fresh of template.content.children){
   const key=fresh.dataset.detailBlock,html=fresh.innerHTML,old=$('#detail-body [data-detail-block="'+key+'"]');
   if(old&&(['codex-requests','owner-requests'].includes(key)||detailMarkup.get(key)===html))continue;

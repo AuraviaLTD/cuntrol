@@ -89,7 +89,7 @@ header{height:64px;background:transparent!important}
 
 /* Meaningful motion: recorded work rotates; blocked dependencies glow red. */
 @property --work-angle{syntax:"<angle>";initial-value:0deg;inherits:false}
-.card.working::before{content:"";position:absolute;inset:-2px;border-radius:inherit;padding:2px;background:conic-gradient(from var(--work-angle),transparent 35%,var(--accent) 65%,transparent 85%);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;pointer-events:none;animation:work-orbit 5s linear infinite}
+.card.working::before{content:"";position:absolute;inset:-2px;border-radius:inherit;padding:2px;background:conic-gradient(from var(--work-angle),transparent 35%,var(--accent) 65%,transparent 85%);mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;pointer-events:none;animation:work-orbit 5s linear var(--working-orbit-delay,0ms) infinite}
 .card.working{box-shadow:0 0 17px color-mix(in srgb,var(--accent),transparent 88%)}
 @keyframes work-orbit{to{--work-angle:360deg}}
 .scope-bar{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:24px}.scope-bar [role=group]{display:flex;gap:6px;flex-wrap:wrap}.scope-bar button[aria-pressed=true]{background:var(--soft);color:var(--accent)}
@@ -115,7 +115,7 @@ header{height:64px;background:transparent!important}
 .working-indicator{position:absolute;top:18px;right:16px;display:block;width:25px;height:25px;overflow:visible;pointer-events:none}
 .card.working .card-top{padding-right:32px}
 .working-track{fill:none;stroke:var(--accent);stroke-opacity:.25;stroke-width:2}
-.working-spinner{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linecap:round;animation:working-spin .8s linear infinite}
+.working-spinner{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linecap:round;animation:working-spin .8s linear var(--working-spin-delay,0ms) infinite}
 .working-indicator .working-spinner{stroke-dasharray:70 30;transform-box:view-box;transform-origin:12px 12px}
 .graph-node .working-spinner{stroke-dasharray:28 72;transform-box:fill-box;transform-origin:center;pointer-events:none}
 .graph-node .graph-working-indicator{pointer-events:none}
@@ -132,12 +132,13 @@ header{height:64px;background:transparent!important}
 /* The global reduced-motion rule above protects the automatic mode.  A
    deliberate in-app "Arbeitsanzeigen: an" must win for every work signal,
    otherwise the toggle leaves static cards and graph edges behind. */
-body[data-work-motion="on"] .working-spinner{animation:working-spin .8s linear infinite!important}
-body[data-work-motion="on"] .card.working::before{background:conic-gradient(from var(--work-angle),transparent 35%,var(--accent) 65%,transparent 85%)!important;animation:work-orbit 5s linear infinite!important}
+body[data-work-motion="on"] .working-spinner{animation:working-spin .8s linear var(--working-spin-delay,0ms) infinite!important}
+body[data-work-motion="on"] .card.working::before{background:conic-gradient(from var(--work-angle),transparent 35%,var(--accent) 65%,transparent 85%)!important;animation:work-orbit 5s linear var(--working-orbit-delay,0ms) infinite!important}
 body[data-work-motion="on"] .graph-edge.dependency{animation:dependency-flow 2s linear infinite!important}
 body[data-work-motion="on"] .graph-node.new-blocker .node-surface{animation:blocker-arrival 1.4s ease-in-out 3!important}
-body[data-work-motion="on"] .card.pulse{animation:signal 1.6s ease-in-out 3!important}
-body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .card.working::before,body[data-work-motion="off"] .graph-edge.dependency,body[data-work-motion="off"] .graph-node.new-blocker .node-surface,body[data-work-motion="off"] .card.pulse{animation:none!important}
+body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .card.working::before,body[data-work-motion="off"] .graph-edge.dependency,body[data-work-motion="off"] .graph-node.new-blocker .node-surface{animation:none!important}
+.card-update-highlight{border-radius:6px;animation:card-block-update 1.8s ease-out both}
+@keyframes card-block-update{0%,16%{background-color:color-mix(in srgb,var(--accent),transparent 68%)}100%{background-color:transparent}}
 
 /* Give the permanent graph the available workspace, and keep its key in view. */
 #workspace.graph-view{padding:12px 24px;display:grid;grid-template-columns:auto 1fr;column-gap:18px;align-items:center}

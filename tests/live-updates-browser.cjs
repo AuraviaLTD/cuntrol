@@ -30,6 +30,7 @@ const server=http.createServer(async(req,res)=>{
   return json(copy);
  }
  if(pathname==='/api/machines')return json({enabled:false,machines:[]});
+ if(pathname==='/api/usage')return json({enabled:false,accounts:[],errors:[]});
  if(pathname==='/api/events'){
   connections++;streams.add(res);req.on('close',()=>streams.delete(res));
   // An update between initial snapshot and subscribing must be recovered on open.
@@ -67,6 +68,22 @@ const server=http.createServer(async(req,res)=>{
  assert.ok(snapshotReads>=2,'SSE startup did not close the snapshot/subscription race');
  await expectGraph(['task:archive','task:delete','task:keep','task:private']);
  assert.equal(await page.locator('#nav-count').innerText(),'2');
+
+ // Snapshot redraws preserve the spinner phase and highlight only changed prose.
+ await navigate('kanban');const keepCard=page.locator('[data-card-id="task:keep"]');
+ assert.equal(await keepCard.locator('.card-update-highlight').count(),0,'Initial render highlighted a card');
+ Object.assign(card('task:keep'),{revision:'keep-telemetry-only',verified_at:new Date().toISOString()});await publish();
+ assert.equal(await keepCard.locator('.card-update-highlight').count(),0,'Timestamp-only update highlighted content');
+ Object.assign(card('task:keep'),{revision:'keep-outcome-update',outcome:'Nur dieser Ergebnisabsatz wurde aktualisiert'});await publish();
+ assert.equal(await keepCard.locator('.summary.card-update-highlight').count(),1,'Changed outcome paragraph was not highlighted');
+ assert.equal(await keepCard.locator('.waiting.card-update-highlight,.next.card-update-highlight,.card-results-preview.card-update-highlight').count(),0,'Unchanged card blocks were highlighted');
+ assert.equal(await keepCard.evaluate(element=>element.classList.contains('card-update-highlight')||getComputedStyle(element).animationName==='signal'),false,'Whole card flashed after a paragraph update');
+ assert.equal(await keepCard.locator('.summary').evaluate(element=>getComputedStyle(element).animationName),'card-block-update');
+ assert.ok(parseFloat(await keepCard.locator('.working-spinner').evaluate(element=>getComputedStyle(element).animationDelay))<0,'Redraw restarted the working spinner at zero');
+ await openList('task:keep');Object.assign(card('task:keep'),{revision:'keep-waiting-update',waiting_on:'Nur dieser Warteabsatz wurde aktualisiert'});await publish();
+ assert.equal(await page.locator('#detail-body [data-detail-block="waiting"] p.card-update-highlight').count(),1,'Changed detail paragraph was not highlighted');
+ assert.equal(await page.locator('#detail-body [data-detail-block="summary"] .card-update-highlight,#detail-body [data-detail-block="next"] .card-update-highlight').count(),0,'Unchanged detail paragraphs were highlighted');
+ await page.locator('#close-detail').click();await navigate('mindmap');
 
  // Open details update over real SSE without replacing the composer or graph camera.
  await page.locator('#search').fill('Karte');await page.locator('[data-graph="in"]').click();
@@ -144,5 +161,5 @@ const server=http.createServer(async(req,res)=>{
  assert.equal(await page.evaluate(()=>sessionStorage.getItem('draft:task:keep')),assetDraft);await openGraph('task:keep');assert.equal(await page.locator('#reply').inputValue(),assetDraft);await page.locator('#close-detail').click();
  await page.waitForTimeout(1250);assert.equal(navigations,2,'One asset version caused repeated document reloads');
  assert.deepEqual(unexpected,[],'Automatic updates issued a mutation or unrelated API request');assert.deepEqual(errors,[],'Browser JavaScript errors');
- console.log(JSON.stringify({passed:true,checks:['real SSE startup/reconnect resync','serialized snapshots and stale version rejection','same-version new instance applies','focus/online/pageshow/visibility source resync','open detail source/replies update with draft and camera preserved','external archive/restore/delete closes detail and saves draft','list/graph/project/badges and scoped archive update','data updates without document reload or POST','automatic asset reload defers for open draft and preserves scope/status/search/project/camera'],connections,snapshotReads,maxActiveSnapshots,pageErrors:errors}));
+ console.log(JSON.stringify({passed:true,checks:['real SSE startup/reconnect resync','paragraph-only update highlight without spinner restart','serialized snapshots and stale version rejection','same-version new instance applies','focus/online/pageshow/visibility source resync','open detail source/replies update with draft and camera preserved','external archive/restore/delete closes detail and saves draft','list/graph/project/badges and scoped archive update','data updates without document reload or POST','automatic asset reload defers for open draft and preserves scope/status/search/project/camera'],connections,snapshotReads,maxActiveSnapshots,pageErrors:errors}));
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{nextGate?.release();await browser?.close();for(const res of streams)res.end();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
