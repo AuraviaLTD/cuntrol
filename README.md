@@ -34,6 +34,7 @@ never reach an agent. Use a private persistent directory for real work.
 - Clear distinction between seen, blocked, sending, delivered and unknown.
 - Decision choices and free-text replies, saved drafts, durable receipts.
 - Waiting reasons directly on cards, with repeated sentences collapsed.
+- Safe Gmail deep links directly on overview cards; curated short mail text can be shown inline.
 - Explicit native unlock/task and login-link actions without an AI call.
 - Relative timestamps on cards, history and replies; exact dates in tooltips.
 - Source updates streamed to the browser without another model invocation.

@@ -9,6 +9,26 @@ from cuntrol.store import Store, revision
 
 
 class SourceTests(unittest.TestCase):
+    def test_mail_preview_and_https_source_link_are_bounded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'mail.json'
+            base = dict(id='mail', title='Short mail', project='Private', kind='Mail',
+                        visibility='private', source_url='https://mail.google.com/mail/u/0/#all/example',
+                        mail_preview='Hello <script>alert(1)</script>\nSecond line')
+            path.write_text(json.dumps(base))
+            card = read_records({'sources': [dict(path=temp, visibility='private')]})[0]
+            self.assertEqual(base['source_url'], card['source_url'])
+            self.assertEqual(base['mail_preview'], card['mail_preview'])
+            for field, value in (('source_url', 'javascript:alert(1)'),
+                                 ('source_url', 'https://user:secret@example.com/'),
+                                 ('mail_preview', 'x' * 2001)):
+                path.write_text(json.dumps({**base, field: value}))
+                with self.assertRaisesRegex(ValueError, field):
+                    read_records({'sources': [dict(path=temp, visibility='private')]})
+            path.write_text(json.dumps({**base, 'kind': 'Execution'}))
+            with self.assertRaisesRegex(ValueError, 'mail_preview'):
+                read_records({'sources': [dict(path=temp, visibility='private')]})
+
     def test_plain_language_copy_expires_when_underlying_evidence_changes(self):
         with tempfile.TemporaryDirectory() as temp:
             record = dict(id='a', title='Technical title', status='BLOCKER', project='Example',

@@ -35,6 +35,13 @@ If a card asks the owner to review an existing draft, document, email or provide
 page, include a usable link to that exact item in an attachment `sources` entry.
 Do not refer only to an internal ID or to evidence that the UI does not expose.
 
+Mail records may use `source_url` for the exact Gmail HTTPS deep link. Cuntrol
+shows it on the overview card and in the detail view. A genuinely short message
+may additionally include its complete plain-text body as `mail_preview` (at most
+2,000 characters). `mail_preview` is accepted only for `kind: "Mail"`; HTML and
+raw threads are unsupported. Keep private mail in a private source and do not
+copy it into a team-safe record.
+
 Private records belong in a distinct source configured with `visibility:
 private`. The local owner may view both. Team sources must set `team_safe:
 true`; visibility mismatches fail closed. The importer emits only allowlisted

@@ -5,11 +5,12 @@ import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from .attachments import normalize_attachments
 
 FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waiting_on',
           'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'parent_id', 'choices', 'actions', 'attachments',
-          'urgency', 'due_at')
+          'urgency', 'due_at', 'source_url', 'mail_preview')
 STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done'}
 URGENCIES = {'normal', 'urgent', 'critical'}
 DUE_PATTERN = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$')
@@ -17,6 +18,24 @@ DUE_PATTERN = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9
 
 class RecordFieldError(ValueError):
     """A user-facing field error containing no source paths or record contents."""
+
+
+def normalize_source_url(value):
+    if not isinstance(value, str) or not 0 < len(value) <= 2000 or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        raise RecordFieldError('Der Quelllink source_url muss eine gültige HTTPS-Adresse sein.')
+    url = urlsplit(value)
+    if url.scheme != 'https' or not url.hostname or url.username or url.password:
+        raise RecordFieldError('Der Quelllink source_url muss eine gültige HTTPS-Adresse sein.')
+    return value
+
+
+def normalize_mail_preview(value):
+    if not isinstance(value, str):
+        raise RecordFieldError('Die Mailvorschau mail_preview muss Klartext enthalten.')
+    value = value.strip()
+    if not 0 < len(value) <= 2000 or any(ord(char) < 32 and char not in '\n\t' for char in value):
+        raise RecordFieldError('Die Mailvorschau mail_preview muss zwischen 1 und 2.000 Zeichen lang sein.')
+    return value
 
 
 def normalize_due_at(value):
@@ -60,6 +79,16 @@ def read_records(config, attachments=None):
                 card['due_at'] = normalize_due_at(card['due_at'])
             else:
                 card.pop('due_at', None)
+            if card.get('source_url') is not None:
+                card['source_url'] = normalize_source_url(card['source_url'])
+            else:
+                card.pop('source_url', None)
+            if card.get('mail_preview') is not None:
+                if card.get('kind') != 'Mail':
+                    raise RecordFieldError('Die Mailvorschau mail_preview ist nur für Karten vom Typ Mail erlaubt.')
+                card['mail_preview'] = normalize_mail_preview(card['mail_preview'])
+            else:
+                card.pop('mail_preview', None)
             hint = config.get('dependency_hints', {}).get(card['id'], {})
             waiting_hash = hashlib.sha256(str(raw.get('waiting_on', '')).encode()).hexdigest()
             if hint.get('waiting_sha256') == waiting_hash:
