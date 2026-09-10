@@ -37,6 +37,11 @@ let browser;
   {tone:'negative',icon:'×',text:'×Nein, Adobe wird nicht mehr gebraucht.'}
  ]);
  const tops=await choiceButtons.evaluateAll(buttons=>buttons.map(button=>button.getBoundingClientRect().top));assert.ok(Math.max(...tops)-Math.min(...tops)<2,'Answer choices do not share one row at desktop width');
+ assert.equal(await page.locator('#choices').evaluate(row=>row.scrollWidth<=row.clientWidth),true,'Answer choices require horizontal scrolling at desktop width');
+ await page.setViewportSize({width:375,height:800});
+ const mobileTops=await choiceButtons.evaluateAll(buttons=>buttons.map(button=>button.getBoundingClientRect().top));assert.equal(new Set(mobileTops.map(Math.round)).size,3,'Narrow answer choices do not stack vertically');
+ assert.equal(await page.locator('#choices').evaluate(row=>row.scrollWidth<=row.clientWidth),true,'Narrow answer choices require horizontal scrolling');
+ await page.setViewportSize({width:1440,height:1040});
  assert.equal(await page.evaluate(()=>Boolean(document.querySelector('#reply-form').compareDocumentPosition(document.querySelector('[data-detail-block="history"]'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'Answer composer is not before Seit deinem letzten Check');
 
  // With no unsent draft, source updates advance the answer revision automatically.
@@ -101,5 +106,5 @@ let browser;
  await expectText(page.locator('#detail-status .badge'),'Erledigt');assert.equal(await page.locator('#detail-status .working-indicator').count(),0,'Completed detail retains the working spinner');
  await expectText(block('summary'),'Abgeschlossenes aktuelles Ergebnis');assert.equal((await block('waiting').innerText()).trim(),'','Removed waiting question remains in the open detail');
  assert.deepEqual(unexpected,[],'Detail regression issued an API mutation');assert.deepEqual(errors,[],'Browser JavaScript errors');
- console.log(JSON.stringify({passed:true,checks:['answer composer precedes history','positive neutral negative choices are ordered, colored and kept on one desktop row','open status/source/reply refresh and header spinner','draft revision notice and explicit adoption','draft/form identity, focus, selection, scroll and expanded evidence preserved','focused evidence replacement','receipt-only send identity and graph camera preservation','in-flight send and retry remain disabled without POST','empty composer follows revisions and completed status removes spinner'],pageErrors:errors}));
+ console.log(JSON.stringify({passed:true,checks:['answer composer precedes history','positive neutral negative choices share one desktop row and stack without scrolling on narrow screens','open status/source/reply refresh and header spinner','draft revision notice and explicit adoption','draft/form identity, focus, selection, scroll and expanded evidence preserved','focused evidence replacement','receipt-only send identity and graph camera preservation','in-flight send and retry remain disabled without POST','empty composer follows revisions and completed status removes spinner'],pageErrors:errors}));
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{await browser?.close();if(server.exitCode===null){const stopped=new Promise(resolve=>server.once('exit',resolve));server.kill('SIGTERM');await stopped;}fs.rmSync(state,{recursive:true,force:true});});

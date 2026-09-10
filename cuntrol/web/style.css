@@ -32,8 +32,8 @@ header{height:64px;background:transparent!important}
 .card-choices summary{cursor:pointer;min-height:44px;padding:10px 0}
 :root{--choice-positive:#287a50;--choice-positive-bg:#eaf6ef;--choice-neutral:#8b6500;--choice-neutral-bg:#fff3c4;--choice-negative:#a13c34;--choice-negative-bg:#fff0ed}
 body.dark{--choice-positive:#77d5a1;--choice-positive-bg:#173629;--choice-neutral:#ffd66b;--choice-neutral-bg:#3b3218;--choice-negative:#ff9e91;--choice-negative-bg:#44231f}
-.choice-row{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;padding:2px 2px 5px;scrollbar-width:thin}
-.choice-row>.choice-button{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex:1 1 0;min-width:min(180px,72vw);min-height:48px;padding:9px 12px;text-align:left;font-weight:650;line-height:1.35;border-width:2px}
+.choice-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px;overflow:visible;padding:2px 2px 5px}
+.choice-row>.choice-button{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-width:0;min-height:48px;padding:9px 12px;text-align:left;font-weight:650;line-height:1.35;border-width:2px}
 .choice-button .choice-symbol{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;border-radius:50%;font-size:18px;line-height:1;font-weight:800;color:#fff}
 .choice-button.positive{color:var(--choice-positive);border-color:var(--choice-positive);background:var(--choice-positive-bg)}
 .choice-button.neutral{color:var(--choice-neutral);border-color:var(--choice-neutral);background:var(--choice-neutral-bg)}
@@ -43,7 +43,7 @@ body.dark{--choice-positive:#77d5a1;--choice-positive-bg:#173629;--choice-neutra
 .choice-button.negative .choice-symbol{background:var(--choice-negative)}
 .choice-button:hover{filter:brightness(.97);box-shadow:0 2px 10px #00000014}
 .card-choices.choice-row{margin:18px 0 4px;padding-top:14px}
-.card-choices details{flex:0 0 100%}
+.card-choices details{grid-column:1/-1}
 .mindmap{max-width:1100px;margin:30px auto}
 .map-root{display:inline-flex;flex-direction:column;border:1px solid var(--accent);border-radius:14px;padding:18px 24px;background:var(--soft);font-size:20px;font-weight:600}
 .map-root span{font-size:12px;font-weight:400;color:var(--muted)}
