@@ -10,6 +10,7 @@ const fixture={cards:[
  make('task:keep','Alpha'),make('task:private','Beta',{status:'Waiting',visibility:'private'}),
  make('task:already-archived','Gamma',{archived:true,archived_at:new Date().toISOString()})
 ],version:990001,instance_id:'synthetic-instance-one',frontend_version:'synthetic-assets-one',local_action:null,source_error:null,title:'Synthetic live updates',demo:true,csrf:'synthetic-csrf',delivery_enabled:false,pairing_enabled:false};
+const usageFixture={enabled:true,state:'current',interval_seconds:300,policy:{},coverage:{accounts_observed:1,accounts_expected:1,attribution:'current'},freshness:{state:'current',observed_at:new Date().toISOString()},accounts:[{account_ref:'fixture-account',runtime_ref:'fixture-runtime',profile_state:'active',provider_snapshot:{state:'current',observed_at:new Date().toISOString(),buckets:[{limit_id:'codex',window:'primary',remaining_percent:37},{limit_id:'codex',window:'weekly',remaining_percent:72}],reset_credits:{available_count:0,credits:[]}}}],history:{buckets:[{attribution_state:'local_thread_counter_delta',model:'large-model',project:'Alpha',total_tokens:1000,end_at:new Date().toISOString()},{attribution_state:'local_thread_counter_delta',model:'small-model',project:'Beta',total_tokens:250,end_at:new Date().toISOString()}]}};
 const card=id=>fixture.cards.find(c=>c.id===id),streams=new Set(),unexpected=[],requests=[];
 let browser,nextGate=null,activeSnapshots=0,maxActiveSnapshots=0,snapshotReads=0,connections=0,startupGap=true,navigations=0;
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -30,7 +31,7 @@ const server=http.createServer(async(req,res)=>{
   return json(copy);
  }
  if(pathname==='/api/machines')return json({enabled:false,machines:[]});
- if(pathname==='/api/usage')return json({enabled:false,accounts:[],errors:[]});
+ if(pathname==='/api/usage')return json(usageFixture);
  if(pathname==='/api/events'){
   connections++;streams.add(res);req.on('close',()=>streams.delete(res));
   // An update between initial snapshot and subscribing must be recovered on open.
@@ -68,6 +69,11 @@ const server=http.createServer(async(req,res)=>{
  assert.ok(snapshotReads>=2,'SSE startup did not close the snapshot/subscription race');
  await expectGraph(['task:archive','task:delete','task:keep','task:private']);
  assert.equal(await page.locator('#nav-count').innerText(),'2');
+ await page.locator('#usage-panel:not([hidden])').waitFor();await page.locator('#usage-details>summary').click();
+ assert.deepEqual(await page.locator('.usage-bucket .usage-bar-fill').evaluateAll(rects=>rects.map(rect=>rect.getAttribute('width'))),['37.00','72.00'],'Quota bars lost their numeric widths');
+ const modelChart=page.locator('.usage-chart').filter({has:page.getByRole('heading',{name:'Nach Modell'})});
+ assert.deepEqual(await modelChart.locator('.usage-bar-fill').evaluateAll(rects=>rects.map(rect=>rect.getAttribute('width'))),['100.00','25.00'],'Model bars rendered as equal full-width fills');
+ assert.equal(await page.locator('#usage-panel meter,.usage-bar-track [style]').count(),0,'Usage bars still depend on native meters or inline widths');
 
  // Snapshot redraws preserve the spinner phase and highlight only changed prose.
  await navigate('kanban');const keepCard=page.locator('[data-card-id="task:keep"]');
@@ -161,5 +167,5 @@ const server=http.createServer(async(req,res)=>{
  assert.equal(await page.evaluate(()=>sessionStorage.getItem('draft:task:keep')),assetDraft);await openGraph('task:keep');assert.equal(await page.locator('#reply').inputValue(),assetDraft);await page.locator('#close-detail').click();
  await page.waitForTimeout(1250);assert.equal(navigations,2,'One asset version caused repeated document reloads');
  assert.deepEqual(unexpected,[],'Automatic updates issued a mutation or unrelated API request');assert.deepEqual(errors,[],'Browser JavaScript errors');
- console.log(JSON.stringify({passed:true,checks:['real SSE startup/reconnect resync','paragraph-only update highlight without spinner restart','serialized snapshots and stale version rejection','same-version new instance applies','focus/online/pageshow/visibility source resync','open detail source/replies update with draft and camera preserved','external archive/restore/delete closes detail and saves draft','list/graph/project/badges and scoped archive update','data updates without document reload or POST','automatic asset reload defers for open draft and preserves scope/status/search/project/camera'],connections,snapshotReads,maxActiveSnapshots,pageErrors:errors}));
+ console.log(JSON.stringify({passed:true,checks:['real SSE startup/reconnect resync','browser-independent SVG usage bar widths','paragraph-only update highlight without spinner restart','serialized snapshots and stale version rejection','same-version new instance applies','focus/online/pageshow/visibility source resync','open detail source/replies update with draft and camera preserved','external archive/restore/delete closes detail and saves draft','list/graph/project/badges and scoped archive update','data updates without document reload or POST','automatic asset reload defers for open draft and preserves scope/status/search/project/camera'],connections,snapshotReads,maxActiveSnapshots,pageErrors:errors}));
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{nextGate?.release();await browser?.close();for(const res of streams)res.end();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
