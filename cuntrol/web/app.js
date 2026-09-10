@@ -153,7 +153,7 @@ function applySnapshot(fresh){
  fresh.cards=canonicalProjectCards(fresh.cards);
  try{
  data=fresh;
- $('#workspace').hidden=false;window.machineTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error;$('#source-error').textContent=data.source_error||data.thread_error||'';
+ $('#workspace').hidden=false;window.machineTelemetry?.start();window.usageTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error;$('#source-error').textContent=data.source_error||data.thread_error||'';
  if(changed){
   if(resumeView){$('#search').value=resumeView.search||'';const option=document.createElement('option');option.value=resumeView.project||'';$('#project-filter').append(option);$('#project-filter').value=option.value;}
   const current=data.cards.find(c=>c.id===selected),removed=$('#detail').open&&(!current||Boolean(previous?.archived)!==Boolean(current.archived));
@@ -168,7 +168,7 @@ function applySnapshot(fresh){
   // Keep the last good data version eligible for the next render, including a
   // retry of the exact same snapshot after a transient rendering failure.
   data=previousData;selectedRevision=previousRevision;$('#workspace').hidden=wasHidden;
-  if(wasHidden)window.machineTelemetry?.stop();
+  if(wasHidden){window.machineTelemetry?.stop();window.usageTelemetry?.stop();}
   else try{render();const previousCard=data.cards.find(c=>c.id===selected);if($('#detail').open&&previousCard)renderDetail(previousCard);}catch{}
   throw error;
  }
@@ -184,7 +184,7 @@ function refresh(){
 }
 function connectionStatus(live,label){$('#connection').classList.toggle('live',live);$('#connection').title=label;$('#connection').setAttribute('aria-label',label);$('#connection-label').textContent=label;}
 function requireSession(error){
- sessionRequired=true;clearTimeout(recoveryTimer);recoveryTimer=null;stream?.close();stream=null;window.machineTelemetry?.stop();
+ sessionRequired=true;clearTimeout(recoveryTimer);recoveryTimer=null;stream?.close();stream=null;window.machineTelemetry?.stop();window.usageTelemetry?.stop();
  if($('#detail').open)closeDialog($('#detail'));
  $('#workspace').hidden=true;$('#login').hidden=false;$('#connection-recovery').hidden=true;
  connectionStatus(false,'Privater Zugang erforderlich');

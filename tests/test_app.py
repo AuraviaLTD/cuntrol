@@ -115,6 +115,18 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(sample,self.request('/api/machines')[1])
             tick.assert_not_called()
         self.assertEqual(version,self.app.version)
+
+    def test_usage_snapshot_is_private_read_only_and_separate_from_cards(self):
+        self.assertEqual(401,self.request('/api/usage')[0])
+        self.login()
+        self.assertEqual(403,self.request('/api/usage',headers={'Host':'evil.invalid'})[0])
+        version=self.app.version
+        sample=dict(enabled=True,state='ok',accounts=[dict(account_ref='Account A')])
+        with patch.object(self.app.usage,'snapshot',return_value=sample) as snapshot:
+            self.assertEqual(sample,self.request('/api/usage')[1])
+            self.assertEqual(sample,self.request('/api/usage')[1])
+            self.assertEqual(2,snapshot.call_count)
+        self.assertEqual(version,self.app.version)
     def test_source_change_before_action_is_rejected(self):
         self.login();c=self.app.store.snapshot()[0]
         changed=card();changed['outcome']='New version';self.file.write_text(json.dumps(changed))

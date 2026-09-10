@@ -25,9 +25,10 @@ from .runtime import RuntimeObserver, scope_runtime
 from .thread_lifecycle import ThreadLifecycle
 from .telemetry import MachineTelemetry
 from .cluster_metrics import collect_cluster
+from .usage import UsageSnapshot
 
 WEB = Path(__file__).resolve().parent / 'web'
-FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'style.css', 'manifest.webmanifest', 'sw.js')
+FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'style.css', 'manifest.webmanifest', 'sw.js')
 
 
 def reply_progress(reply, runtime):
@@ -96,6 +97,7 @@ class App:
         self._asset_candidate_at = None
         self.frontend_version = self.asset_digest()
         self.telemetry = MachineTelemetry(config.get('machines', {}), collect_cluster)
+        self.usage = UsageSnapshot(config.get('usage', {}))
         adapter = config.get('desktop', {})
         self.thread_lifecycle = ThreadLifecycle(adapter.get('state_db'), state / 'thread-lifecycle.json')
         self._owner_cards = self.store.snapshot()
@@ -463,7 +465,7 @@ def handler_for(app):
                 self.security_headers()
                 self.end_headers()
                 return
-            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
             if route in static:
                 name, mime = static[route]
@@ -481,6 +483,8 @@ def handler_for(app):
                 return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
             if route == '/api/machines':
                 return self.json(200, app.telemetry.snapshot())
+            if route == '/api/usage':
+                return self.json(200, app.usage.snapshot())
             if route.startswith('/api/attachments/'):
                 app.refresh()
                 with app.lock:

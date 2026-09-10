@@ -1,0 +1,68 @@
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from cuntrol.usage import UsageSnapshot
+
+
+class UsageSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'snapshot.json'
+        now = datetime.now(timezone.utc)
+        self.fixture = dict(schema_version=1, generated_at=now.isoformat(),
+            freshness=dict(state='fresh', observed_at=now.isoformat(), max_age_seconds=1800),
+            coverage=dict(accounts_expected=2, accounts_observed=1, profiles_configured=1,
+                          attribution='known_account_and_unknown_historical'),
+            policy=dict(mode='monitor-only', reserve_percent=20, reserve_state='not_enforced', actionable=False,
+                        active_account_ref='desktop-default', active_runtime='desktop-default'),
+            accounts=[dict(account_ref='desktop-default', identity_state='observed', secret='discard me',
+                provider_snapshot=dict(state='observed', observed_at=now.isoformat(),
+                    buckets=[dict(limit_id='codex', window='primary', remaining_percent=39,
+                                  window_minutes=10080, resets_at=(now+timedelta(days=7)).isoformat(), state='observed')],
+                    reset_credits=dict(available_count=2, state='observed', credits=[
+                        dict(expires_at=(now+timedelta(days=20)).isoformat(), status='available', id='opaque')
+                    ])), attribution=dict(state='known_account_only'))],
+            history=dict(available_ranges=['provider-daily-account-aggregate'], buckets=[dict(
+                start_at=(now-timedelta(days=1)).isoformat(), end_at=now.isoformat(), account_ref='desktop-default',
+                model=None, project=None, input_tokens=None, output_tokens=None, cached_input_tokens=None,
+                total_tokens=1234, event_count=None, attribution_state='provider_account_daily_aggregate')]),
+            telemetry=dict(events_state='account_daily_activity_only', known_account_events=0,
+                           unknown_historical_events=None, token_counts_state='provider_daily_aggregate_not_project_attributed',
+                           cost_state='unknown'), errors=[dict(scope='account-secondary', code='profile_not_observed', observed_at=now.isoformat())])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, value=None):
+        self.path.write_text(json.dumps(value or self.fixture))
+
+    def test_valid_snapshot_is_bounded_and_discards_identity_material(self):
+        self.write()
+        result = UsageSnapshot(dict(snapshot=str(self.path), interval_seconds=10)).snapshot()
+        self.assertEqual('ok', result['state'])
+        self.assertEqual(30, result['interval_seconds'])
+        self.assertEqual(2, result['coverage']['accounts_expected'])
+        self.assertEqual('desktop-default', result['policy']['active_account_ref'])
+        self.assertEqual(39, result['accounts'][0]['provider_snapshot']['buckets'][0]['remaining_percent'])
+        self.assertEqual(2, result['accounts'][0]['provider_snapshot']['reset_credits']['available_count'])
+        self.assertEqual('Unattributed', result['history']['buckets'][0]['model'])
+        self.assertNotIn('secret', json.dumps(result))
+        self.assertNotIn('opaque', json.dumps(result))
+
+    def test_missing_stale_invalid_and_symlink_snapshots_fail_closed(self):
+        reader = UsageSnapshot(dict(snapshot=str(self.path)))
+        self.assertEqual('unavailable', reader.snapshot()['state'])
+        self.fixture['freshness']['observed_at'] = (datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()
+        self.write();self.assertEqual('stale', reader.snapshot()['freshness']['state'])
+        self.path.write_text('{broken');self.assertEqual('unavailable', reader.snapshot()['state'])
+        target=Path(self.tmp.name)/'target.json';target.write_text(json.dumps(self.fixture));self.path.unlink();self.path.symlink_to(target)
+        self.assertEqual('unavailable', reader.snapshot()['state'])
+
+    def test_account_alias_cannot_be_an_email(self):
+        self.fixture['accounts'][0]['account_ref']='owner@example.test'
+        self.write()
+        self.assertEqual([],UsageSnapshot(dict(snapshot=str(self.path))).snapshot()['accounts'])
+

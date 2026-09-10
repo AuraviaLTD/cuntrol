@@ -29,6 +29,9 @@ execution/dispatch unconfirmed; it does not repeat an action or ambiguous send.
 
 Private state is excluded from the checkout. The application serves exactly
 registered static files and allowlisted API routes; it is not a filesystem server.
+The optional usage adapter reads one configured private schema-v1 snapshot and serves
+only sanitized, bounded fields through the authenticated read-only `/api/usage` route.
+Collection, account switching and reset-credit actions remain outside Cuntrol.
 The browser uses text escaping for source content; no Markdown/HTML from a
 record is executed. The owner session key persists privately across restarts; CSRF rotates on restart.
 Delete the private session-key file and restart to revoke existing browser sessions.

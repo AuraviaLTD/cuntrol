@@ -259,6 +259,29 @@ are cached independently of card revisions and served only by authenticated
 `GET /api/machines`. The UI polls every 15 seconds while visible; cluster reads run
 at most every 30 seconds. Browser timeouts and stale source timestamps stay visible.
 
+## Private Codex usage
+
+Cuntrol can read one sanitized, atomically replaced snapshot produced by a separate
+usage watchdog. It does not collect account data, switch accounts, consume reset
+credits or run another background collector. Configure the private deployment only:
+
+```json
+{
+  "usage": {
+    "snapshot": "/private/usage-watchdog/v1/snapshot.json",
+    "interval_seconds": 30
+  }
+}
+```
+
+The schema-v1 snapshot exposes aliases, per-bucket remaining percentages and reset
+times, reset-credit counts/expiry, freshness, account coverage, policy state and
+bounded token-history buckets. `GET /api/usage` requires the normal private Cuntrol
+session. Unknown and missing measurements remain unknown rather than becoming zero.
+The dashboard derives 24-hour, 7-day and 30-day model/project comparisons only from
+recorded token counts. Provider quota percentages remain authoritative for allowance;
+token history does not claim exact subscription cost or quota share.
+
 ## Scope and status filters
 
 A compact control strip combines Projects/Private with clickable counts for
