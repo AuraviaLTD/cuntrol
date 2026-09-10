@@ -203,8 +203,15 @@ async function testActionResults(page,snapshot){
   await page.locator('#workspace').waitFor({state:'visible'});
   if(new URL(page.url()).hostname!=='127.0.0.1')throw Error('Localhost did not reuse canonical login');
   if(await packaging().count())throw Error('Answered state lost after reload');
-  // Simulate uncertain delivery and a newer source revision, without dispatching anything.
+  // A durably queued answer needs no second user decision while Cuntrol retries it.
   const snapshot=await page.evaluate(async()=>await(await fetch('/api/snapshot')).json());
+  const queued=JSON.parse(JSON.stringify(snapshot));queued.version+=50;
+  queued.cards.find(c=>c.id===saved.id).replies[0].state='queued';
+  await page.route('**/api/snapshot',route=>route.fulfill({json:queued}));
+  await page.reload();await page.locator('#workspace').waitFor({state:'visible'});
+  if(await packaging().count())throw Error('Queued answer still asks the user for the same decision');
+  await page.unroute('**/api/snapshot');
+  // Simulate uncertain delivery and a newer source revision, without dispatching anything.
   const uncertain=JSON.parse(JSON.stringify(snapshot));uncertain.version+=100;
   uncertain.cards.find(c=>c.id===saved.id).replies[0].state='unknown';
   await page.route('**/api/snapshot',route=>route.fulfill({json:uncertain}));

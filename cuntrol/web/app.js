@@ -77,11 +77,14 @@ function urgencyBadge(c){if(!isOpen(c)||!['urgent','critical'].includes(c.urgenc
 function deadline(c){if(!c.due_at)return '';const due=new Date(c.due_at);if(Number.isNaN(due.getTime()))return '';const overdue=isOpen(c)&&due.getTime()<Date.now();return `<p class="deadline ${overdue?'overdue':''}">${overdue?'Frist überschritten':'Frist'}: <time datetime="${esc(c.due_at)}" data-deadline title="${esc(due.toLocaleString('de-DE',{dateStyle:'full',timeStyle:'long'}))}">${esc(due.toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'}))}</time></p>`;}
 function urgencyRank(c){return isDueCritical(c)?3:isOpen(c)&&c.urgency==='critical'?2:isOpen(c)&&c.urgency==='urgent'?1:0;}
 let lastLocalDay=localDay();
-function isAnswered(c){const latest=(c.replies||[]).find(r=>r.revision===c.revision);return latest?.state==='delivered'||(data.demo&&latest?.state==='demo');}
+function currentReply(c){return (c.replies||[]).find(r=>r.revision===c.revision);}
+function isAnswered(c){const latest=currentReply(c);return latest?.state==='delivered'||(data.demo&&latest?.state==='demo');}
+function answerIsPending(c){return ['sending','queued'].includes(currentReply(c)?.state);}
+function answerWasSubmitted(c){return ['sending','queued','unknown','delivered'].includes(currentReply(c)?.state)||(data.demo&&currentReply(c)?.state==='demo');}
 function attentionCards(cards){
  const items=cards.filter(c=>(isOpen(c)||hasRuntimeRequest(c))&&isAttention(c)).sort((a,b)=>urgencyRank(b)-urgencyRank(a)),tasks=items.filter(c=>c.kind!=='Project'),keys=new Set();
  return items.filter(c=>{
-  if(isAnswered(c)&&!isDueCritical(c)&&!hasRuntimeRequest(c))return false;
+  if((isAnswered(c)||answerIsPending(c))&&!isDueCritical(c)&&!hasRuntimeRequest(c))return false;
   if(c.kind==='Project'&&tasks.some(t=>(t.visibility==='private')===(c.visibility==='private')&&((t.thread_id===c.thread_id&&t.project===c.project)||(c.attention_group&&t.attention_group===c.attention_group))&&(!isDueCritical(c)||isDueCritical(t))))return false;
   const key=(c.visibility==='private'?'private:':'team:')+(hasRuntimeRequest(c)&&c.thread_id?'codex:'+c.thread_id:c.attention_group||c.id);if(keys.has(key))return false;keys.add(key);return true;
  });
@@ -317,7 +320,7 @@ async function runDirectAction(id,action){
  finally{actionRequests.delete(key);updateActionButtons();}
 }
 function cardChoices(c){
- if(!isOpen(c)||ownerUnavailable(c)||hasRuntimeRequest(c)||isAnswered(c)||!(c.thread_id||data.demo)||!c.choices?.length)return '';
+ if(!isOpen(c)||ownerUnavailable(c)||hasRuntimeRequest(c)||answerWasSubmitted(c)||!(c.thread_id||data.demo)||!c.choices?.length)return '';
  const choices=orderedChoices(c.choices).map(choice=>choiceButton(choice,`title="Diese Antwort sofort senden" ${sending?'disabled':''} data-id="${esc(c.id)}"`,'card-choice'));
  return `<div class="choices choice-row card-choices" aria-label="Antwortvorschläge">${choices.slice(0,3).join('')}${choices.length>3?`<details><summary>Weitere ${choices.length-3} Antworten</summary><div class="choices choice-row">${choices.slice(3).join('')}</div></details>`:''}</div>`;
 }
@@ -432,8 +435,8 @@ async function sendCodexRequest(form,decision=null){
 }
 function archiveButton(c){if(ownerUnavailable(c))return '<span class="hint">Aufgabe in Codex archiviert</span>';const label=c.archived?'Wiederherstellen':'Archivieren';return `<button type="button" class="quiet card-archive" data-card-archive="${esc(c.id)}" data-archived="${!c.archived}" title="${label}" aria-label="${esc(c.title)}: ${label}" ${archiving.has(c.id)?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3Z"/><path d="${c.archived?'m9 15 3-3 3 3M12 12v6':'M9 13h6'}"/></svg></button>`;}
 function card(c){
- const answered=isAnswered(c),needs=(isAttention(c)&&!answered)||hasRuntimeRequest(c);
- const badge=isWorking(c)?'In Arbeit':codexRuntime(c)?labels[c.status]||c.status:answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.unread?'Neu':labels[c.status];
+ const answered=isAnswered(c),pending=answerIsPending(c),needs=(isAttention(c)&&!answered&&!pending)||hasRuntimeRequest(c);
+ const badge=isWorking(c)?'In Arbeit':pending?'Wartet auf Zustellung':codexRuntime(c)?labels[c.status]||c.status:answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.unread?'Neu':labels[c.status];
  return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''}" data-card-id="${esc(c.id)}">${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${cardText(c)}${mailPreview(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${sourceLink(c,true)}${archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
 }
 function empty(title,text){return `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;}
