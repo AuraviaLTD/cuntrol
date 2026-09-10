@@ -6,12 +6,15 @@ import os
 import re
 import selectors
 import ssl
+import stat
 import subprocess
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from ipaddress import ip_address
+from pathlib import Path
 from urllib.parse import quote
 
 from .telemetry import empty_machine, finite
@@ -25,7 +28,8 @@ _RETRY_AFTER = {}
 _NODE = re.compile(r'[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*\Z')
 _KUBECTL = '/usr/local/bin/kubectl'
 _RBW = '/usr/bin/rbw'
-_MISSING = 'Takt, CPU-Temperatur und Host-Load werden von dieser Clusterquelle nicht bereitgestellt.'
+_MISSING = 'Takt und CPU-Temperatur werden von dieser Clusterquelle nicht bereitgestellt.'
+_MISSING_WITH_LOAD = 'Takt, CPU-Temperatur und Host-Load sind gerade nicht verfügbar.'
 
 
 class ClusterUnavailable(Exception):
@@ -76,6 +80,65 @@ def _memory_file(data):
         raise
 
 
+def _private_file(path, limit=128 * 1024):
+    try:
+        file = Path(path)
+        if not file.is_absolute():
+            raise ValueError('relative_path')
+        fd = os.open(file, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size <= 0 or info.st_size > limit:
+                raise ValueError('unsafe_file')
+            chunks = []
+            remaining = limit + 1
+            while remaining:
+                chunk = os.read(fd, remaining)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            data = b''.join(chunks)
+            if len(data) != info.st_size:
+                raise ValueError('changed_file')
+            return data, (str(file), info.st_mtime_ns, info.st_size)
+        finally:
+            os.close(fd)
+    except (OSError, ValueError):
+        raise ClusterUnavailable('Bestehender Cluster-Zugang ist nicht verfügbar.') from None
+
+
+def _selected_kubeconfig(blob, server_override=None):
+    fd = _memory_file(blob)
+    try:
+        document = json.loads(_run([_KUBECTL, '--kubeconfig', f'/proc/self/fd/{fd}',
+                                    'config', 'view', '--raw', '--minify', '-o', 'json'],
+                                   timeout=3, limit=256 * 1024, pass_fds=(fd,)))
+    finally:
+        os.close(fd)
+    clusters, users, contexts = (document.get(key, []) for key in ('clusters', 'users', 'contexts'))
+    if len(clusters) != 1 or len(users) != 1 or len(contexts) != 1:
+        raise ValueError('ambiguous_config')
+    cluster, user = clusters[0]['cluster'], users[0]['user']
+    if set(user) != {'client-certificate-data', 'client-key-data'}:
+        raise ValueError('unsupported_auth')
+    if set(cluster) - {'server', 'certificate-authority-data', 'tls-server-name'}:
+        raise ValueError('unsupported_transport')
+    from urllib.parse import urlsplit
+    server = urlsplit(server_override or cluster['server'])
+    if server.scheme != 'https' or not server.hostname or server.username or server.password or server.query or server.fragment:
+        raise ValueError('invalid_server')
+    cluster['server'] = server_override or cluster['server']
+    for encoded in (cluster['certificate-authority-data'], user['client-key-data']):
+        if not base64.b64decode(encoded, validate=True):
+            raise ValueError('empty_auth_material')
+    expiry = _certificate_expiry(user['client-certificate-data'])
+    selected = dict(apiVersion='v1', kind='Config', clusters=[dict(name='cluster', cluster=cluster)],
+                    users=[dict(name='reader', user=user)], contexts=[dict(name='current',
+                    context=dict(cluster='cluster', user='reader'))], **{'current-context': 'current'})
+    return json.dumps(selected).encode(), expiry
+
+
 def _certificate_expiry(encoded):
     fd = _memory_file(base64.b64decode(encoded, validate=True))
     try:
@@ -108,41 +171,54 @@ def _credential(record):
         blob = base64.b64decode(json.loads(raw)['data']['password'], validate=True)
         if not blob or len(blob) > 128 * 1024:
             raise ValueError('credential_size')
-        fd = _memory_file(blob)
-        try:
-            # This command only parses config; it never invokes an auth provider.
-            document = json.loads(_run([_KUBECTL, '--kubeconfig', f'/proc/self/fd/{fd}',
-                                        'config', 'view', '--raw', '--minify', '-o', 'json'],
-                                       timeout=3, limit=256 * 1024, pass_fds=(fd,)))
-        finally:
-            os.close(fd)
-        clusters, users, contexts = (document.get(key, []) for key in ('clusters', 'users', 'contexts'))
-        if len(clusters) != 1 or len(users) != 1 or len(contexts) != 1:
-            raise ValueError('ambiguous_config')
-        cluster, user = clusters[0]['cluster'], users[0]['user']
-        if set(user) != {'client-certificate-data', 'client-key-data'}:
-            raise ValueError('unsupported_auth')
-        if set(cluster) - {'server', 'certificate-authority-data', 'tls-server-name'}:
-            raise ValueError('unsupported_transport')
-        from urllib.parse import urlsplit
-        server = urlsplit(cluster['server'])
-        if server.scheme != 'https' or not server.hostname or server.username or server.password or server.query or server.fragment:
-            raise ValueError('invalid_server')
-        for encoded in (cluster['certificate-authority-data'], user['client-key-data']):
-            if not base64.b64decode(encoded, validate=True):
-                raise ValueError('empty_auth_material')
-        expiry = _certificate_expiry(user['client-certificate-data'])
-        # Keep only the selected embedded identity; no file, proxy or exec references survive.
-        selected = dict(apiVersion='v1', kind='Config', clusters=[dict(name='cluster', cluster=cluster)],
-                        users=[dict(name='reader', user=user)], contexts=[dict(name='current',
-                        context=dict(cluster='cluster', user='reader'))], **{'current-context': 'current'})
-        config = json.dumps(selected).encode()
+        config, expiry = _selected_kubeconfig(blob)
     except Exception:
         raise ClusterUnavailable('Bestehender Cluster-Zugang ist nicht verfügbar.') from None
     if len(_CLIENTS) >= 4:
         _CLIENTS.pop(next(iter(_CLIENTS)))
     _CLIENTS[record] = (config, expiry)
     return config
+
+
+def _file_credential(path, server_override=None):
+    blob, identity = _private_file(path)
+    key = ('file', identity, server_override)
+    cached = _CLIENTS.get(key)
+    if cached and cached[1] > time.time():
+        return cached[0]
+    try:
+        config, expiry = _selected_kubeconfig(blob, server_override)
+    except Exception:
+        raise ClusterUnavailable('Bestehender Cluster-Zugang ist nicht verfügbar.') from None
+    if len(_CLIENTS) >= 4:
+        _CLIENTS.pop(next(iter(_CLIENTS)))
+    _CLIENTS[key] = (config, expiry)
+    return config
+
+
+def _talos_load(cluster, node):
+    talos = cluster.get('talos') or {}
+    if not talos:
+        return None
+    try:
+        executable = Path(talos['executable'])
+        info = executable.stat()
+        if not executable.is_absolute() or not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022 or not os.access(executable, os.X_OK):
+            raise ValueError('unsafe_executable')
+        config, _ = _private_file(talos['config_path'])
+        endpoint = str(ip_address(talos['endpoint']))
+        addresses = {item.get('type'): item.get('address') for item in node.get('status', {}).get('addresses', [])}
+        target = str(ip_address(addresses['InternalIP']))
+        fd = _memory_file(config)
+        try:
+            raw = _run([str(executable), '--talosconfig', f'/proc/self/fd/{fd}', '-e', endpoint,
+                        '-n', target, 'read', '/proc/loadavg'], timeout=3, limit=1024, pass_fds=(fd,))
+        finally:
+            os.close(fd)
+        values = [finite(value) for value in raw.decode().split()[:3]]
+        return values if len(values) == 3 and all(value is not None for value in values) else None
+    except Exception:
+        return None
 
 
 def _get(fd, path):
@@ -275,7 +351,10 @@ def collect_cluster(config):
     if not cluster:
         return []
     try:
-        record = str(uuid.UUID(cluster['rbw_record_id']))
+        record = str(uuid.UUID(cluster['rbw_record_id'])) if cluster.get('rbw_record_id') else None
+        kubeconfig_path = cluster.get('kubeconfig_path') if not record else None
+        if not record and not isinstance(kubeconfig_path, str):
+            raise ValueError('credential_source')
         nodes = config.get('nodes', [])
         if not isinstance(nodes, list) or not 0 <= len(nodes) <= 16:
             raise ValueError('node_count')
@@ -285,7 +364,7 @@ def collect_cluster(config):
         if len({n['id'] for n in nodes}) != len(nodes):
             raise ValueError('duplicate_nodes')
         interval = max(30, min(300, int(cluster.get('refresh_seconds', 30))))
-        key = (record, tuple((n['id'], n.get('name')) for n in nodes))
+        key = (record or kubeconfig_path, cluster.get('server'), tuple((n['id'], n.get('name')) for n in nodes))
     except (KeyError, ValueError, TypeError):
         raise ClusterUnavailable('Cluster-Messkonfiguration ist ungültig.') from None
     with _LOCK:
@@ -298,7 +377,8 @@ def collect_cluster(config):
         if len(_RETRY_AFTER) >= 4:
             _RETRY_AFTER.pop(next(iter(_RETRY_AFTER)))
         _RETRY_AFTER[key] = time.monotonic() + interval
-        fd = _memory_file(_credential(record))
+        credential = _credential(record) if record else _file_credential(kubeconfig_path, cluster.get('server'))
+        fd = _memory_file(credential)
         try:
             inventory = _get(fd, '/api/v1/nodes')
             if cluster.get('discover_nodes') is True:
@@ -313,10 +393,13 @@ def collect_cluster(config):
                 try:
                     summary = _get(fd, '/api/v1/nodes/' + node_id + '/proxy/stats/summary')
                     row = _row(by_name[node_id], summary, configured)
-                    _LAST_GOOD[(record, node_id)] = copy.deepcopy(row)
+                    row['load'] = _talos_load(cluster, by_name[node_id])
+                    if row['load'] is None:
+                        row['unavailable_reason'] = _MISSING_WITH_LOAD
+                    _LAST_GOOD[(record or kubeconfig_path, node_id)] = copy.deepcopy(row)
                     return row
                 except Exception:
-                    row = copy.deepcopy(_LAST_GOOD.get((record, node_id)))
+                    row = copy.deepcopy(_LAST_GOOD.get((record or kubeconfig_path, node_id)))
                     if not row:
                         row = empty_machine(node_id, configured.get('name') or node_id, 'cluster')
                         row['cpu_percent'] = None
@@ -325,7 +408,14 @@ def collect_cluster(config):
                     return row
             with ThreadPoolExecutor(max_workers=4) as pool:
                 rows = list(pool.map(sample, nodes))
-            result = dict(machines=rows, cluster=_overview(fd, inventory, [row['id'] for row in rows])) if cluster.get('overview') is True else rows
+            if cluster.get('overview') is True:
+                overview = _overview(fd, inventory, [row['id'] for row in rows])
+                names = {row['id']: row['name'] for row in rows}
+                for node in overview['nodes']:
+                    node['name'] = names.get(node['id'], node['name'])
+                result = dict(machines=rows, cluster=overview)
+            else:
+                result = rows
         finally:
             os.close(fd)
         if len(_SAMPLES) >= 4:

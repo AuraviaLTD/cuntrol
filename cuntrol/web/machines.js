@@ -35,10 +35,25 @@
   const stamp=validTime?`<time datetime="${observed.toISOString()}" title="${escape(observed.toLocaleString('de-DE',{dateStyle:'full',timeStyle:'long'}))}">${observed.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</time>`:'<span title="Noch kein Messzeitpunkt verfügbar">—</span>';
   return `<tr data-machine-id="${escape(machine.id)}" data-machine-state="${state}"><th scope="row"><span class="machine-name" title="${escape(machine.name)}">${escape(machine.name)}</span><span class="machine-meta"><span class="machine-role">${machine.role==='local'?'Lokal':'Cluster'}</span><span class="machine-state" title="${escape(machine.unavailable_reason||statuses[state])}">${statuses[state]}</span>${stamp}</span></th><td data-measure="cpu">${frequency(machine,state)}</td><td data-measure="temperature">${known(machine.temperature_c)?`${number(machine.temperature_c,1)} °C`:unavailable('CPU-Temperatur')}</td><td data-measure="load">${load(machine)}</td><td data-measure="memory">${usage(machine.memory,'RAM')}</td><td data-measure="swap">${usage(machine.swap,'Swap')}</td></tr>`;
  }
- function clusterOverview(cluster){
+ function clusterMetric(label,value,detail,percent=null){
+  const measured=known(percent),bounded=measured?Math.min(100,percent):0;
+  return `<div class="cluster-metric"><span>${escape(label)}</span><strong>${value}</strong>${detail?`<small>${escape(detail)}</small>`:''}${measured?`<meter min="0" max="100" value="${bounded}" aria-label="${escape(label)}: ${number(percent,1)} Prozent" title="${number(percent,1)} %"></meter>`:''}</div>`;
+ }
+ function nodeMetrics(machine){
+  if(!machine)return '<p class="cluster-metrics-missing">Noch keine Auslastungsmessung.</p>';
+  const cpu=known(machine.cpu_percent)?clusterMetric('CPU',`${number(machine.cpu_percent,1)} %`,Number.isInteger(machine.cpu_cores)?`${machine.cpu_cores} Kerne`:null,machine.cpu_percent):clusterMetric('CPU',unavailable('CPU-Auslastung'),'');
+  const memory=machine.memory,hasMemory=known(memory?.used_bytes)&&known(memory?.total_bytes)&&memory.total_bytes>0;
+  const ram=hasMemory?clusterMetric('RAM',`${number(memory.used_bytes/1073741824)} / ${number(memory.total_bytes/1073741824)} GiB`,`${number(memory.used_bytes/memory.total_bytes*100,1)} % belegt`,memory.used_bytes/memory.total_bytes*100):clusterMetric('RAM',unavailable('RAM'),'');
+  const hasLoad=Array.isArray(machine.load)&&machine.load.length===3&&machine.load.every(known);
+  const load=hasLoad?clusterMetric('Last 1 / 5 / 15',machine.load.map(value=>number(value)).join(' / '),Number.isInteger(machine.cpu_cores)?`${machine.cpu_cores} Kerne`:null):clusterMetric('Last 1 / 5 / 15',unavailable('Systemlast'),'');
+  const swap=known(machine.swap?.total_bytes)&&machine.swap.total_bytes===0?clusterMetric('Swap','Aus','Kein Swap eingerichtet'):known(machine.swap?.used_bytes)&&known(machine.swap?.total_bytes)&&machine.swap.total_bytes>0?clusterMetric('Swap',`${number(machine.swap.used_bytes/1073741824)} / ${number(machine.swap.total_bytes/1073741824)} GiB`,`${number(machine.swap.used_bytes/machine.swap.total_bytes*100,1)} % belegt`,machine.swap.used_bytes/machine.swap.total_bytes*100):clusterMetric('Swap',unavailable('Swap'),'');
+  return `<div class="cluster-metrics">${cpu}${ram}${load}${swap}</div>`;
+ }
+ function clusterOverview(cluster,machines){
   if(!cluster||!Array.isArray(cluster.nodes)){clusterPanel.hidden=true;clusterBody.replaceChildren();return;}
   const check=(label,ok)=>`<span class="cluster-check ${ok===true?'ok':ok===false?'bad':'unknown'}">${ok===true?'✓':ok===false?'!':'—'} ${escape(label)}</span>`;
-  const nodes=cluster.nodes.map(node=>`<article class="cluster-node"><h3>${escape(node.name)}</h3><p>${escape(node.id)}</p><div class="cluster-checks">${check('Ready',node.ready)}${check('Disk',node.disk_pressure===false)}${check('Memory',node.memory_pressure===false)}${check('PID',node.pid_pressure===false)}${check('Schedulable',node.schedulable)}</div></article>`).join('');
+  const machineById=new Map(machines.map(machine=>[machine.id,machine]));
+  const nodes=cluster.nodes.map(node=>`<article class="cluster-node" data-cluster-node="${escape(node.id)}"><div class="cluster-node-heading"><div><h3>${escape(node.name)}</h3><p>${escape(node.id)}</p></div><span class="machine-state">${escape(statuses[machineById.get(node.id)?.state]||'Nicht erreichbar')}</span></div>${nodeMetrics(machineById.get(node.id))}<div class="cluster-checks">${check('Ready',node.ready)}${check('Disk',node.disk_pressure===false)}${check('Memory',node.memory_pressure===false)}${check('PID',node.pid_pressure===false)}${check('Schedulable',node.schedulable)}</div></article>`).join('');
   const workloads=['ok','partial'].includes(cluster.workload_state)?cluster.workloads.map(item=>`<tr><td>${escape(item.node_name)}</td><td>${escape(item.namespace)}</td><td>${escape(item.pod)}</td><td>${escape(item.container)}</td><td>${item.ready?'✓':'!'}</td><td>${item.restarts}</td></tr>`).join('')||'<tr><td colspan="6">Keine laufenden Container.</td></tr>': '<tr><td colspan="6">Containerliste ist mit dem vorhandenen Cluster-Lesezugang nicht verfügbar.</td></tr>';
   const workloadNote=cluster.workload_state==='partial'?'<p class="cluster-workload-note">Die Liste ist aus Performancegründen gekürzt.</p>':'';
   clusterBody.innerHTML=`<div class="cluster-nodes">${nodes}</div><div class="cluster-workloads"><h3>Laufende Container</h3>${workloadNote}<div class="machine-scroll" tabindex="0"><table><thead><tr><th>Knoten</th><th>Namespace</th><th>Pod</th><th>Container</th><th>Ready</th><th>Restarts</th></tr></thead><tbody>${workloads}</tbody></table></div></div>`;
@@ -49,7 +64,7 @@
   const machines=Array.isArray(payload?.machines)?payload.machines:[];
   const sorted=machines.map((machine,index)=>({machine,index})).sort((a,b)=>Number(a.machine.role!=='local')-Number(b.machine.role!=='local')||a.index-b.index);
   rows.innerHTML=sorted.map(({machine})=>row(machine,offline)).join('')||`<tr><td colspan="6" class="machine-empty">${offline?'Messwerte derzeit nicht erreichbar.':'Keine Maschinen konfiguriert.'}</td></tr>`;
-  clusterOverview(offline?null:payload?.cluster);
+  clusterOverview(offline?null:payload?.cluster,machines);
   sync.textContent=offline?'Verbindung unterbrochen · letzte Messung':`Alle ${number(interval/1000,0)} Sekunden`;
   panel.hidden=false;
  }

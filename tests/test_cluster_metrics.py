@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from datetime import datetime, timezone
@@ -226,3 +227,35 @@ class ClusterMetricsTests(unittest.TestCase):
             metrics._run([sys.executable, '-c', 'print("x" * 200)'], timeout=3, limit=64)
         with self.assertRaises(metrics.ClusterUnavailable):
             metrics._run([sys.executable, '-c', 'import time; time.sleep(2)'], timeout=.05)
+
+    def test_private_kubeconfig_file_is_cached_by_file_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = os.path.join(temp, 'kubeconfig')
+            with open(path, 'wb') as file:
+                file.write(b'synthetic kubeconfig')
+            os.chmod(path, 0o600)
+            with patch.object(metrics, '_selected_kubeconfig', return_value=(b'{}', time.time() + 3600)) as selected:
+                self.assertEqual(b'{}', metrics._file_credential(path, 'https://cluster.example:6443'))
+                self.assertEqual(b'{}', metrics._file_credential(path, 'https://cluster.example:6443'))
+            selected.assert_called_once_with(b'synthetic kubeconfig', 'https://cluster.example:6443')
+            os.chmod(path, 0o644)
+            with self.assertRaises(metrics.ClusterUnavailable):
+                metrics._file_credential(path)
+
+    def test_talos_load_reads_real_load_average_without_persisting_credentials(self):
+        with tempfile.TemporaryDirectory() as temp:
+            executable = os.path.join(temp, 'talosctl')
+            config = os.path.join(temp, 'talosconfig')
+            for path, mode, content in ((executable, 0o700, b'fixture executable'), (config, 0o600, b'fixture credential')):
+                with open(path, 'wb') as file:
+                    file.write(content)
+                os.chmod(path, mode)
+            cluster = {'talos': {'executable': executable, 'config_path': config, 'endpoint': '203.0.113.10'}}
+            node = {'status': {'addresses': [{'type': 'InternalIP', 'address': '10.0.0.3'}]}}
+            with patch.object(metrics, '_run', return_value=b'1.25 0.50 0.10 2/300 42\n') as run:
+                self.assertEqual([1.25, 0.5, 0.1], metrics._talos_load(cluster, node))
+            command = run.call_args.args[0]
+            self.assertEqual([executable, '--talosconfig'], command[:2])
+            self.assertIn('/proc/self/fd/', command[2])
+            self.assertEqual(['/proc/loadavg'], command[-1:])
+            self.assertNotIn(b'fixture credential', json.dumps(command).encode())

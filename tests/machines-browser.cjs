@@ -19,7 +19,7 @@ let browser;
  const partial={id:'partial',name:'Cluster 1',role:'cluster',state:'partial',observed_at:observed,cpu_mhz:2300,cpu_mhz_kind:'reported',cpu_cores:4,cpu_percent:26.5,temperature_c:null,load:null,memory:{used_bytes:10*gib,total_bytes:16*gib},swap:{used_bytes:gib,total_bytes:4*gib},unavailable_reason:'Virtuelle Maschine ohne Temperatursensor und Lastdurchschnitt'};
  const local={id:'nuc',name:'NUC',role:'local',state:'ok',observed_at:observed,cpu_mhz:2450,cpu_mhz_kind:'current',cpu_cores:8,temperature_c:56.25,load:[1.25,0.5,0],memory:{used_bytes:8*gib,total_bytes:32*gib},swap:{used_bytes:0,total_bytes:0},unavailable_reason:null};
  const stale={id:'stale',name:'Cluster 2',role:'cluster',state:'stale',observed_at:observed,cpu_mhz:850,cpu_cores:2,temperature_c:41,load:[4,3,2],memory:null,swap:null,unavailable_reason:'Messung veraltet'};
- const fixture={enabled:true,interval_seconds:15,machines:[unavailable,partial,local,stale]};
+ const fixture={enabled:true,interval_seconds:15,machines:[unavailable,partial,local,stale],cluster:{nodes:[{id:'partial',name:'Talos · Control plane',ready:true,disk_pressure:false,memory_pressure:false,pid_pressure:false,schedulable:true},{id:'stale',name:'Talos · Worker',ready:true,disk_pressure:false,memory_pressure:false,pid_pressure:false,schedulable:true}],workload_state:'ok',workloads:[]}};
  let reads=0,mode='ok';
  await page.route('**/api/machines',route=>{reads++;if(mode==='hanging')return;if(mode==='offline')return route.abort('failed');if(mode==='unauthorized')return route.fulfill({status:401,json:{error:'Authentication required'}});return route.fulfill({json:fixture});});
  await page.goto(`http://127.0.0.1:${port}/`);
@@ -50,6 +50,19 @@ let browser;
  await expectText(row('partial').locator('[data-measure="load"]'),'26,5 % CPU');
  if(await row('partial').locator('[data-measure="load"] .machine-missing').innerText()!=='—')throw Error('CPU utilization masquerades as a load average');
  await expectText(row('partial').locator('[data-measure="swap"]'),'1,00 / 4,00 GiB');
+ await page.locator('#cluster-overview summary').click();
+ const clusterNode=id=>page.locator(`[data-cluster-node="${id}"]`);
+ await expectText(clusterNode('partial'),'26,5 %');
+ await expectText(clusterNode('partial'),'10,00 / 16,00 GiB');
+ await expectText(clusterNode('partial'),'1,00 / 4,00 GiB');
+ await expectText(clusterNode('stale'),'4,00 / 3,00 / 2,00');
+ if(await clusterNode('partial').locator('.cluster-metric meter').count()!==3)throw Error('Expanded cluster node lacks CPU, RAM or swap utilization bars');
+ if(await clusterNode('partial').locator('.cluster-check').count()!==5)throw Error('Expanded utilization replaced node health checks');
+ if(process.env.CUNTROL_FOCUSED_CLUSTER==='1'){
+  if(errors.length)throw Error(errors.join('; '));
+  console.log(JSON.stringify({passed:true,checks:['expanded node CPU, RAM, swap and 1/5/15 load','health checks retained'],pageErrors:errors}));
+  return;
+ }
  await expectText(row('stale').locator('[data-measure="cpu"]'),'850 MHz');
  if(await row('stale').getAttribute('data-machine-state')!=='stale')throw Error('Stale measurement lacks its visible status');
  for(const measure of ['cpu','temperature','load','memory','swap']){
@@ -95,11 +108,12 @@ let browser;
  if(backgrounds[0]===backgrounds[1])throw Error('Machine panel ignores the selected theme');
  await page.setViewportSize({width:375,height:812});
  if(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth))throw Error('Machine table overflows the mobile page');
- const mobile=await page.locator('.machine-scroll').evaluate(scroll=>({scrolls:scroll.scrollWidth>scroll.clientWidth,heights:[...scroll.querySelectorAll('tbody tr')].map(row=>row.getBoundingClientRect().height)}));
+ const machineScroll=page.locator('#machine-telemetry > .machine-scroll');
+ const mobile=await machineScroll.evaluate(scroll=>({scrolls:scroll.scrollWidth>scroll.clientWidth,heights:[...scroll.querySelectorAll('tbody tr')].map(row=>row.getBoundingClientRect().height)}));
  if(!mobile.scrolls||mobile.heights.some(height=>height>80)||await page.locator('#machine-rows tr').count()!==4)throw Error('Mobile machines became tall stacked cards');
- await page.locator('.machine-scroll').evaluate(scroll=>{scroll.scrollLeft=scroll.scrollWidth;});
- if(!await page.locator('.machine-scroll').evaluate(scroll=>scroll.scrollLeft>0))throw Error('Machine table cannot scroll independently');
- if(!await row('nuc').locator('th').evaluate(th=>Math.abs(th.getBoundingClientRect().left-document.querySelector('.machine-scroll').getBoundingClientRect().left)<2))throw Error('Machine name disappears while reading right-hand metrics on mobile');
+ await machineScroll.evaluate(scroll=>{scroll.scrollLeft=scroll.scrollWidth;});
+ if(!await machineScroll.evaluate(scroll=>scroll.scrollLeft>0))throw Error('Machine table cannot scroll independently');
+ if(!await row('nuc').locator('th').evaluate(th=>Math.abs(th.getBoundingClientRect().left-document.querySelector('#machine-telemetry > .machine-scroll').getBoundingClientRect().left)<2))throw Error('Machine name disappears while reading right-hand metrics on mobile');
  await page.screenshot({path:path.join(root,'output/machines-mobile.png'),fullPage:true});
 
  local.observed_at=new Date(Date.now()-120000).toISOString();await page.evaluate(()=>machineTelemetry.refresh());

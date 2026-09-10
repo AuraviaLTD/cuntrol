@@ -252,10 +252,17 @@ CLI and use isolated display, D-Bus and TTY settings so background acquisition c
 use the configured desktop pinentry; interaction-required access remains unavailable.
 Secrets, endpoints and raw errors never enter the HTTP response.
 
+As an alternative to `rbw_record_id`, `kubeconfig_path` may point to an existing
+owner-only mode-0600 kubeconfig; an optional HTTPS `server` overrides an unreachable
+private API address after the same certificate/key validation. A `talos` block with
+an owner-only `config_path`, trusted `executable` and IP `endpoint` adds the real
+host 1/5/15-minute load from `/proc/loadavg`. Talos credentials are copied through
+an anonymous in-memory file for each bounded read and are never returned to the UI.
+
 This source supplies CPU utilization, RAM working set/total capacity and measured
 swap usage/capacity. CPU percentage is labelled separately from 1/5/15-minute load.
 Hardware clock, temperature and host load stay unavailable when not exposed by the
-source; they are never inferred from VM size or application metrics. Measurements
+configured sources; they are never inferred from VM size or application metrics. Measurements
 are cached independently of card revisions and served only by authenticated
 `GET /api/machines`. The UI polls every 15 seconds while visible; cluster reads run
 at most every 30 seconds. Browser timeouts and stale source timestamps stay visible.
