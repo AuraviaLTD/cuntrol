@@ -68,6 +68,9 @@ def _account(raw):
                if isinstance(item, dict) and _text(item.get('limit_id'), 80)] if isinstance(provider.get('buckets'), list) else []
     attribution = raw.get('attribution') if isinstance(raw.get('attribution'), dict) else {}
     return dict(account_ref=reference, identity_state=_state(raw.get('identity_state')),
+                runtime_ref=_text(raw.get('runtime_ref'), 100),
+                profile_state=_state(raw.get('profile_state')),
+                profile_last_activity_at=_timestamp(raw.get('profile_last_activity_at')),
                 provider_snapshot=dict(state=_state(provider.get('state')), observed_at=_timestamp(provider.get('observed_at')),
                                        buckets=buckets, reset_credits=_credits(provider.get('reset_credits'))),
                 attribution=dict(state=_state(attribution.get('state'))))

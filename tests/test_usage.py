@@ -22,7 +22,8 @@ class UsageSnapshotTests(unittest.TestCase):
                         authorization_expires_at=(now+timedelta(days=1)).isoformat(), trigger_remaining_percent=1,
                         reset_allowance=1, resets_consumed=0, reset_state='armed_no_trigger',
                         switch_state='unsupported_no_safe_activation'),
-            accounts=[dict(account_ref='desktop-default', identity_state='observed', secret='discard me',
+            accounts=[dict(account_ref='desktop-default', identity_state='observed', runtime_ref='desktop-default',
+                profile_state='active', profile_last_activity_at=now.isoformat(), secret='discard me',
                 provider_snapshot=dict(state='observed', observed_at=now.isoformat(),
                     buckets=[dict(limit_id='codex', window='primary', remaining_percent=39,
                                   window_minutes=10080, resets_at=(now+timedelta(days=7)).isoformat(), state='observed')],
@@ -55,6 +56,9 @@ class UsageSnapshotTests(unittest.TestCase):
         self.assertIsNotNone(result['policy']['authorization_expires_at'])
         self.assertEqual(39, result['accounts'][0]['provider_snapshot']['buckets'][0]['remaining_percent'])
         self.assertEqual(2, result['accounts'][0]['provider_snapshot']['reset_credits']['available_count'])
+        self.assertEqual('desktop-default', result['accounts'][0]['runtime_ref'])
+        self.assertEqual('active', result['accounts'][0]['profile_state'])
+        self.assertIsNotNone(result['accounts'][0]['profile_last_activity_at'])
         self.assertEqual('Unattributed', result['history']['buckets'][0]['model'])
         self.assertNotIn('secret', json.dumps(result))
         self.assertNotIn('opaque', json.dumps(result))
