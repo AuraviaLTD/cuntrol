@@ -21,7 +21,7 @@ const codexRequestSends=new Map();
 let disposeGraph=null;
 const labels = {'To-Do':'Als Nächstes','In Progress':'In Arbeit','Waiting':'Wartet','BLOCKER':'Blockiert','Done':'Erledigt'};
 const delivery = {queued:'Wartet auf Verbindung',sending:'Wird zugestellt …',delivered:'Von Codex angenommen',blocked:'Noch nicht zugestellt',unknown:'Zustellung unklar',demo:'Demo-Antwort gespeichert',superseded:'Durch spätere Antwort ersetzt'};
-const isAttention = c => !isWorking(c) && (c.needs_owner || c.status === 'BLOCKER' || isDueCritical(c) || hasRuntimeRequest(c));
+const isAttention = c => !hasActiveWork(c) && (c.needs_owner || c.status === 'BLOCKER' || isDueCritical(c) || hasRuntimeRequest(c));
 const isOpen = c => c.status !== 'Done';
 const ownerUnavailable=c=>['archived','removed'].includes(c?.owner_state);
 const codexRuntime=c=>c?.codex&&typeof c.codex==='object'?c.codex:null;
@@ -29,14 +29,15 @@ function runtimeState(c){const r=codexRuntime(c);return !r?null:r.stale?'stale':
 // The published card state remains meaningful when live Codex telemetry is
 // delayed, stale, or temporarily unavailable.  Runtime activity can add the
 // working marker, but must never hide an explicit "In Progress" checkpoint.
-function isWorking(c){
+function hasActiveWork(c){
  const r=codexRuntime(c),state=runtimeState(c);if(r&&state==='active'&&r.active_for_card!==false)return true;
  // An explicit attention group says that one owner-level run resolves the same
  // user decision on every grouped card. Share only the activity marker here;
  // runtime text and requests stay protected by their exact card binding.
  if(c.attention_group&&(state==='active'||data.cards.some(peer=>peer.id!==c.id&&peer.attention_group===c.attention_group&&peer.visibility===c.visibility&&runtimeState(peer)==='active')))return true;
- return c.status==='In Progress'&&(!r||state==='unknown'||state==='stale');
+ return false;
 }
+function isWorking(c){const r=codexRuntime(c),state=runtimeState(c);return hasActiveWork(c)||(c.status==='In Progress'&&(!r||state==='unknown'||state==='stale'));}
 function cardCodexRequests(c){return (codexRuntime(c)?.requests||[]).filter(request=>request.request_scope!=='owner');}
 function ownerCodexRequests(c){const r=codexRuntime(c);return [...(r?.owner_requests||[]),...(r?.requests||[]).filter(request=>request.request_scope==='owner')].filter((request,index,all)=>all.findIndex(other=>other.id===request.id&&other.revision===request.revision)===index);}
 function isWaiting(c){return hasRuntimeRequest(c)||c.status==='Waiting';}
@@ -300,9 +301,17 @@ async function runDirectAction(id,action){
 }
 function cardChoices(c){
  if(!isOpen(c)||ownerUnavailable(c)||hasRuntimeRequest(c)||isAnswered(c)||!(c.thread_id||data.demo)||!c.choices?.length)return '';
- const choices=c.choices.map(choice=>`<button type="button" class="card-choice" title="Diese Antwort sofort senden" ${sending?'disabled':''} data-id="${esc(c.id)}" data-choice="${esc(choice)}">${esc(choice)}</button>`);
- return `<div class="choices card-choices" aria-label="Antwortvorschläge">${choices.slice(0,3).join('')}${choices.length>3?`<details><summary>Weitere ${choices.length-3} Antworten</summary><div class="choices">${choices.slice(3).join('')}</div></details>`:''}</div>`;
+ const choices=orderedChoices(c.choices).map(choice=>choiceButton(choice,`title="Diese Antwort sofort senden" ${sending?'disabled':''} data-id="${esc(c.id)}"`,'card-choice'));
+ return `<div class="choices choice-row card-choices" aria-label="Antwortvorschläge">${choices.slice(0,3).join('')}${choices.length>3?`<details><summary>Weitere ${choices.length-3} Antworten</summary><div class="choices choice-row">${choices.slice(3).join('')}</div></details>`:''}</div>`;
 }
+function choiceTone(choice){
+ const text=String(choice||'').trim();
+ if(/^(nein\b|no\b|noch nicht\b|not now\b|nicht\b|ablehnen\b|decline\b|abbrechen\b|cancel\b|stoppen\b|stop\b)|\b(?:brauche|benötige|nutze|möchte|will|need|use|want)\b.{0,48}\b(?:nicht|not)\b/i.test(text))return 'negative';
+ if(/^(ja\b|yes\b|ok(?:ay)?\b|bestätig|confirm|freigeben|approve|genehmigen|sende|send\b|weiter|proceed|bezahlen|pay\b)|^ich\s+(?:brauche|benötige|nutze|möchte|will)\b|^i\s+(?:need|use|want)\b/i.test(text))return 'positive';
+ return 'neutral';
+}
+function orderedChoices(choices){const rank={positive:0,neutral:1,negative:2};return [...choices].sort((a,b)=>rank[choiceTone(a)]-rank[choiceTone(b)]);}
+function choiceButton(choice,attributes='',extraClass=''){const tone=choiceTone(choice),icon={positive:'✓',neutral:'•',negative:'×'}[tone];return `<button type="button" class="choice-button ${tone} ${extraClass}" ${attributes} data-choice="${esc(choice)}"><span class="choice-symbol" aria-hidden="true">${icon}</span><span>${esc(choice)}</span></button>`;}
 function dependencyLinks(c){
  const visible=new Map(scopedCards().map(x=>[x.id,x]));
  const before=(c.depends_on||[]).map(id=>visible.get(id)).filter(Boolean);
@@ -426,7 +435,7 @@ function render(){const now=performance.now();document.documentElement.style.set
  else if(view==='changes'){const items=cards.filter(c=>c.unread);$('#board').innerHTML=items.length?group('Noch nicht gesehen',items):empty('Du bist auf dem aktuellen Stand.','Neue Projektmeldungen werden automatisch angezeigt.');}
  else{$('#board').innerHTML=names.map(name=>{const items=cards.filter(c=>c.project===name);if(!items.length)return '';return `<button class="project-row" data-project="${esc(name)}"><span><b>${esc(name)}</b><small>${items.filter(isOpen).length} offene Aufgaben</small></span><span class="counts">${attentionCards(items).length} brauchen Aufmerksamkeit<br>${items.filter(c=>c.unread).length} neu ↗</span></button>`;}).join('');}
 }
-function mindmap(cards){if(!cards.length)return empty('Keine passenden Aufgaben.','Passe die Filter an.');return `<div class="graph-container"><div class="graph-controls"><button data-graph="out" aria-label="Graph verkleinern">−</button><span class="graph-zoom">100%</span><button data-graph="in" aria-label="Graph vergrößern">+</button><button data-graph="reset">Zentrieren</button><button data-graph="expand" aria-pressed="false">Große Ansicht</button></div><svg viewBox="0 0 1000 660" aria-label="Interaktives Projektnetz"><g class="graph-layer"></g></svg><div class="graph-legend" aria-label="Legende"><span>${symbolSVG('project')}Großer Knoten: Projekt</span><span>${symbolSVG('question')}Rückfrage / Entscheidung</span><span>${symbolSVG('action')}Freigabe / deine Aktion</span><span>${symbolSVG('waiting')}Wartet</span><span>${symbolSVG('result')}Ergebnis</span><span><i class="legend-membership" aria-hidden="true"></i>Linie: gehört zum Projekt</span><span><i class="legend-parent-arrow" aria-hidden="true"></i>Pfeil: Projekt → konkrete Aufgabe</span><span><i class="legend-arrow" aria-hidden="true"></i>Gestrichelt: Voraussetzung → Folgeaufgabe</span><span><i class="legend-blocker" aria-hidden="true"></i>Rot: blockiert oder heute kritisch</span><span><i class="legend-working" aria-hidden="true"></i>Ring: Codex arbeitet</span></div><div class="graph-footer"><span class="graph-selection">${cards.length} Meldungen · ${statusFilter==='all'&&!$('#search').value&&!$('#project-filter').value?'Alle Aufgaben sichtbar':'Gefilterte Ansicht'}</span><button class="graph-show-project" hidden>Projekt öffnen</button></div></div>`;}
+function mindmap(cards){if(!cards.length)return empty('Keine passenden Aufgaben.','Passe die Filter an.');return `<div class="graph-container"><div class="graph-controls"><button data-graph="out" aria-label="Graph verkleinern">−</button><span class="graph-zoom">100%</span><button data-graph="in" aria-label="Graph vergrößern">+</button><button data-graph="reset">Zentrieren</button><button data-graph="expand" aria-pressed="false">Große Ansicht</button></div><svg viewBox="0 0 1000 660" aria-label="Interaktives Projektnetz"><g class="graph-layer"></g></svg><div class="graph-legend" aria-label="Legende"><span>${symbolSVG('project')}Großer Knoten: Projekt</span><span>${symbolSVG('question')}Rückfrage / Entscheidung</span><span>${symbolSVG('action')}Freigabe / deine Aktion</span><span>${symbolSVG('waiting')}Wartet</span><span>${symbolSVG('result')}Ergebnis</span><span><i class="legend-membership" aria-hidden="true"></i>Pfeil: gehört zum Projekt</span><span><i class="legend-parent-arrow" aria-hidden="true"></i>Beschrifteter Pfeil: Hauptprojekt → Unteraufgabe</span><span><i class="legend-arrow" aria-hidden="true"></i>Gestrichelter Pfeil: Voraussetzung → Folgeaufgabe</span><span><i class="legend-blocker" aria-hidden="true"></i>Rot: blockiert oder heute kritisch</span><span><i class="legend-working" aria-hidden="true"></i>Ring: Codex arbeitet</span></div><div class="graph-footer"><span class="graph-selection">${cards.length} Meldungen · ${statusFilter==='all'&&!$('#search').value&&!$('#project-filter').value?'Alle Aufgaben sichtbar':'Gefilterte Ansicht'}</span><button class="graph-show-project" hidden>Projekt öffnen</button></div></div>`;}
 
 
 async function seen(id){const c=data.cards.find(c=>c.id===id);try{await api('seen',{card:id,revision:c.revision});await refresh();notify('Als gesehen markiert. Die Aufgabe bleibt unverändert.');}catch(e){notify(e.message);await refresh();}}
@@ -459,12 +468,12 @@ function renderDetail(c){
   const expanded=new Set([...old?.querySelectorAll('details[open]')||[]].map(d=>d.dataset.detailSection||d.querySelector('summary')?.textContent));
   fresh.querySelectorAll('details').forEach(d=>d.open=expanded.has(d.dataset.detailSection||d.querySelector('summary')?.textContent));
   const replacement=fresh.cloneNode(true);
-  if(old)old.replaceWith(replacement);else $('#detail-body').append(replacement);
+  if(old)old.replaceWith(replacement);else $(['history','replies','owner-requests','original','evidence'].includes(key)?'#detail-secondary':'#detail-primary').append(replacement);
   if(focusKey){const target=[...replacement.querySelectorAll('button,a,summary,[tabindex]')].find(el=>detailFocusKey(el)===focusKey);(target||$('#close-detail')).focus({preventScroll:true});}
   detailMarkup.set(key,html);
  }
  renderCodexRequests(c);
- const choices=(hasRuntimeRequest(c)?[]:c.choices||[]).map(choice=>`<button type="button" data-choice="${esc(choice)}">${esc(choice)}</button>`).join('');
+ const choices=orderedChoices(hasRuntimeRequest(c)?[]:c.choices||[]).map(choice=>choiceButton(choice)).join('');
  if($('#choices').innerHTML!==choices){const focused=document.activeElement?.closest('#choices [data-choice]')?.dataset.choice;$('#choices').innerHTML=choices;if(focused)[...$('#choices').children].find(b=>b.dataset.choice===focused)?.focus({preventScroll:true});}
  $('#reply-form').hidden=ownerUnavailable(c)||(!c.thread_id&&!data.demo);
  $('label[for="reply"]').textContent=hasRuntimeRequest(c)?'Weitere Anweisung an die zuständige Aufgabe':'Deine Antwort oder nächste Anweisung';
@@ -477,7 +486,7 @@ function openDetail(id,focusReply=false){
  const c=data.cards.find(c=>c.id===id);if(!c)return;
  selected=id;selectedRevision=c.revision;messageId=null;sentText=null;
  $('#reply').value=sessionStorage.getItem('draft:'+id)||'';$('#reply-error').hidden=true;
- detailMarkup.clear();$('#detail-body').replaceChildren();renderDetail(c);
+ detailMarkup.clear();$('#detail-primary').replaceChildren();$('#detail-secondary').replaceChildren();renderDetail(c);
  $('#detail').showModal();$('#detail').scrollTop=0;
  if(focusReply){const native=$('[data-detail-block="codex-requests"] input:not(:disabled),[data-detail-block="codex-requests"] textarea:not(:disabled),[data-detail-block="codex-requests"] button:not(:disabled)');if(native)native.focus({preventScroll:true});else if(!$('#reply-form').hidden)focusReplyInput();}
 }

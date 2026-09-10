@@ -30,6 +30,20 @@ header{height:64px;background:transparent!important}
 .card-choices button{max-width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--accent);border-color:color-mix(in srgb,var(--accent),transparent 65%);background:var(--soft);line-height:1.45}
 .card-choices details{width:100%;font-size:12px;color:var(--muted)}
 .card-choices summary{cursor:pointer;min-height:44px;padding:10px 0}
+:root{--choice-positive:#287a50;--choice-positive-bg:#eaf6ef;--choice-neutral:#8b6500;--choice-neutral-bg:#fff3c4;--choice-negative:#a13c34;--choice-negative-bg:#fff0ed}
+body.dark{--choice-positive:#77d5a1;--choice-positive-bg:#173629;--choice-neutral:#ffd66b;--choice-neutral-bg:#3b3218;--choice-negative:#ff9e91;--choice-negative-bg:#44231f}
+.choice-row{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;padding:2px 2px 5px;scrollbar-width:thin}
+.choice-row>.choice-button{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex:1 1 0;min-width:min(180px,72vw);min-height:48px;padding:9px 12px;text-align:left;font-weight:650;line-height:1.35;border-width:2px}
+.choice-button .choice-symbol{display:grid;place-items:center;flex:0 0 24px;width:24px;height:24px;border-radius:50%;font-size:18px;line-height:1;font-weight:800;color:#fff}
+.choice-button.positive{color:var(--choice-positive);border-color:var(--choice-positive);background:var(--choice-positive-bg)}
+.choice-button.neutral{color:var(--choice-neutral);border-color:var(--choice-neutral);background:var(--choice-neutral-bg)}
+.choice-button.negative{color:var(--choice-negative);border-color:var(--choice-negative);background:var(--choice-negative-bg)}
+.choice-button.positive .choice-symbol{background:var(--choice-positive)}
+.choice-button.neutral .choice-symbol{background:var(--choice-neutral)}
+.choice-button.negative .choice-symbol{background:var(--choice-negative)}
+.choice-button:hover{filter:brightness(.97);box-shadow:0 2px 10px #00000014}
+.card-choices.choice-row{margin:18px 0 4px;padding-top:14px}
+.card-choices details{flex:0 0 100%}
 .mindmap{max-width:1100px;margin:30px auto}
 .map-root{display:inline-flex;flex-direction:column;border:1px solid var(--accent);border-radius:14px;padding:18px 24px;background:var(--soft);font-size:20px;font-weight:600}
 .map-root span{font-size:12px;font-weight:400;color:var(--muted)}
@@ -129,14 +143,12 @@ header{height:64px;background:transparent!important}
 
 @media(max-width:740px){.graph-view .page-heading .eyebrow,.graph-view .subtitle,.graph-view>footer,.graph-view #result-count{display:none}.graph-view .scope-bar{margin-top:8px}.graph-view .toolbar{margin:12px 0}.graph-view .graph-container svg{height:calc(100dvh - 510px);min-height:200px}}
 
-/* The global reduced-motion rule above protects the automatic mode.  A
-   deliberate in-app "Arbeitsanzeigen: an" must win for every work signal,
-   otherwise the toggle leaves static cards and graph edges behind. */
+/* The explicit switch animates compact work indicators. Reduced motion still
+   keeps broad card borders static so the interface does not pulse as a whole. */
 body[data-work-motion="on"] .working-spinner{animation:working-spin .8s linear var(--working-spin-delay,0ms) infinite!important}
-body[data-work-motion="on"] .card.working::before{background:conic-gradient(from var(--work-angle),transparent 35%,var(--accent) 65%,transparent 85%)!important;animation:work-orbit 5s linear var(--working-orbit-delay,0ms) infinite!important}
 body[data-work-motion="on"] .graph-edge.dependency{animation:dependency-flow 2s linear infinite!important}
 body[data-work-motion="on"] .graph-node.new-blocker .node-surface{animation:blocker-arrival 1.4s ease-in-out 3!important}
-body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .card.working::before,body[data-work-motion="off"] .graph-edge.dependency,body[data-work-motion="off"] .graph-node.new-blocker .node-surface{animation:none!important}
+body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .graph-edge.dependency,body[data-work-motion="off"] .graph-node.new-blocker .node-surface{animation:none!important}
 .card-update-highlight{border-radius:6px;animation:card-block-update 1.8s ease-out both}
 @keyframes card-block-update{0%,16%{background-color:color-mix(in srgb,var(--accent),transparent 68%)}100%{background-color:transparent}}
 

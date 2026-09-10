@@ -66,7 +66,11 @@ function graphModel(cards){
   if(membership)membership.kind='parent';
   else if(!edges.some(e=>e.kind==='parent'&&e.a===a&&e.b===b))edges.push({a,b,kind:'parent'});
  }
- return {nodes,edges};
+ // A task with an explicit predecessor is reached from that predecessor. Do
+ // not also draw a second project-to-task line that visually invents another
+ // origin. Explicit parent structure remains visible alongside dependencies.
+ const dependencyTargets=new Set(edges.filter(e=>e.kind==='dependency').map(e=>e.b));
+ return {nodes,edges:edges.filter(e=>e.kind!=='project'||!dependencyTargets.has(e.b))};
 }
 function dependencyGroups(cards){
  const byId=new Map(cards.map(c=>[c.id,c])),adj=new Map(cards.map(c=>[c.id,new Set()]));
@@ -137,14 +141,14 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
  // Reserve red for blocked/critical work, so the legend remains unambiguous.
  const projectHues=[255,175,210,135,285,195,235,155,270,185,220,115];
  const colors=new Map(projects.map((p,i)=>[p.project,`hsl(${projectHues[i%projectHues.length]} 62% 65%)`]));
- edges.forEach(e=>{const blocked=byId.get(e.a).card?.status==='BLOCKER'||byId.get(e.b).card?.status==='BLOCKER',arrow=e.kind==='dependency'||e.kind==='parent';e.el=element('path',{class:'graph-edge '+e.kind+(blocked&&e.kind==='dependency'?' blocked':''),'data-from':e.a,'data-to':e.b,...(arrow?{'marker-end':'url(#dependency-arrow)'}:{})},layer);if(e.kind==='project'||e.kind==='parent')e.el.style.setProperty('--project-color',colors.get(byId.get(e.a).project));const t=element('title',{},e.el);t.textContent=e.kind==='dependency'?'Erst '+byId.get(e.a).label+', dann '+byId.get(e.b).label:e.kind==='parent'?'Projekt '+byId.get(e.a).label+' enthält Aufgabe '+byId.get(e.b).label:'Gehört zu '+byId.get(e.a).label;if(e.kind==='parent'){e.label=element('text',{class:'graph-edge-label','text-anchor':'middle','aria-hidden':'true'},layer);e.label.textContent='Projekt → Aufgabe';}});
+ edges.forEach(e=>{const blocked=byId.get(e.a).card?.status==='BLOCKER'||byId.get(e.b).card?.status==='BLOCKER',arrow=['dependency','parent','project'].includes(e.kind);e.el=element('path',{class:'graph-edge '+e.kind+(blocked&&e.kind==='dependency'?' blocked':''),'data-from':e.a,'data-to':e.b,...(arrow?{'marker-end':'url(#dependency-arrow)'}:{})},layer);if(e.kind==='project'||e.kind==='parent')e.el.style.setProperty('--project-color',colors.get(byId.get(e.a).project));const t=element('title',{},e.el);t.textContent=e.kind==='dependency'?'Erst '+byId.get(e.a).label+', dann '+byId.get(e.b).label:e.kind==='parent'?'Projekt '+byId.get(e.a).label+' enthält Aufgabe '+byId.get(e.b).label:'Gehört zu '+byId.get(e.a).label;if(e.kind==='parent'){e.label=element('text',{class:'graph-edge-label','text-anchor':'middle','aria-hidden':'true'},layer);e.label.textContent='Projekt → Aufgabe';}});
  nodes.forEach(n=>{
   const signalKey=JSON.stringify([n.card?.status,n.card?.needs_owner,n.card?.waiting_on,n.card?.choices]);
   if(n.card&&n.card.status!=='BLOCKER'&&!n.card.needs_owner)surfacedBlockers.delete(n.card.id);
   const signal=n.card&&(n.card.status==='BLOCKER'||n.card.needs_owner)&&n.card.unread&&surfacedBlockers.get(n.card.id)!==signalKey;
   if(signal)surfacedBlockers.set(n.card.id,signalKey);
-  const working=n.card&&isWorking(n.card),symbol=nodeSymbol(n.card,n.kind==='project');
-  n.el=element('g',{class:'graph-node '+n.kind+(n.card?.status==='BLOCKER'&&!working?' blocked':'')+(n.card&&isDueCritical(n.card)&&!working?' today-critical':'')+(working?' working':'')+(signal&&!working?' new-blocker':''),tabindex:0,role:'button','aria-label':n.label,'data-node':n.id,'data-project':n.project,'data-symbol':symbol,'data-codex-state':runtimeState(n.card)||'untracked'},layer);
+  const working=n.card&&isWorking(n.card),active=n.card&&hasActiveWork(n.card),symbol=nodeSymbol(n.card,n.kind==='project');
+  n.el=element('g',{class:'graph-node '+n.kind+(n.card?.status==='BLOCKER'&&!active?' blocked':'')+(n.card&&isDueCritical(n.card)&&!active?' today-critical':'')+(working?' working':'')+(signal&&!active?' new-blocker':''),tabindex:0,role:'button','aria-label':n.label,'data-node':n.id,'data-project':n.project,'data-symbol':symbol,'data-codex-state':runtimeState(n.card)||'untracked'},layer);
   n.el.style.setProperty('--project-color',colors.get(n.project));
   n.r=n.kind==='project'?15:11;
   element('circle',{r:n.r,class:'node-surface'},n.el);
@@ -208,10 +212,14 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   const families=new Map(projects.map(p=>{const children=nodes.filter(n=>n.kind==='task'&&n.project===p.project);return[p.id,{count:children.length,top:Math.min(...children.map(n=>n.y+n.box.y))-5,bottom:Math.max(...children.map(n=>n.y+n.box.y+n.box.height))+5}];}));
   edges.forEach(e=>{
    const a=byId.get(e.a),b=byId.get(e.b),dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1;
-   if((e.kind==='project'||e.kind==='parent')&&families.get(a.id)?.count>1){
+   if((e.kind==='project'||e.kind==='parent')&&families.get(a.id)?.count){
     const side=dx<0?-1:1,family=families.get(a.id),trunk=a.x+(side<0?a.box.x-6:a.box.x+a.box.width+6),branch=b.x-side*(b.r+18),corridor=b.y<a.y?family.top:family.bottom;
     // Shared branches run in the gaps around the group, never through another child's label.
     e.el.setAttribute('d',`M${a.x+side*(a.r+3)},${a.y} H${trunk} V${corridor} H${branch} V${b.y} H${b.x-side*(b.r+4)}`);
+   }else if(e.kind==='dependency'||e.kind==='parent'){
+    const side=dx<0?-1:1,startX=a.x+side*(a.r+4),endSide=b.x<a.x?1:-1,endX=b.x+endSide*(b.r+6),midX=(startX+endX)/2;
+    if(Math.abs(a.y-b.y)<2){const laneY=a.y+(a.id.localeCompare(b.id)<0?-24:24);e.el.setAttribute('d',`M${startX},${a.y} H${midX} V${laneY} H${endX} V${b.y}`);}
+    else e.el.setAttribute('d',`M${startX},${a.y} H${midX} V${b.y} H${endX}`);
    }else{
     const ax=a.x+dx/d*(a.r+3),ay=a.y+dy/d*(a.r+3),bx=b.x-dx/d*(b.r+5),by=b.y-dy/d*(b.r+5);e.el.setAttribute('d',`M${ax},${ay} L${bx},${by}`);
    }

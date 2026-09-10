@@ -20,6 +20,10 @@ const cycle=[{id:'a',depends_on:['b']},{id:'b',depends_on:['a']}];assert.equal(c
 assert.equal(ctx.graphModel(cards.filter(c=>c.id!=='task:b')).edges.filter(e=>e.kind==='dependency').length,0);
 assert.equal(ctx.graphModel(cards.map(c=>c.id==='task:a'?{...c,visibility:'private'}:c)).edges.filter(e=>e.kind==='parent').length,0);
 assert.equal(ctx.graphModel(cards.map(c=>c.id==='task:a'?{...c,parent_id:'task:b'}:c)).edges.filter(e=>e.kind==='parent').length,0);
+const chained=ctx.graphModel([{id:'step:first',project:'Chain',title:'First'},{id:'step:next',project:'Chain',title:'Next',depends_on:['step:first']}]);
+assert.deepEqual({...chained.edges.find(e=>e.kind==='dependency')},{a:'card:step:first',b:'card:step:next',kind:'dependency'});
+assert.equal(chained.edges.some(e=>e.kind==='project'&&e.b==='card:step:next'),false,'A dependent task keeps a second line from the project');
+assert.equal(chained.edges.some(e=>e.kind==='project'&&e.b==='card:step:first'),true,'The dependency origin lost its project membership');
 
 // Fit a circle independently of node weights: an unequal angular layout has no centroid at its center.
 function circumcircle(points){

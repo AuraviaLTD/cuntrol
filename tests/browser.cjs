@@ -235,7 +235,7 @@ async function testActionResults(page,snapshot){
   await page.getByRole('button',{name:'Graph',exact:true}).click();
   const assertGraphLegend=async()=>{
    const legend=page.locator('.graph-legend');await legend.waitFor({state:'visible'});
-   for(const text of ['Großer Knoten: Projekt','Rückfrage / Entscheidung','Freigabe / deine Aktion','Linie: gehört zum Projekt','Pfeil: Voraussetzung → Folgeaufgabe','Rot: blockiert oder heute kritisch','Ring: Codex arbeitet']){
+   for(const text of ['Großer Knoten: Projekt','Rückfrage / Entscheidung','Freigabe / deine Aktion','Pfeil: gehört zum Projekt','Beschrifteter Pfeil: Hauptprojekt → Unteraufgabe','Gestrichelter Pfeil: Voraussetzung → Folgeaufgabe','Rot: blockiert oder heute kritisch','Ring: Codex arbeitet']){
     if(!await legend.getByText(text,{exact:false}).isVisible())throw Error(`Graph legend does not visibly explain ${text}`);
    }
   };
@@ -384,6 +384,11 @@ async function testActionResults(page,snapshot){
   if(await node.locator('text').first().evaluate(el=>getComputedStyle(el).opacity)!=='1')throw Error('Graph labels require hovering');
   const edge=page.locator('.graph-edge.dependency[data-from="card:t:work"][data-to="card:t:block"]');
   if(!await edge.count()||!await edge.getAttribute('marker-end'))throw Error('Missing directional dependency arrow');
+  const dependencyPath=await edge.getAttribute('d');if(!dependencyPath.includes('H')||!dependencyPath.includes('V'))throw Error('Dependency arrow is still a straight line');
+  if(await page.locator('.graph-edge.project[data-to="card:t:block"]').count())throw Error('Dependent task still has a competing line from the project');
+  const membership=page.locator('.graph-edge.project[data-from="project:Alpha"][data-to="card:t:work"]');
+  if(!await membership.getAttribute('marker-end'))throw Error('Ordinary project membership lacks its directional arrow');
+  const membershipPath=await membership.getAttribute('d');if(!membershipPath.includes('H')||!membershipPath.includes('V'))throw Error('Project arrow does not follow the routed branch layout');
   await page.locator('[aria-label="Projekt im Netz finden"]').selectOption('project:Alpha');
   if(!await page.locator('.graph-working-indicator .working-spinner').count())throw Error('Graph working spinner missing');
   await page.getByRole('button',{name:'Zentrieren',exact:true}).click();
