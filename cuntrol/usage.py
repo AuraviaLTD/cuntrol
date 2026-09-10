@@ -8,6 +8,7 @@ import re
 
 _ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}\Z')
 _STATE = re.compile(r'[a-z][a-z0-9_-]{0,63}\Z')
+_DIGEST = re.compile(r'sha256:[0-9a-f]{64}\Z')
 
 
 def _text(value, limit=100):
@@ -95,6 +96,22 @@ def _history(raw):
     return dict(available_ranges=list(dict.fromkeys(ranges)), buckets=buckets)
 
 
+def _runtimes(raw):
+    if not isinstance(raw, list):
+        return []
+    result=[]
+    for item in raw[:32]:
+        if not isinstance(item, dict) or not _alias(item.get('runtime_ref')):
+            continue
+        digest=item.get('image_digest')
+        result.append(dict(runtime_ref=item['runtime_ref'], state=_state(item.get('state')),
+            project=_text(item.get('project'), 100), model=_text(item.get('model'), 100),
+            account_attribution=_state(item.get('account_attribution')),
+            evidence_state=_state(item.get('evidence_state')), checked_at=_timestamp(item.get('checked_at')),
+            image_digest=digest if isinstance(digest, str) and _DIGEST.fullmatch(digest) else None))
+    return result
+
+
 class UsageSnapshot:
     def __init__(self, config):
         self.enabled = bool(config.get('snapshot'))
@@ -107,7 +124,7 @@ class UsageSnapshot:
                     coverage=dict(accounts_expected=None, accounts_observed=None, attribution='unknown'),
                     policy=dict(mode='unknown', reserve_percent=None, actionable=False, active_account_ref=None, active_runtime=None,
                                 authorized_account_ref=None, authorization_expires_at=None, trigger_remaining_percent=None),
-                    accounts=[], history=dict(available_ranges=[], buckets=[]),
+                    accounts=[], runtime_observations=[], history=dict(available_ranges=[], buckets=[]),
                     telemetry=dict(events_state='unknown', known_account_events=None, unknown_historical_events=None,
                                    token_counts_state='unknown', cost_state='unknown'),
                     errors=[dict(scope='snapshot', code=code, observed_at=None)])
@@ -158,7 +175,7 @@ class UsageSnapshot:
                             authorized_account_ref=_alias(policy.get('authorized_account_ref')),
                             authorization_expires_at=_timestamp(policy.get('authorization_expires_at')),
                             trigger_remaining_percent=_number(policy.get('trigger_remaining_percent'), high=100)),
-                accounts=accounts, history=_history(raw.get('history')),
+                accounts=accounts, runtime_observations=_runtimes(raw.get('runtime_observations')), history=_history(raw.get('history')),
                 telemetry=dict(events_state=_state(telemetry.get('events_state')),
                     known_account_events=_number(telemetry.get('known_account_events'), integer=True),
                     unknown_historical_events=_number(telemetry.get('unknown_historical_events'), integer=True),

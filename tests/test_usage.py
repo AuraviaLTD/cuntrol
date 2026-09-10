@@ -36,7 +36,11 @@ class UsageSnapshotTests(unittest.TestCase):
                 total_tokens=1234, event_count=None, attribution_state='provider_account_daily_aggregate')]),
             telemetry=dict(events_state='account_daily_activity_only', known_account_events=0,
                            unknown_historical_events=None, token_counts_state='provider_daily_aggregate_not_project_attributed',
-                           cost_state='unknown'), errors=[dict(scope='account-secondary', code='profile_not_observed', observed_at=now.isoformat())])
+                           cost_state='unknown'),
+            runtime_observations=[dict(runtime_ref='ovh-lazyhome-worker', state='inactive', project='LazyHome',
+                model='unknown', account_attribution='unknown', evidence_state='infrastructure_read_only',
+                checked_at=now.isoformat(), image_digest='sha256:'+'a'*64, secret='discard me')],
+            errors=[dict(scope='account-secondary', code='profile_not_observed', observed_at=now.isoformat())])
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -59,6 +63,8 @@ class UsageSnapshotTests(unittest.TestCase):
         self.assertEqual('desktop-default', result['accounts'][0]['runtime_ref'])
         self.assertEqual('active', result['accounts'][0]['profile_state'])
         self.assertIsNotNone(result['accounts'][0]['profile_last_activity_at'])
+        self.assertEqual('ovh-lazyhome-worker', result['runtime_observations'][0]['runtime_ref'])
+        self.assertEqual('sha256:'+'a'*64, result['runtime_observations'][0]['image_digest'])
         self.assertEqual('Unattributed', result['history']['buckets'][0]['model'])
         self.assertNotIn('secret', json.dumps(result))
         self.assertNotIn('opaque', json.dumps(result))
