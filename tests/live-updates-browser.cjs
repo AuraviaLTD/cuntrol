@@ -71,6 +71,7 @@ const server=http.createServer(async(req,res)=>{
  assert.equal(await page.locator('#nav-count').innerText(),'2');
  await page.locator('#usage-panel:not([hidden])').waitFor();await page.locator('#usage-details>summary').click();
  assert.deepEqual(await page.locator('.usage-bucket .usage-bar-fill').evaluateAll(rects=>rects.map(rect=>rect.getAttribute('width'))),['37.00','72.00'],'Quota bars lost their numeric widths');
+ assert.deepEqual(await page.locator('.usage-bar-fill').first().evaluate(rect=>({rx:rect.getAttribute('rx'),y:rect.getAttribute('y'),height:rect.getAttribute('height'),shape:getComputedStyle(rect).shapeRendering})),{rx:null,y:'1',height:'5',shape:'crispedges'},'Usage fill still relies on distorted rounded SVG caps');
  const modelChart=page.locator('.usage-chart').filter({has:page.getByRole('heading',{name:'Nach Modell'})});
  assert.deepEqual(await modelChart.locator('.usage-bar-fill').evaluateAll(rects=>rects.map(rect=>rect.getAttribute('width'))),['100.00','25.00'],'Model bars rendered as equal full-width fills');
  assert.equal(await page.locator('#usage-panel meter,.usage-bar-track [style]').count(),0,'Usage bars still depend on native meters or inline widths');
