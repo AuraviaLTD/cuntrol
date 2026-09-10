@@ -18,6 +18,7 @@ class UsageSnapshotTests(unittest.TestCase):
                           attribution='known_account_and_unknown_historical'),
             policy=dict(mode='reset-first', reserve_percent=20, reserve_state='not_enforced', actionable=False,
                         active_account_ref='desktop-default', active_runtime='desktop-default',
+                        authorized_account_ref='desktop-default',
                         authorization_expires_at=(now+timedelta(days=1)).isoformat(), trigger_remaining_percent=1,
                         reset_allowance=1, resets_consumed=0, reset_state='armed_no_trigger',
                         switch_state='unsupported_no_safe_activation'),
@@ -50,6 +51,7 @@ class UsageSnapshotTests(unittest.TestCase):
         self.assertEqual(2, result['coverage']['accounts_expected'])
         self.assertEqual('desktop-default', result['policy']['active_account_ref'])
         self.assertEqual(1, result['policy']['trigger_remaining_percent'])
+        self.assertEqual('desktop-default', result['policy']['authorized_account_ref'])
         self.assertIsNotNone(result['policy']['authorization_expires_at'])
         self.assertEqual(39, result['accounts'][0]['provider_snapshot']['buckets'][0]['remaining_percent'])
         self.assertEqual(2, result['accounts'][0]['provider_snapshot']['reset_credits']['available_count'])
