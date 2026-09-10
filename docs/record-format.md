@@ -31,6 +31,10 @@ next step and choices. Selecting
 one on the card sends that exact text immediately. In the modal it only fills
 the editable reply field.
 
+If a card asks the owner to review an existing draft, document, email or provider
+page, include a usable link to that exact item in an attachment `sources` entry.
+Do not refer only to an internal ID or to evidence that the UI does not expose.
+
 Private records belong in a distinct source configured with `visibility:
 private`. The local owner may view both. Team sources must set `team_safe:
 true`; visibility mismatches fail closed. The importer emits only allowlisted

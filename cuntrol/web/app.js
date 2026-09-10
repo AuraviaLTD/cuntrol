@@ -21,7 +21,7 @@ const codexRequestSends=new Map();
 let disposeGraph=null;
 const labels = {'To-Do':'Als Nächstes','In Progress':'In Arbeit','Waiting':'Wartet','BLOCKER':'Blockiert','Done':'Erledigt'};
 const delivery = {queued:'Wartet auf Verbindung',sending:'Wird zugestellt …',delivered:'Von Codex angenommen',blocked:'Noch nicht zugestellt',unknown:'Zustellung unklar',demo:'Demo-Antwort gespeichert',superseded:'Durch spätere Antwort ersetzt'};
-const isAttention = c => c.needs_owner || c.status === 'BLOCKER' || isDueCritical(c) || hasRuntimeRequest(c);
+const isAttention = c => !isWorking(c) && (c.needs_owner || c.status === 'BLOCKER' || isDueCritical(c) || hasRuntimeRequest(c));
 const isOpen = c => c.status !== 'Done';
 const ownerUnavailable=c=>['archived','removed'].includes(c?.owner_state);
 const codexRuntime=c=>c?.codex&&typeof c.codex==='object'?c.codex:null;
@@ -29,7 +29,14 @@ function runtimeState(c){const r=codexRuntime(c);return !r?null:r.stale?'stale':
 // The published card state remains meaningful when live Codex telemetry is
 // delayed, stale, or temporarily unavailable.  Runtime activity can add the
 // working marker, but must never hide an explicit "In Progress" checkpoint.
-function isWorking(c){const r=codexRuntime(c);return c.status==='In Progress'||!!(r&&runtimeState(c)==='active'&&r.active_for_card!==false);}
+function isWorking(c){
+ const r=codexRuntime(c),state=runtimeState(c);if(r&&state==='active'&&r.active_for_card!==false)return true;
+ // An explicit attention group says that one owner-level run resolves the same
+ // user decision on every grouped card. Share only the activity marker here;
+ // runtime text and requests stay protected by their exact card binding.
+ if(c.attention_group&&(state==='active'||data.cards.some(peer=>peer.id!==c.id&&peer.attention_group===c.attention_group&&peer.visibility===c.visibility&&runtimeState(peer)==='active')))return true;
+ return c.status==='In Progress'&&(!r||state==='unknown'||state==='stale');
+}
 function cardCodexRequests(c){return (codexRuntime(c)?.requests||[]).filter(request=>request.request_scope!=='owner');}
 function ownerCodexRequests(c){const r=codexRuntime(c);return [...(r?.owner_requests||[]),...(r?.requests||[]).filter(request=>request.request_scope==='owner')].filter((request,index,all)=>all.findIndex(other=>other.id===request.id&&other.revision===request.revision)===index);}
 function isWaiting(c){return hasRuntimeRequest(c)||c.status==='Waiting';}
@@ -38,9 +45,12 @@ const runtimeLabels={active:'Codex arbeitet',waiting_input:'Codex hat eine Rück
 function workingIndicator(c){return isWorking(c)?`<svg class="working-indicator" viewBox="0 0 24 24" role="img" aria-label="${codexRuntime(c)?'Zuständige Aufgabe arbeitet':'In Arbeit laut letzter Projektmeldung'}"><circle class="working-track" cx="12" cy="12" r="8"/><circle class="working-spinner" cx="12" cy="12" r="8" pathLength="100"/></svg>`:'';}
 function nodeSymbol(c,project=false){
  if(!c)return project?'project':'task';
+ if(project)return 'project';
  const r=codexRuntime(c),requests=r&&!r.stale?cardCodexRequests(c).filter(q=>!['accepted','delivered','completed'].includes(q.response?.state)):[];
  if(requests.some(q=>q.kind==='user_input')||(c.choices?.length&&isAttention(c)))return 'question';
- if(requests.length||c.needs_owner||c.status==='BLOCKER')return 'action';
+ if(requests.length)return 'action';
+ if(isWorking(c))return 'task';
+ if(c.needs_owner||c.status==='BLOCKER')return 'action';
  if(isWaiting(c))return 'waiting';
  if(c.status==='Done'||(r?.content_scope==='card'&&r.result?.text))return 'result';
  return project?'project':'task';
@@ -397,7 +407,7 @@ async function sendCodexRequest(form,decision=null){
 function archiveButton(c){if(ownerUnavailable(c))return '<span class="hint">Aufgabe in Codex archiviert</span>';const label=c.archived?'Wiederherstellen':'Archivieren';return `<button type="button" class="quiet card-archive" data-card-archive="${esc(c.id)}" data-archived="${!c.archived}" title="${label}" aria-label="${esc(c.title)}: ${label}" ${archiving.has(c.id)?'disabled':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v11h16V9M3 4h18v5H3Z"/><path d="${c.archived?'m9 15 3-3 3 3M12 12v6':'M9 13h6'}"/></svg></button>`;}
 function card(c){
  const answered=isAnswered(c),needs=(isAttention(c)&&!answered)||hasRuntimeRequest(c);
- const badge=codexRuntime(c)?labels[c.status]||c.status:answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.status==='In Progress'?'In Arbeit':c.unread?'Neu':labels[c.status];
+ const badge=isWorking(c)?'In Arbeit':codexRuntime(c)?labels[c.status]||c.status:answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.unread?'Neu':labels[c.status];
  return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''}" data-card-id="${esc(c.id)}">${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${cardText(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
 }
 function empty(title,text){return `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;}
@@ -438,7 +448,7 @@ function renderDetail(c){
  $('#archive-detail').textContent=ownerUnavailable(c)?'In Codex archiviert':c.archived?'Wiederherstellen':'Archivieren';
  $('#archive-detail').dataset.archived=String(!c.archived);$('#archive-detail').disabled=archiving.has(c.id)||ownerUnavailable(c);
  $('#detail-project').textContent=c.project+(c.visibility==='private'?' · Nur für dich':'');
- const status=`<span class="badge ${isAttention(c)?'warn':''}" title="Projektstand">${codexRuntime(c)?'Projektstand: ':''}${esc(labels[c.status])}</span>${workingIndicator(c)}`;
+ const status=`<span class="badge ${isAttention(c)?'warn':''}" title="Projektstand">${codexRuntime(c)?'Projektstand: ':''}${esc(isWorking(c)?'In Arbeit':labels[c.status])}</span>${workingIndicator(c)}`;
  if($('#detail-status').innerHTML!==status)$('#detail-status').innerHTML=status;
  const changed=updatedBlocks.get(c.id)||new Set(),flash=key=>changed.has(key)?' card-update-highlight':'';
  const template=document.createElement('template');template.innerHTML=`<div data-detail-block="heading">${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}</div><div data-detail-block="summary">${codexRuntime(c)?'<h3>Projektmeldung</h3>':''}<p class="detail-summary${flash('outcome')}">${esc(c.outcome)}</p></div><div data-detail-block="results">${cardResults(c)}</div><div data-detail-block="next"><div class="next${flash('next')}"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div></div><div data-detail-block="waiting">${c.waiting_on?`<h3>Worauf es wartet</h3><p class="${flash('waiting').trim()}">${esc(c.waiting_on)}</p>`:''}</div><div data-detail-block="codex-requests"></div><div data-detail-block="runtime">${codexRuntimeMarkup(c)}</div><div data-detail-block="actions">${directActions(c)}</div><div data-detail-block="dependencies">${dependencyLinks(c)}</div><div data-detail-block="meta"><p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p></div><div data-detail-block="history">${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}</div><div data-detail-block="replies">${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p>${r.progress?`<p class="reply-progress" data-progress="${esc(r.progress.state)}">${esc(r.progress.label)}</p>`:''}<p class="hint">${r.state==='delivered'&&!r.progress?'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.':esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" ${sending?'disabled':''} data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}</div><div data-detail-block="owner-requests"></div><div data-detail-block="original">${c.original?`<details data-detail-section="original"><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}</div><div data-detail-block="evidence"><details data-detail-section="evidence"><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details></div>`;

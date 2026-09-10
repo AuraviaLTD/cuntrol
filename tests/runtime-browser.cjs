@@ -9,17 +9,20 @@ const make=(id,codex,fields={})=>({id,title:'Laufzeit '+id,project:'Runtime fixt
 const inputRequest={id:'native-input-one',revision:'a'.repeat(64),request_scope:'card',kind:'user_input',title:'Synthetische native Rückfrage',details:'Es wird nur die lokale Fixture beantwortet.',questions:[{id:'route',header:'Route',question:'Welcher synthetische Weg soll geprüft werden?',isSecret:false,options:[{label:'Synthetischer Weg A',description:'Erste Testoption'},{label:'Synthetischer Weg B',description:'Zweite Testoption'}]}],choices:[],can_respond:true};
 const approvalRequest={id:'native-approval-one',revision:'b'.repeat(64),request_scope:'card',kind:'command_approval',title:'Synthetische native Freigabe',details:'printf synthetic-command — kein echter Aufruf',questions:[],choices:[{value:'accept',label:'Einmal erlauben'},{value:'decline',label:'Ablehnen'}],can_respond:true};
 const shared=runtime('active',{activity:{kind:'tool',text:'Synthetische Browserprüfung läuft'},plan:[{step:'Fixture vorbereiten',status:'completed'},{step:'Laufzeitanzeige prüfen',status:'in_progress'},{step:'Ergebnis prüfen',status:'pending'}]});
+const sharedOwner={...structuredClone(shared),content_scope:'owner',active_for_card:false};
 const fixture={cards:[
- make('active',shared,{thread_id:'shared-owner',needs_owner:true}),
- make('active-sibling',structuredClone(shared),{thread_id:'shared-owner',status:'Waiting'}),
+ make('active',shared,{thread_id:'shared-owner',status:'BLOCKER',needs_owner:true,attention_group:'shared-active-blocker'}),
+ make('active-sibling',sharedOwner,{thread_id:'shared-owner',status:'BLOCKER',needs_owner:true,attention_group:'shared-active-blocker'}),
+ make('owner-group-a',structuredClone(sharedOwner),{thread_id:'owner-group-only',status:'BLOCKER',needs_owner:true,attention_group:'owner-only-active-blocker'}),
+ make('owner-group-b',structuredClone(sharedOwner),{thread_id:'owner-group-only',status:'BLOCKER',needs_owner:true,attention_group:'owner-only-active-blocker'}),
  make('project-runtime',structuredClone(shared),{thread_id:'shared-owner',kind:'Project'}),
  make('waiting-input',runtime('waiting_input',{requests:[inputRequest]})),
  make('waiting-approval',runtime('waiting_approval',{requests:[approvalRequest]})),
  make('idle',runtime('idle')),
  make('failed',runtime('failed',{error:{message:'Synthetischer Laufzeitfehler',will_retry:false}})),
  make('interrupted',runtime('interrupted')),
- make('unknown',runtime('unknown')),
- make('stale',runtime('active',{stale:true,observed_at:'2026-01-01T00:00:00Z'})),
+ make('unknown',runtime('unknown'),{status:'To-Do'}),
+ make('stale',runtime('active',{stale:true,observed_at:'2026-01-01T00:00:00Z'}),{status:'To-Do'}),
  make('result',runtime('idle',{result:{text:'Synthetisches bestätigtes Laufzeitergebnis',files:[]}})),
  make('published-waiting',runtime('idle'),{status:'Waiting',waiting_on:'Veröffentlichte Abhängigkeit'}),
  make('unrelated',runtime('idle'),{project:'Anderes Projekt',status:'To-Do'})
@@ -42,6 +45,7 @@ const server=http.createServer(async(request,response)=>{
  if(request.method!=='GET'){unexpected.push(request.method+' '+pathname);return json({error:'Unexpected mutation in synthetic runtime test'},409);}
  if(pathname==='/api/snapshot'){snapshotReads++;return json(fixture);}
  if(pathname==='/api/machines')return json({enabled:false,machines:[]});
+ if(pathname==='/api/usage')return json({enabled:false,accounts:[],errors:[]});
  if(pathname==='/api/events'){
   streams.add(response);request.on('close',()=>streams.delete(response));
   response.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});response.write('retry: 60000\n\n: synthetic runtime connected\n\n');return;
@@ -70,7 +74,7 @@ const server=http.createServer(async(request,response)=>{
  await page.goto(url+'?view=graph&motion=on');await applied();await graph('active').waitFor();
 
  // Actual runtime activity is independent of a published In Progress/Waiting status.
- const activeIds=['active','active-sibling'],inactiveIds=['waiting-input','waiting-approval','idle','failed','interrupted','unknown','stale','result','published-waiting','unrelated'];
+ const activeIds=['active','active-sibling','owner-group-a','owner-group-b'],inactiveIds=['waiting-input','waiting-approval','idle','failed','interrupted','unknown','stale','result','published-waiting','unrelated'];
  const project=page.locator('.graph-node[data-node="project:Runtime fixture"]');
  for(const node of [...activeIds.map(graph),project])assert.equal(await node.locator('.working-spinner').count(),1,'Fresh active runtime lacks its spinner');
  for(const id of inactiveIds)assert.equal(await graph(id).locator('.working-spinner').count(),0,id+' incorrectly animates from its published status');
@@ -78,6 +82,7 @@ const server=http.createServer(async(request,response)=>{
   assert.equal(await graph(id).getAttribute('data-symbol'),symbol,'Wrong graph meaning for '+id);
   assert.equal(await graph(id).locator('.graph-node-symbol').count(),1,'Graph meaning has no visible symbol for '+id);
  }
+ for(const id of activeIds){assert.equal(await graph(id).getAttribute('data-symbol'),'task',id+' retains a blocker symbol while its shared work is active');assert.equal(await graph(id).evaluate(node=>node.classList.contains('blocked')),false,id+' remains visually blocked while work is active');}
  assert.equal(await project.getAttribute('data-symbol'),'project');assert.equal(await project.locator('.graph-node-symbol').count(),1);
  for(const node of [...activeIds.map(graph),project]){
   const geometry=await node.evaluate(node=>{
@@ -97,13 +102,13 @@ const server=http.createServer(async(request,response)=>{
  for(const id of activeIds)assert.equal(await card(id).locator('.working-spinner').count(),1);
  for(const id of inactiveIds)assert.equal(await card(id).locator('.working-spinner').count(),0,'Card spinner ignores runtime: '+id);
  for(const id of [...activeIds,...inactiveIds])assert.equal(await card(id).locator('.codex-status').getAttribute('data-codex-state'),id==='stale'?'stale':item(id).codex.state,'Card omits its actual runtime state: '+id);
- await hasText(card('active-sibling'),'Wartet');await hasText(card('idle'),'In Arbeit');await hasText(card('unrelated'),'Als Nächstes');
+ for(const id of activeIds){await hasText(card(id),'In Arbeit');assert.equal(await card(id).evaluate(element=>element.classList.contains('needs')),false,id+' remains an attention card while shared work is active');}
+ await hasText(card('idle'),'In Arbeit');await hasText(card('unrelated'),'Als Nächstes');
  const cardSpinners=activeIds.map(id=>card(id).locator('.working-spinner')),cardBefore=await transforms(cardSpinners);await page.waitForTimeout(180);
  const cardAfter=await transforms(cardSpinners);assert.ok(cardBefore.every((transform,index)=>transform!==cardAfter[index]),'Active card spinners remain stationary');
  await page.locator('[data-view="inbox"]').click();
- for(const id of ['active','waiting-input','waiting-approval'])assert.equal(await card(id).isVisible(),true,'Für mich omits an actual owner request: '+id);
- const inboxSpinner=card('active').locator('.working-spinner'),inboxBefore=await inboxSpinner.evaluate(element=>getComputedStyle(element).transform);await page.waitForTimeout(180);
- assert.notEqual(await inboxSpinner.evaluate(element=>getComputedStyle(element).transform),inboxBefore,'Für mich active runtime indicator is stationary');
+ for(const id of activeIds)assert.equal(await card(id).count(),0,'Für mich retains a blocker while its shared task is actively working: '+id);
+ for(const id of ['waiting-input','waiting-approval'])assert.equal(await card(id).isVisible(),true,'Für mich omits an actual owner request: '+id);
 
  await page.locator('[data-view="mindmap"]').click();await page.locator('[data-graph="in"]').click();
  const camera=await page.locator('.graph-layer').getAttribute('transform');await open('active');
@@ -111,7 +116,7 @@ const server=http.createServer(async(request,response)=>{
  assert.equal(await page.locator('#detail-status .working-spinner').count(),1);
  const replyDraft='Der Hauptentwurf bleibt unverändert.',reply=page.locator('#reply');await reply.fill(replyDraft);
  await reply.evaluate(element=>{element.focus();element.setSelectionRange(4,17,'backward');window.__runtimeReply=element;});
- for(const id of ['active','active-sibling','project-runtime'])item(id).codex=runtime('idle',{activity:{kind:'message',text:'Synthetische Aktivität ist beendet'},result:{text:'Synthetisches Ergebnis nach aktiver Arbeit',files:[]}});
+ for(const id of ['active','active-sibling','owner-group-a','owner-group-b','project-runtime'])item(id).codex=runtime('idle',{activity:{kind:'message',text:'Synthetische Aktivität ist beendet'},result:{text:'Synthetisches Ergebnis nach aktiver Arbeit',files:[]}});
  await publish();
  await hasText(page.locator('.codex-result'),'Synthetisches Ergebnis nach aktiver Arbeit');
  assert.equal(await page.locator('#detail-status .working-spinner').count(),0,'Stopped runtime keeps spinning in open detail');
@@ -169,7 +174,7 @@ const server=http.createServer(async(request,response)=>{
  item('waiting-input').codex=runtime('waiting_input',{stale:true,requests:[{...inputRequest,id:'stale-native-input',revision:'c'.repeat(64)}]});await publish();await open('waiting-input');
  const staleRequest=page.locator('.codex-request[data-request-id="stale-native-input"]');
  assert.equal(await staleRequest.locator('textarea').isDisabled(),true);assert.equal(await staleRequest.locator('[type="submit"]').isDisabled(),true);
- await staleRequest.evaluate(form=>form.requestSubmit());await pause(80);assert.equal(posts.length,2,'Stale native prompt sent an answer');assert.equal(await page.locator('#detail-status .working-spinner').count(),0);await close();
+ await staleRequest.evaluate(form=>form.requestSubmit());await pause(80);assert.equal(posts.length,2,'Stale native prompt sent an answer');assert.equal(await page.locator('#detail-status .working-spinner').count(),1,'A stale runtime erased the explicit published In Progress marker');await close();
 
  // A new browser context without a saved override follows system reduced motion.
  const reduced=await browser.newPage({viewport:{width:1100,height:850},serviceWorkers:'block',reducedMotion:'reduce'});

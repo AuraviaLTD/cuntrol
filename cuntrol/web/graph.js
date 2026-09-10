@@ -144,7 +144,7 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   const signal=n.card&&(n.card.status==='BLOCKER'||n.card.needs_owner)&&n.card.unread&&surfacedBlockers.get(n.card.id)!==signalKey;
   if(signal)surfacedBlockers.set(n.card.id,signalKey);
   const working=n.card&&isWorking(n.card),symbol=nodeSymbol(n.card,n.kind==='project');
-  n.el=element('g',{class:'graph-node '+n.kind+(n.card?.status==='BLOCKER'?' blocked':'')+(n.card&&isDueCritical(n.card)?' today-critical':'')+(working?' working':'')+(signal?' new-blocker':''),tabindex:0,role:'button','aria-label':n.label,'data-node':n.id,'data-project':n.project,'data-symbol':symbol,'data-codex-state':runtimeState(n.card)||'untracked'},layer);
+  n.el=element('g',{class:'graph-node '+n.kind+(n.card?.status==='BLOCKER'&&!working?' blocked':'')+(n.card&&isDueCritical(n.card)&&!working?' today-critical':'')+(working?' working':'')+(signal&&!working?' new-blocker':''),tabindex:0,role:'button','aria-label':n.label,'data-node':n.id,'data-project':n.project,'data-symbol':symbol,'data-codex-state':runtimeState(n.card)||'untracked'},layer);
   n.el.style.setProperty('--project-color',colors.get(n.project));
   n.r=n.kind==='project'?15:11;
   element('circle',{r:n.r,class:'node-surface'},n.el);
