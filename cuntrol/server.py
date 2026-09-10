@@ -611,7 +611,13 @@ def handler_for(app):
                     result = app.run_action(card, revision, action, request_id, body.get('opened'))
                     return self.json(200, result)
                 if route == '/api/seen':
-                    app.store.mark_seen(card_id, expected)
+                    seen = body.get('seen', True)
+                    if not isinstance(seen, bool):
+                        raise ValueError('Der Gesehen-Status muss wahr oder falsch sein.')
+                    if seen:
+                        app.store.mark_seen(card_id, expected)
+                    else:
+                        app.store.unmark_seen(card_id, expected)
                     app.changed()
                     return self.json(200, {'ok': True})
                 if route == '/api/codex-request':

@@ -155,6 +155,15 @@ class Store:
             seq = db.execute('SELECT MAX(seq) FROM changes WHERE card=?', (card_id,)).fetchone()[0]
             db.execute('INSERT OR REPLACE INTO seen VALUES(?,?,?,?)', (viewer, card_id, expected, seq))
 
+    def unmark_seen(self, card_id, expected, viewer='owner'):
+        """Restore the unread state without changing the card or its history."""
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            r = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
+            if not r or r['revision'] != expected:
+                raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+            db.execute('DELETE FROM seen WHERE viewer=? AND card=?', (viewer, card_id))
+
     def set_archived(self, card_id, expected, archived, viewer='owner'):
         if not isinstance(archived, bool):
             raise ValueError('Der Archivstatus muss wahr oder falsch sein.')

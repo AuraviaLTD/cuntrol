@@ -101,7 +101,12 @@ function timeTag(value){const d=timestamp(value);if(Number.isNaN(d.getTime()))re
 function updateTimes(){document.querySelectorAll('time[datetime]:not([data-deadline])').forEach(el=>{el.textContent=relativeTime(el.dateTime);});if(lastLocalDay!==localDay()){lastLocalDay=localDay();if(!$('#workspace').hidden)render();}}
 setInterval(updateTimes,30000);
 
-function notify(text){ $('#toast').textContent=text; $('#toast').hidden=false; clearTimeout(notify.timer); notify.timer=setTimeout(()=>$('#toast').hidden=true,5000); }
+function notify(text,action){
+ const toast=$('#toast'),token=(notify.token||0)+1;notify.token=token;clearTimeout(notify.timer);toast.replaceChildren();
+ const message=document.createElement('span');message.textContent=text;toast.append(message);
+ if(action){const button=document.createElement('button');button.type='button';button.className='toast-action';button.textContent=action.label;button.addEventListener('click',async()=>{if(notify.token!==token)return;button.disabled=true;clearTimeout(notify.timer);await action.run();},{once:true});toast.append(button);}
+ toast.hidden=false;notify.timer=setTimeout(()=>{if(notify.token===token)toast.hidden=true;},action?10000:5000);
+}
 let sessionRequired=false,recoveryTimer=null,recoveryAttempt=0;
 function apiError(message,status=0,code='network_error'){return Object.assign(new Error(message),{status,code});}
 async function requestAPI(path,serialized,csrf=''){
@@ -450,7 +455,14 @@ function render(){const now=performance.now();document.documentElement.style.set
 function mindmap(cards){if(!cards.length)return empty('Keine passenden Aufgaben.','Passe die Filter an.');return `<div class="graph-container"><div class="graph-controls"><button data-graph="out" aria-label="Graph verkleinern">−</button><span class="graph-zoom">100%</span><button data-graph="in" aria-label="Graph vergrößern">+</button><button data-graph="reset">Zentrieren</button><button data-graph="expand" aria-pressed="false">Große Ansicht</button></div><svg viewBox="0 0 1000 660" aria-label="Interaktives Projektnetz"><g class="graph-layer"></g></svg><div class="graph-legend" aria-label="Legende"><span>${symbolSVG('project')}Großer Knoten: Projekt</span><span>${symbolSVG('question')}Rückfrage / Entscheidung</span><span>${symbolSVG('action')}Freigabe / deine Aktion</span><span>${symbolSVG('waiting')}Wartet</span><span>${symbolSVG('result')}Ergebnis</span><span><i class="legend-membership" aria-hidden="true"></i>Pfeil: gehört zum Projekt</span><span><i class="legend-parent-arrow" aria-hidden="true"></i>Beschrifteter Pfeil: Hauptprojekt → Unteraufgabe</span><span><i class="legend-arrow" aria-hidden="true"></i>Gestrichelter Pfeil: Voraussetzung → Folgeaufgabe</span><span><i class="legend-blocker" aria-hidden="true"></i>Rot: blockiert oder heute kritisch</span><span><i class="legend-working" aria-hidden="true"></i>Ring: Codex arbeitet</span></div><div class="graph-footer"><span class="graph-selection">${cards.length} Meldungen · ${statusFilter==='all'&&!$('#search').value&&!$('#project-filter').value?'Alle Aufgaben sichtbar':'Gefilterte Ansicht'}</span><button class="graph-show-project" hidden>Projekt öffnen</button></div></div>`;}
 
 
-async function seen(id){const c=data.cards.find(c=>c.id===id);try{await api('seen',{card:id,revision:c.revision});await refresh();notify('Als gesehen markiert. Die Aufgabe bleibt unverändert.');}catch(e){notify(e.message);await refresh();}}
+async function undoSeen(id){
+ const c=data.cards.find(card=>card.id===id);
+ if(!c){notify(window.cuntrolI18n.t('seenUndoUnavailable'));return;}
+ if(c.unread){notify(window.cuntrolI18n.t('seenUndone'));return;}
+ try{await api('seen',{card:id,revision:c.revision,seen:false});await refresh();notify(window.cuntrolI18n.t('seenUndone'));}
+ catch(e){await refresh();const current=data.cards.find(card=>card.id===id);notify(current?.unread?window.cuntrolI18n.t('seenUndone'):e.message);}
+}
+async function seen(id){const c=data.cards.find(c=>c.id===id);try{await api('seen',{card:id,revision:c.revision,seen:true});await refresh();notify(window.cuntrolI18n.t('seenMarked'),{label:window.cuntrolI18n.t('undo'),run:()=>undoSeen(id)});}catch(e){notify(e.message);await refresh();}}
 function focusReplyInput(){
  const reply=$('#reply'), dialog=$('#detail');
  reply.focus({preventScroll:true});

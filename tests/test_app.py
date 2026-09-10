@@ -36,6 +36,15 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(1, len(self.store.snapshot()[0]['changes']))
         with self.assertRaises(ValueError):
             self.store.mark_seen(c['id'], rev)
+
+    def test_seen_can_be_undone_without_changing_the_card(self):
+        c, rev = self.store.get('task:example')
+        self.store.mark_seen(c['id'], rev)
+        self.store.unmark_seen(c['id'], rev)
+        restored = self.store.snapshot()[0]
+        self.assertTrue(restored['unread'])
+        self.assertEqual(rev, restored['revision'])
+        self.assertEqual('BLOCKER', restored['status'])
     def test_replies_idempotent_stale_safe_and_crash_safe(self):
         c, rev = self.store.get('task:example')
         rid = str(uuid.uuid4())
@@ -131,6 +140,17 @@ class HTTPTests(unittest.TestCase):
         self.login();c=self.app.store.snapshot()[0]
         changed=card();changed['outcome']='New version';self.file.write_text(json.dumps(changed))
         self.assertEqual(409,self.request('/api/seen',{'card':c['id'],'revision':c['revision']})[0])
+
+    def test_seen_api_can_restore_unread_and_validates_boolean(self):
+        self.login();c=self.app.store.snapshot()[0]
+        body={'card':c['id'],'revision':c['revision'],'seen':True}
+        self.assertEqual(200,self.request('/api/seen',body)[0])
+        self.assertFalse(self.app.store.snapshot()[0]['unread'])
+        body['seen']=False
+        self.assertEqual(200,self.request('/api/seen',body)[0])
+        self.assertTrue(self.app.store.snapshot()[0]['unread'])
+        body['seen']='false'
+        self.assertEqual(409,self.request('/api/seen',body)[0])
     def test_demo_answer_is_never_delivered(self):
         self.login();c=self.app.store.snapshot()[0]
         request={'card':c['id'],'revision':c['revision'],'text':'Blue','id':str(uuid.uuid4())}
