@@ -122,6 +122,11 @@ def read_records(config, attachments=None):
             if not isinstance(card.get('choices', []), list):
                 card['choices'] = []
             card['choices'] = [c for c in card.get('choices', []) if isinstance(c, str) and 0 < len(c) <= 160][:8]
+            # Choices are executable owner decisions, not historical prose.  A
+            # completed card or a card that no longer needs the owner must not
+            # expose stale source choices while its outcome catches up.
+            if card.get('status') == 'Done' or card.get('needs_owner') is not True:
+                card['choices'] = []
             if 'actions' in card:
                 card['actions'] = [a for a in card['actions'] if isinstance(a,str)][:8] if isinstance(card['actions'],list) else []
             if 'attachments' in card:

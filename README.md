@@ -63,7 +63,13 @@ remote system writer.
   "sources": [{"name": "Team checkpoints", "path": "/private/checkpoints", "visibility": "team"}],
   "desktop": {
     "socket": "/private/codex/ipc/ipc.sock",
-    "allowed_threads": ["explicit-task-id"]
+    "allowed_threads": ["explicit-task-id"],
+    "state_db": "/private/codex/state_5.sqlite",
+    "goals_db": "/private/codex/goals_1.sqlite",
+    "history_db": "/private/codex/thread_history_1.sqlite",
+    "goal_package": "/private/checkpoints/current-goal-package.json",
+    "master_threads": ["explicit-project-master-id"],
+    "master_names": {"explicit-project-master-id": "Readable project name"}
   }
 }
 ```
@@ -366,6 +372,21 @@ request disappears through the live stream without a page refresh.
 
 Existing source-confined image/table/metric attachments remain available. Runtime
 file references do not grant a browser arbitrary filesystem access.
+
+The optional goal and history databases add a read-only **Project masters**
+overview to the existing Projects page. Native goal status and actual turn state
+remain separate: an active goal without a started turn is shown as “start not
+evidenced”, while only a current `inProgress` turn is animated as working. The
+latest completed final response supplies result evidence. `goal_package` may
+point to an existing object with a bounded `targets` array of `thread_id`,
+`project`, and `next_action` fields; it adds the explicitly assigned next step
+without starting or waking a task. Existing card `waiting_on` values appear under
+their own card titles as partial dependencies. These reads run inside Cuntrol's
+existing refresh cycle and do not add a scheduler, model call, or supervisor.
+`master_threads` is the authoritative allowlist; an allowlisted master remains
+visible with an explicit “No native goal” state when its goal row is absent.
+Optional `master_names` keeps the stable project identity independent of whichever
+existing card currently represents that master.
 
 
 ## Combined scope and search row

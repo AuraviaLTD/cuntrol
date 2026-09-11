@@ -279,12 +279,29 @@ let browser;
   assert.deepEqual(await decisionChoices.evaluateAll(buttons => buttons.map(button => button.dataset.choice)), ['Fortfahren.', 'Noch nicht fortfahren.'], 'One-sided negative decision has no affirmative path');
   await navigate('kanban');
   assert.equal(await page.locator('[data-card-id="t:passive-expired"]').count(), 1, 'Expired passive card disappeared from All tasks');
+  Object.assign(team[3], {next:'Execute the exact next step', waiting_on:'Provider reply for this exact task', goal_primary:true,goal:{id:'goal-running',objective:'Reach the verified customer outcome',status:'active',created_at:now.getTime()/1000-600,updated_at:now.getTime()/1000,work_state:'running',actual_start_at:now.getTime()/1000-300,current_turn:{id:'turn-live',status:'inProgress',started_at:now.getTime()/1000-300},last_result:{text:'Previous verified result',turn_id:'turn-done',completed_at:now.getTime()/1000-400},next_action:'Run the concrete accepted check.'}});
+  Object.assign(team[5], {kind:'Project',status:'In Progress',goal_primary:true,goal:{id:'goal-unstarted',objective:'A newly assigned goal',status:'active',created_at:now.getTime()/1000,updated_at:now.getTime()/1000,work_state:'not_started',actual_start_at:null,current_turn:null,last_result:null,next_action:'Start the first bounded task.'}});
+  fixture.version++; await page.evaluate(() => refresh());
+  assert.equal(await page.locator('[data-card-id="t:waiting"].working').count(), 0, 'A newly activated project goal inherited a false working animation');
+  assert.ok((await page.locator('[data-card-id="t:waiting"] .badge').innerText()).includes('Start noch nicht belegt'));
+  await navigate('projects');
+  assert.equal(await page.locator('.master-card').count(), 2, 'Project master overview omitted a native goal');
+  assert.equal(await page.locator('.master-card.working').count(), 1, 'Goal activation was mistaken for running work');
+  assert.equal(await page.locator('.master-card .working-indicator').count(), 1, 'Only the evidenced running turn should animate');
+  const runningMaster = page.locator('[data-master-thread="synthetic-owner-t:working"]');
+  assert.ok((await runningMaster.innerText()).includes('Goal aktiv'));
+  assert.ok((await runningMaster.innerText()).includes('Arbeitet jetzt'));
+  assert.ok((await runningMaster.innerText()).includes('Previous verified result'));
+  assert.ok((await runningMaster.innerText()).includes('Run the concrete accepted check.'));
+  await runningMaster.locator('.master-dependencies summary').click();
+  assert.ok((await runningMaster.innerText()).includes('Provider reply for this exact task'));
+  assert.ok((await page.locator('[data-master-thread="synthetic-owner-t:waiting"]').innerText()).includes('Start noch nicht belegt'));
   assert.deepEqual(unexpected, [], 'Status navigation called an unexpected API or mutation');
   assert.deepEqual(errors, [], 'Browser JavaScript errors');
   console.log(JSON.stringify({passed: true, checks: ['scoped counters and exact inbox filters', 'answered blocker and due-critical distinction',
     'search/project counters without changing scope badges', 'keyboard activation and clear', 'URL reload/back/forward',
     'scope and broad-view filter continuity', 'combined scope union with visibility-aware decision deduplication', 'combined scope reload/history/search/project/graph/archive',
-    'answered/changes navigation reset', 'default full graph and distinct filtered cameras', 'right-aligned shared search row at 1280/1440', 'distinct filled scopes and neutral statuses in dark/light', 'compact desktop and 375px controls', 'stale choice suppression and balanced decisions', '24-hour passive inbox aging']}));
+    'answered/changes navigation reset', 'default full graph and distinct filtered cameras', 'right-aligned shared search row at 1280/1440', 'distinct filled scopes and neutral statuses in dark/light', 'compact desktop and 375px controls', 'stale choice suppression and balanced decisions', '24-hour passive inbox aging', 'native goal versus evidenced work state and exact dependency']}));
 })().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {

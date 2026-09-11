@@ -83,6 +83,19 @@ class SourceTests(unittest.TestCase):
             self.assertEqual('project:a',card['parent_id'])
             self.assertNotIn('depends_on',card)
 
+    def test_choices_are_only_exposed_for_an_open_owner_decision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'card.json'
+            base = dict(id='decision', title='Payment decision', project='Private', kind='Decision',
+                        visibility='private', choices=['Pay now', 'Do not pay'])
+            config = dict(sources=[dict(path=temp, visibility='private')])
+            for fields in ({'status':'Done', 'needs_owner':True},
+                           {'status':'Waiting', 'needs_owner':False}):
+                path.write_text(json.dumps({**base, **fields}))
+                self.assertEqual([], read_records(config)[0]['choices'])
+            path.write_text(json.dumps({**base, 'status':'BLOCKER', 'needs_owner':True}))
+            self.assertEqual(base['choices'], read_records(config)[0]['choices'])
+
 
 class TimingSourceTests(unittest.TestCase):
     def setUp(self):

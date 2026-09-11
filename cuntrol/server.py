@@ -26,6 +26,7 @@ from .thread_lifecycle import ThreadLifecycle
 from .telemetry import MachineTelemetry
 from .cluster_metrics import collect_cluster
 from .usage import UsageSnapshot
+from .goal_state import GoalState
 
 WEB = Path(__file__).resolve().parent / 'web'
 FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'style.css', 'manifest.webmanifest', 'sw.js')
@@ -100,6 +101,8 @@ class App:
         self.usage = UsageSnapshot(config.get('usage', {}))
         adapter = config.get('desktop', {})
         self.thread_lifecycle = ThreadLifecycle(adapter.get('state_db'), state / 'thread-lifecycle.json')
+        self.goal_state = GoalState(adapter.get('goals_db'), adapter.get('history_db'), adapter.get('state_db'),
+                                    adapter.get('goal_package'), adapter.get('master_threads'), adapter.get('master_names'))
         self._owner_cards = self.store.snapshot()
         self.desktop = Desktop(adapter['socket'], adapter.get('allowed_threads', []), adapter.get('open_unloaded', False)) if adapter.get('socket') else None
         if self.desktop:
@@ -193,7 +196,9 @@ class App:
                 changed = self.error != error
                 self.error = error
             # Owner lifecycle still changes when an independent source is offline.
-            if self.thread_lifecycle.refresh(self._owner_cards) or changed:
+            lifecycle_changed = self.thread_lifecycle.refresh(self._owner_cards)
+            goal_changed = self.goal_state.refresh(self._owner_cards)
+            if lifecycle_changed or goal_changed or changed:
                 self.changed()
             if self.runtime:
                 self.runtime.set_cards(self.thread_lifecycle.project(self.store.snapshot()))
@@ -333,6 +338,8 @@ class App:
         with self.lock:
             cards = self.thread_lifecycle.project(cards)
             metadata['thread_error'] = self.thread_lifecycle.error
+            cards = self.goal_state.project(cards)
+            metadata['goal_error'] = self.goal_state.error
         cards = [c for c in cards if c['owner_state'] != 'removed']
         for card in cards:
             card['archived_manually'] = card['archived']
