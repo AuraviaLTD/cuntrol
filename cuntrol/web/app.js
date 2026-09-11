@@ -81,6 +81,21 @@ function currentReply(c){return (c.replies||[]).find(r=>r.revision===c.revision)
 function isAnswered(c){const latest=currentReply(c);return latest?.state==='delivered'||(data.demo&&latest?.state==='demo');}
 function answerIsPending(c){return ['sending','queued'].includes(currentReply(c)?.state);}
 function answerWasSubmitted(c){return ['sending','queued','unknown','delivered'].includes(currentReply(c)?.state)||(data.demo&&currentReply(c)?.state==='demo');}
+const passiveLifetime=24*60*60*1000;
+function hasImmediateAction(c){return (c.actions||[]).some(action=>action?.kind&&action.kind!=='open_task');}
+function isPassiveCard(c){return !isAttention(c)&&!isWorking(c)&&!hasRuntimeRequest(c)&&!answerIsPending(c)&&!hasImmediateAction(c);}
+function passiveProgress(c){
+ if(!isPassiveCard(c))return null;
+ const verified=new Date(c.verified_at).getTime();if(!Number.isFinite(verified))return null;
+ return Math.max(0,(Date.now()-verified)/passiveLifetime);
+}
+function passiveStep(progress){return Math.min(23,Math.max(0,Math.floor(progress*24)));}
+function passiveExpired(c){const progress=passiveProgress(c);return progress!==null&&progress>=1;}
+function actionableChoices(c){
+ if(!c.needs_owner)return [];
+ const choices=c.choices||[];
+ return choices.length===1&&choiceTone(choices[0])==='negative'?['Fortfahren.',choices[0]]:choices;
+}
 function attentionCards(cards){
  const items=cards.filter(c=>(isOpen(c)||hasRuntimeRequest(c))&&isAttention(c)).sort((a,b)=>urgencyRank(b)-urgencyRank(a)),tasks=items.filter(c=>c.kind!=='Project'),keys=new Set();
  return items.filter(c=>{
@@ -101,7 +116,11 @@ function relativeTime(value){
  }
 }
 function timeTag(value){const d=timestamp(value);if(Number.isNaN(d.getTime()))return '<span>Zeitpunkt fehlt</span>';const absolute=d.toLocaleString(window.cuntrolI18n.locale(),{dateStyle:'full',timeStyle:'long'});return `<time datetime="${d.toISOString()}" title="${esc(absolute)}">${esc(relativeTime(value))}</time>`;}
-function updateTimes(){document.querySelectorAll('time[datetime]:not([data-deadline])').forEach(el=>{el.textContent=relativeTime(el.dateTime);});if(lastLocalDay!==localDay()){lastLocalDay=localDay();if(!$('#workspace').hidden)render();}}
+function updateTimes(){
+ document.querySelectorAll('time[datetime]:not([data-deadline])').forEach(el=>{el.textContent=relativeTime(el.dateTime);});
+ let expired=false;document.querySelectorAll('.card[data-passive-since]').forEach(card=>{const age=(Date.now()-Number(card.dataset.passiveSince))/passiveLifetime;if(age>=1)expired=true;else{const before=Number(card.dataset.passiveStep),after=passiveStep(age);if(before!==after){card.classList.remove(`passive-age-${before}`);card.classList.add(`passive-age-${after}`);card.dataset.passiveStep=String(after);}}});
+ if(expired||lastLocalDay!==localDay()){lastLocalDay=localDay();if(!$('#workspace').hidden)render();}
+}
 setInterval(updateTimes,30000);
 
 function notify(text,action){
@@ -256,9 +275,10 @@ function filterStatus(cards,filter=statusFilter){
  if(filter==='unread')return cards.filter(c=>c.unread);
  return cards;
 }
-function filtered(){return filterStatus(baseFiltered());}
+function visibleBase(){const cards=baseFiltered();return view==='inbox'?cards.filter(c=>!passiveExpired(c)):cards;}
+function filtered(){return filterStatus(visibleBase());}
 function renderStatusFilters(){
- const base=baseFiltered();
+ const base=visibleBase();
  const focused=document.activeElement?.closest('#metrics button[data-status-filter]')?.dataset.statusFilter;
  $('#metrics').innerHTML=Object.entries(statusFilters).map(([key,label])=>`<button type="button" class="metric ${key==='attention'?'attention':''}" data-status-filter="${key}" aria-pressed="${statusFilter===key}" title="${key==='all'?'Statusfilter aufheben':label+' im gewählten Bereich anzeigen'}"><span>${label}</span>${key==='all'?'':`<b>${filterStatus(base,key).length}</b>`}</button>`).join('');
  if(focused)$('#metrics [data-status-filter="'+focused+'"]')?.focus({preventScroll:true});
@@ -320,8 +340,8 @@ async function runDirectAction(id,action){
  finally{actionRequests.delete(key);updateActionButtons();}
 }
 function cardChoices(c){
- if(!isOpen(c)||ownerUnavailable(c)||hasRuntimeRequest(c)||answerWasSubmitted(c)||!(c.thread_id||data.demo)||!c.choices?.length)return '';
- const choices=orderedChoices(c.choices).map(choice=>choiceButton(choice,`title="Diese Antwort sofort senden" ${sending?'disabled':''} data-id="${esc(c.id)}"`,'card-choice'));
+ const available=actionableChoices(c);if(!isOpen(c)||ownerUnavailable(c)||hasRuntimeRequest(c)||answerWasSubmitted(c)||!(c.thread_id||data.demo)||!available.length)return '';
+ const choices=orderedChoices(available).map(choice=>choiceButton(choice,`title="Diese Antwort sofort senden" ${sending?'disabled':''} data-id="${esc(c.id)}"`,'card-choice'));
  return `<div class="choices choice-row card-choices" aria-label="Antwortvorschläge">${choices.slice(0,3).join('')}${choices.length>3?`<details><summary>Weitere ${choices.length-3} Antworten</summary><div class="choices choice-row">${choices.slice(3).join('')}</div></details>`:''}</div>`;
 }
 function choiceTone(choice){
@@ -437,7 +457,9 @@ function archiveButton(c){if(ownerUnavailable(c))return '<span class="hint">Aufg
 function card(c){
  const answered=isAnswered(c),pending=answerIsPending(c),needs=(isAttention(c)&&!answered&&!pending)||hasRuntimeRequest(c);
  const badge=isWorking(c)?'In Arbeit':pending?'Wartet auf Zustellung':codexRuntime(c)?labels[c.status]||c.status:answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.unread?'Neu':labels[c.status];
- return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''}" data-card-id="${esc(c.id)}">${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${cardText(c)}${mailPreview(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${sourceLink(c,true)}${archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
+ const progress=view==='inbox'?passiveProgress(c):null,passive=progress!==null;
+ const step=passive?passiveStep(progress):null;
+ return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''} ${passive?`passive-aging passive-age-${step}`:''}" data-card-id="${esc(c.id)}"${passive?` data-passive-since="${new Date(c.verified_at).getTime()}" data-passive-step="${step}"`:''}>${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${cardText(c)}${mailPreview(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${sourceLink(c,true)}${archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
 }
 function empty(title,text){return `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;}
 function group(title,cards,note=''){return `<div class="section-label">${esc(title)} <small>${cards.length} ${esc(note)}</small></div><div class="grid">${cards.map(card).join('')}</div>`;}
@@ -500,7 +522,7 @@ function renderDetail(c){
   detailMarkup.set(key,html);
  }
  renderCodexRequests(c);
- const choices=orderedChoices(hasRuntimeRequest(c)?[]:c.choices||[]).map(choice=>choiceButton(choice)).join('');
+ const choices=orderedChoices(hasRuntimeRequest(c)?[]:actionableChoices(c)).map(choice=>choiceButton(choice)).join('');
  if($('#choices').innerHTML!==choices){const focused=document.activeElement?.closest('#choices [data-choice]')?.dataset.choice;$('#choices').innerHTML=choices;if(focused)[...$('#choices').children].find(b=>b.dataset.choice===focused)?.focus({preventScroll:true});}
  $('#reply-form').hidden=ownerUnavailable(c)||(!c.thread_id&&!data.demo);
  $('label[for="reply"]').textContent=hasRuntimeRequest(c)?'Weitere Anweisung an die zuständige Aufgabe':'Deine Antwort oder nächste Anweisung';

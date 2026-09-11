@@ -62,6 +62,7 @@ let browser;
     const request = route.request(), endpoint = new URL(request.url()).pathname;
     if (request.method() === 'GET' && endpoint === '/api/snapshot') return route.fulfill({json: fixture});
     if (request.method() === 'GET' && endpoint === '/api/machines') return route.fulfill({json: {enabled: false, interval_seconds: 30, machines: []}});
+    if (request.method() === 'GET' && endpoint === '/api/usage') return route.fulfill({json: {enabled: false, accounts: [], errors: []}});
     if (request.method() === 'GET' && endpoint === '/api/events') return route.fulfill({contentType: 'text/event-stream', body: `retry: 60000\n\ndata: ${fixture.version}\n\n`});
     unexpected.push(request.method() + ' ' + endpoint);
     return route.fulfill({status: 409, json: {error: 'Unexpected mutation in isolated filter test'}});
@@ -253,12 +254,37 @@ let browser;
       await page.locator('.scope-filter-bar').screenshot({path:path.join(root,`output/filters-shared-row-${width}-${dark?'dark':'light'}.png`)});
     }
   }
+  // Completed source choices must never survive as actionable buttons. Passive
+  // inbox updates fade for one day, then leave the inbox while staying in the
+  // complete task views.
+  await page.setViewportSize({width: 1440, height: 1040});
+  fixture.cards.push(
+    card('t:passive-aging', 'PASSIVE AGING', {status: 'Done', unread: true, verified_at: new Date(now.getTime()-12*60*60*1000).toISOString()}),
+    card('t:passive-expired', 'PASSIVE EXPIRED', {status: 'Done', unread: true, verified_at: new Date(now.getTime()-25*60*60*1000).toISOString()}),
+    card('t:stale-choices', 'STALE CHOICES', {status: 'Waiting', unread: true, needs_owner: false, choices: ['Jetzt bezahlen.', 'Noch nicht bezahlen.']}),
+    card('t:one-sided', 'ONE SIDED DECISION', {status: 'BLOCKER', needs_owner: true, choices: ['Noch nicht fortfahren.']})
+  );
+  fixture.version++;
+  await page.locator('[data-scope="team"]').click(); await navigate('inbox'); await chip('all').click(); await page.evaluate(() => refresh());
+  const aging = page.locator('[data-card-id="t:passive-aging"]');
+  await aging.waitFor();
+  const agingOpacity = Number(await aging.evaluate(el => getComputedStyle(el).opacity));
+  assert.ok(agingOpacity > .5 && agingOpacity < .7, `12-hour passive card opacity is ${agingOpacity}`);
+  assert.equal(await page.locator('[data-card-id="t:passive-expired"]').count(), 0, 'Expired passive card remains in For me');
+  assert.equal(await page.locator('[data-card-id="t:stale-choices"] .card-choice').count(), 0, 'Closed decision still exposes stale choices');
+  await page.locator('[data-card-id="t:stale-choices"] .open').click();
+  assert.equal(await page.locator('#choices button').count(), 0, 'Closed decision exposes stale choices in its detail view');
+  await page.locator('#detail').press('Escape');
+  const decisionChoices = page.locator('[data-card-id="t:one-sided"] .card-choice');
+  assert.deepEqual(await decisionChoices.evaluateAll(buttons => buttons.map(button => button.dataset.choice)), ['Fortfahren.', 'Noch nicht fortfahren.'], 'One-sided negative decision has no affirmative path');
+  await navigate('kanban');
+  assert.equal(await page.locator('[data-card-id="t:passive-expired"]').count(), 1, 'Expired passive card disappeared from All tasks');
   assert.deepEqual(unexpected, [], 'Status navigation called an unexpected API or mutation');
   assert.deepEqual(errors, [], 'Browser JavaScript errors');
   console.log(JSON.stringify({passed: true, checks: ['scoped counters and exact inbox filters', 'answered blocker and due-critical distinction',
     'search/project counters without changing scope badges', 'keyboard activation and clear', 'URL reload/back/forward',
     'scope and broad-view filter continuity', 'combined scope union with visibility-aware decision deduplication', 'combined scope reload/history/search/project/graph/archive',
-    'answered/changes navigation reset', 'default full graph and distinct filtered cameras', 'right-aligned shared search row at 1280/1440', 'distinct filled scopes and neutral statuses in dark/light', 'compact desktop and 375px controls']}));
+    'answered/changes navigation reset', 'default full graph and distinct filtered cameras', 'right-aligned shared search row at 1280/1440', 'distinct filled scopes and neutral statuses in dark/light', 'compact desktop and 375px controls', 'stale choice suppression and balanced decisions', '24-hour passive inbox aging']}));
 })().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {
   await browser?.close();
   if (server.exitCode === null) {
