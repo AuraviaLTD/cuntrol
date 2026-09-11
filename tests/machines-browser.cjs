@@ -17,8 +17,8 @@ let browser;
  const gib=1073741824,observed=new Date().toISOString();
  const unavailable={id:'unavailable',name:'Cluster offline',role:'cluster',state:'unavailable',observed_at:null,cpu_mhz:null,cpu_cores:null,temperature_c:null,load:null,memory:null,swap:null,unavailable_reason:'Messquelle nicht erreichbar'};
  const partial={id:'partial',name:'Cluster 1',role:'cluster',state:'partial',observed_at:observed,cpu_mhz:2300,cpu_mhz_kind:'reported',cpu_cores:4,cpu_percent:26.5,temperature_c:null,load:null,memory:{used_bytes:10*gib,total_bytes:16*gib},swap:{used_bytes:gib,total_bytes:4*gib},unavailable_reason:'Virtuelle Maschine ohne Temperatursensor und Lastdurchschnitt'};
- const local={id:'nuc',name:'NUC',role:'local',state:'ok',observed_at:observed,cpu_mhz:2450,cpu_mhz_kind:'current',cpu_cores:8,temperature_c:56.25,load:[1.25,0.5,0],memory:{used_bytes:8*gib,total_bytes:32*gib},swap:{used_bytes:0,total_bytes:0},unavailable_reason:null};
- const stale={id:'stale',name:'Cluster 2',role:'cluster',state:'stale',observed_at:observed,cpu_mhz:850,cpu_cores:2,temperature_c:41,load:[4,3,2],memory:null,swap:null,unavailable_reason:'Messung veraltet'};
+ const local={id:'nuc',name:'NUC',role:'local',state:'ok',observed_at:observed,cpu_mhz:2450,cpu_mhz_kind:'current',cpu_cores:8,cpu_percent:18.5,temperature_c:56.25,load:[1.25,0.5,0],memory:{used_bytes:8*gib,total_bytes:32*gib},swap:{used_bytes:0,total_bytes:0},unavailable_reason:null};
+ const stale={id:'stale',name:'Cluster 2',role:'cluster',state:'stale',observed_at:observed,cpu_mhz:850,cpu_cores:2,cpu_percent:72,temperature_c:41,load:[4,3,2],memory:null,swap:null,unavailable_reason:'Messung veraltet'};
  const fixture={enabled:true,interval_seconds:15,machines:[unavailable,partial,local,stale],cluster:{nodes:[{id:'partial',name:'Talos · Control plane',ready:true,disk_pressure:false,memory_pressure:false,pid_pressure:false,schedulable:true},{id:'stale',name:'Talos · Worker',ready:true,disk_pressure:false,memory_pressure:false,pid_pressure:false,schedulable:true}],workload_state:'ok',workloads:[]}};
  let reads=0,mode='ok';
  await page.route('**/api/machines',route=>{reads++;if(mode==='hanging')return;if(mode==='offline')return route.abort('failed');if(mode==='unauthorized')return route.fulfill({status:401,json:{error:'Authentication required'}});return route.fulfill({json:fixture});});
@@ -33,13 +33,16 @@ let browser;
  const order=await page.locator('#machine-rows tr').evaluateAll(rows=>rows.map(row=>row.dataset.machineId));
  if(JSON.stringify(order)!==JSON.stringify(['nuc','unavailable','partial','stale']))throw Error('Local NUC is not first, with cluster machines below');
  if(!await page.locator('#workspace').evaluate(workspace=>workspace.firstElementChild.id==='machine-telemetry'))throw Error('Machine panel is not at the top of the authenticated workspace');
- if(await page.locator('.machine-table thead th[scope="col"]').count()!==6||await page.locator('.machine-table tbody th[scope="row"]').count()!==4)throw Error('Machine overview lacks table headers');
+ if(await page.locator('.machine-table thead th[scope="col"]').count()!==7||await page.locator('.machine-table tbody th[scope="row"]').count()!==4)throw Error('Machine overview lacks table headers');
  const expectText=async(locator,text)=>{if(!(await locator.innerText()).includes(text))throw Error(`Missing machine value: ${text}`);};
  await expectText(row('nuc').locator('[data-measure="cpu"]'),'2,45 GHz');
  await expectText(row('nuc').locator('[data-measure="cpu"]'),'Ø aktuell');
  await expectText(row('nuc').locator('[data-measure="temperature"]'),'56,3 °C');
+ await expectText(row('nuc').locator('[data-measure="cpu-usage"]'),'18,5 %');
+ const cpuMeter=await row('nuc').locator('[data-measure="cpu-usage"] meter').evaluate(m=>({value:m.value,max:m.max,label:m.getAttribute('aria-label')}));
+ if(cpuMeter.value!==18.5||cpuMeter.max!==100||!cpuMeter.label.includes('CPU-Auslastung'))throw Error('CPU utilization meter lacks truthful accessible values');
  await expectText(row('nuc').locator('[data-measure="load"]'),'1,25 / 0,50 / 0,00');
- await expectText(row('nuc').locator('[data-measure="load"]'),'8 logischen Kernen');
+ await expectText(row('nuc').locator('[data-measure="load"]'),'8 logische Kerne');
  await expectText(row('nuc').locator('[data-measure="memory"]'),'8,00 / 32,00 GiB');
  await expectText(row('nuc').locator('[data-measure="swap"]'),'Aus');
  if(await row('nuc').locator('[data-measure="swap"] meter').count())throw Error('Disabled swap rendered a capacity meter');
@@ -47,7 +50,7 @@ let browser;
  if(meter.value!==8*gib||meter.max!==32*gib||!meter.label.includes('RAM'))throw Error('RAM capacity meter lacks truthful accessible values');
  await expectText(row('partial').locator('[data-measure="cpu"]'),'Gemeldet');
  if(!await row('partial').locator('[data-measure="cpu"] small').getAttribute('title').then(t=>t.includes('kein aktueller Messwert')))throw Error('Reported CPU clock claims a current average');
- await expectText(row('partial').locator('[data-measure="load"]'),'26,5 % CPU');
+ await expectText(row('partial').locator('[data-measure="cpu-usage"]'),'26,5 %');
  if(await row('partial').locator('[data-measure="load"] .machine-missing').innerText()!=='—')throw Error('CPU utilization masquerades as a load average');
  await expectText(row('partial').locator('[data-measure="swap"]'),'1,00 / 4,00 GiB');
  await page.locator('#cluster-overview summary').click();
@@ -65,7 +68,7 @@ let browser;
  }
  await expectText(row('stale').locator('[data-measure="cpu"]'),'850 MHz');
  if(await row('stale').getAttribute('data-machine-state')!=='stale')throw Error('Stale measurement lacks its visible status');
- for(const measure of ['cpu','temperature','load','memory','swap']){
+ for(const measure of ['cpu','temperature','cpu-usage','load','memory','swap']){
   if(await row('unavailable').locator(`[data-measure="${measure}"] .machine-missing`).innerText()!=='—')throw Error(`Unavailable ${measure} is displayed as a number`);
  }
  if(await row('unavailable').locator('time').count())throw Error('Unavailable machine invents an observation timestamp');

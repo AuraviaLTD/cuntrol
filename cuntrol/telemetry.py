@@ -55,6 +55,30 @@ def memory_sample(text):
     return usage('MemTotal', available), usage('SwapTotal', values.get('SwapFree'))
 
 
+def cpu_times(text):
+    """Return cumulative total and idle CPU ticks from the aggregate proc row."""
+    line = next((line for line in text.splitlines() if line.startswith('cpu ')), '')
+    try:
+        values = [int(value) for value in line.split()[1:]]
+    except ValueError:
+        return None
+    if len(values) < 4 or any(value < 0 for value in values):
+        return None
+    # guest and guest_nice are already included in user and nice.
+    total = sum(values[:8])
+    idle = values[3] + (values[4] if len(values) > 4 else 0)
+    return total, idle
+
+
+def cpu_utilization(previous, current):
+    if not previous or not current:
+        return None
+    total, idle = current[0] - previous[0], current[1] - previous[1]
+    if total <= 0 or idle < 0 or idle > total:
+        return None
+    return finite((total - idle) / total * 100, high=100)
+
+
 def local_sample(name=None, proc=Path('/proc'), sys=Path('/sys'), load_reader=os.getloadavg):
     machine = empty_machine('local', name or socket.gethostname(), 'local')
     cpuinfo = read(proc / 'cpuinfo')
@@ -108,6 +132,7 @@ class MachineTelemetry:
         self.lock = threading.Lock()
         self.next_sample = 0
         self.running = False
+        self.local_cpu_times = cpu_times(read(Path('/proc/stat')))
         self.rows = [empty_machine('local', config.get('local_name') or socket.gethostname(), 'local')]
         self.rows.extend(empty_machine(node['id'], node.get('name', node['id']), 'cluster') for node in config.get('nodes', []))
         self.cluster = None
@@ -122,8 +147,12 @@ class MachineTelemetry:
 
     def collect(self):
         try:
+            current_cpu_times = cpu_times(read(Path('/proc/stat')))
+            with self.lock:
+                previous_cpu_times, self.local_cpu_times = self.local_cpu_times, current_cpu_times
             try:
                 local = local_sample(self.config.get('local_name'))
+                local['cpu_percent'] = cpu_utilization(previous_cpu_times, current_cpu_times)
             except Exception:
                 with self.lock:
                     local = copy.deepcopy(self.rows[0])

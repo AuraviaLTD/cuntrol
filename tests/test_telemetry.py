@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from cuntrol.telemetry import MachineTelemetry, empty_machine, finite, local_sample, memory_sample
+from cuntrol.telemetry import MachineTelemetry, cpu_times, cpu_utilization, empty_machine, finite, local_sample, memory_sample
 
 
 class LocalTelemetryTests(unittest.TestCase):
@@ -37,6 +37,15 @@ class LocalTelemetryTests(unittest.TestCase):
         self.assertEqual('current', row['cpu_mhz_kind'])
         self.assertEqual(2, row['cpu_cores'])
         self.assertEqual([0.25, 1.5, 2.0], row['load'])
+
+    def test_cpu_utilization_uses_aggregate_busy_delta(self):
+        before = cpu_times('cpu  100 20 30 850 0 0 0 0 5 2\ncpu0 1 2 3 4')
+        after = cpu_times('cpu  125 20 35 920 10 0 0 0 8 3')
+        self.assertEqual((1000, 850), before)
+        self.assertEqual((1110, 930), after)
+        self.assertAlmostEqual(27.2727, cpu_utilization(before, after), places=3)
+        self.assertIsNone(cpu_times('cpu broken'))
+        self.assertIsNone(cpu_utilization(after, before))
 
     def test_cpuinfo_fallback_ignores_invalid_frequency_and_clockless_cpu(self):
         self.write(self.proc / 'cpuinfo', 'processor\t: 0\ncpu MHz\t: 1200\nprocessor\t: 1\ncpu MHz\t: 2000\n'

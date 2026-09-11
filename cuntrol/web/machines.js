@@ -19,8 +19,12 @@
   const values=machine.load;
   const hasLoad=Array.isArray(values)&&values.length===3&&values.every(known);
   const value=hasLoad?values.map(v=>number(v)).join(' / '):unavailable('Systemlast');
-  const cpu=!hasLoad&&known(machine.cpu_percent)?`<span class="machine-cpu-usage" title="CPU-Auslastung; kein Lastdurchschnitt">${number(machine.cpu_percent,1)} % CPU</span> · `:'';
-  return `${value}<small>${cpu}${Number.isInteger(machine.cpu_cores)&&machine.cpu_cores>0?`${hasLoad?'bei ':''}${machine.cpu_cores} logischen Kernen`:'Kernanzahl nicht verfügbar'}</small>`;
+  return `${value}<small>${Number.isInteger(machine.cpu_cores)&&machine.cpu_cores>0?`${machine.cpu_cores} logische Kerne`:'Kernanzahl nicht verfügbar'}</small>`;
+ }
+ function cpuUsage(machine){
+  if(!known(machine.cpu_percent))return unavailable('CPU-Auslastung');
+  const percent=Math.min(100,machine.cpu_percent),text=`${number(percent,1)} %`;
+  return `<span>${text}</span><meter min="0" max="100" value="${percent}" aria-label="CPU-Auslastung: ${text}" title="${text}"></meter>`;
  }
  function usage(value,label){
   if(label==='Swap'&&known(value?.total_bytes)&&value.total_bytes===0)return '<span class="machine-off" title="Kein Swap eingerichtet">Aus</span>';
@@ -33,7 +37,7 @@
   const aged=validTime&&Date.now()-observed.getTime()>Math.max(60000,interval*3);
   const state=(offline&&validTime)||aged?'stale':offline?'unavailable':Object.hasOwn(statuses,machine.state)?machine.state:'unavailable';
   const stamp=validTime?`<time datetime="${observed.toISOString()}" title="${escape(observed.toLocaleString('de-DE',{dateStyle:'full',timeStyle:'long'}))}">${observed.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',second:'2-digit'})}</time>`:'<span title="Noch kein Messzeitpunkt verfügbar">—</span>';
-  return `<tr data-machine-id="${escape(machine.id)}" data-machine-state="${state}"><th scope="row"><span class="machine-name" title="${escape(machine.name)}">${escape(machine.name)}</span><span class="machine-meta"><span class="machine-role">${machine.role==='local'?'Lokal':'Cluster'}</span><span class="machine-state" title="${escape(machine.unavailable_reason||statuses[state])}">${statuses[state]}</span>${stamp}</span></th><td data-measure="cpu">${frequency(machine,state)}</td><td data-measure="temperature">${known(machine.temperature_c)?`${number(machine.temperature_c,1)} °C`:unavailable('CPU-Temperatur')}</td><td data-measure="load">${load(machine)}</td><td data-measure="memory">${usage(machine.memory,'RAM')}</td><td data-measure="swap">${usage(machine.swap,'Swap')}</td></tr>`;
+  return `<tr data-machine-id="${escape(machine.id)}" data-machine-state="${state}"><th scope="row"><span class="machine-name" title="${escape(machine.name)}">${escape(machine.name)}</span><span class="machine-meta"><span class="machine-role">${machine.role==='local'?'Lokal':'Cluster'}</span><span class="machine-state" title="${escape(machine.unavailable_reason||statuses[state])}">${statuses[state]}</span>${stamp}</span></th><td data-measure="cpu">${frequency(machine,state)}</td><td data-measure="temperature">${known(machine.temperature_c)?`${number(machine.temperature_c,1)} °C`:unavailable('CPU-Temperatur')}</td><td data-measure="cpu-usage">${cpuUsage(machine)}</td><td data-measure="load">${load(machine)}</td><td data-measure="memory">${usage(machine.memory,'RAM')}</td><td data-measure="swap">${usage(machine.swap,'Swap')}</td></tr>`;
  }
  function clusterMetric(label,value,detail,percent=null){
   const measured=known(percent),bounded=measured?Math.min(100,percent):0;
@@ -63,7 +67,7 @@
   if(payload?.enabled===false){panel.hidden=true;rows.replaceChildren();return;}
   const machines=Array.isArray(payload?.machines)?payload.machines:[];
   const sorted=machines.map((machine,index)=>({machine,index})).sort((a,b)=>Number(a.machine.role!=='local')-Number(b.machine.role!=='local')||a.index-b.index);
-  rows.innerHTML=sorted.map(({machine})=>row(machine,offline)).join('')||`<tr><td colspan="6" class="machine-empty">${offline?'Messwerte derzeit nicht erreichbar.':'Keine Maschinen konfiguriert.'}</td></tr>`;
+  rows.innerHTML=sorted.map(({machine})=>row(machine,offline)).join('')||`<tr><td colspan="7" class="machine-empty">${offline?'Messwerte derzeit nicht erreichbar.':'Keine Maschinen konfiguriert.'}</td></tr>`;
   clusterOverview(offline?null:payload?.cluster,machines);
   sync.textContent=offline?'Verbindung unterbrochen · letzte Messung':`Alle ${number(interval/1000,0)} Sekunden`;
   panel.hidden=false;
