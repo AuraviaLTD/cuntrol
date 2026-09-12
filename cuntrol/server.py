@@ -27,9 +27,10 @@ from .telemetry import MachineTelemetry
 from .cluster_metrics import collect_cluster
 from .usage import UsageSnapshot
 from .goal_state import GoalState
+from .telegram_groups import TelegramGroupStore
 
 WEB = Path(__file__).resolve().parent / 'web'
-FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'style.css', 'manifest.webmanifest', 'sw.js')
+FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'style.css', 'manifest.webmanifest', 'sw.js')
 
 
 def reply_progress(reply, runtime):
@@ -69,6 +70,7 @@ class App:
         self.state = state
         self.store = Store(state / 'cuntrol.sqlite3')
         os.chmod(state / 'cuntrol.sqlite3', 0o600)
+        self.telegram_groups = TelegramGroupStore(state / 'telegram-groups.sqlite3')
         token_file = state / 'access-token'
         if not token_file.exists():
             token_file.write_text(secrets.token_urlsafe(32))
@@ -362,7 +364,7 @@ class App:
                                 request['can_respond'] = False
                     for reply in card['replies']:
                         reply['progress'] = reply_progress(reply, card['codex'])
-        return dict(cards=cards, local_action=self.actions.snapshot(), **metadata,
+        return dict(cards=cards, telegram_groups=self.telegram_groups.snapshot(), local_action=self.actions.snapshot(), **metadata,
                     title=self.config.get('title', 'Mein Arbeitsraum'), demo=self.config.get('demo', False),
                     delivery_enabled=bool(self.desktop), pairing_enabled=bool(self.remote_origin), csrf=self.csrf)
 
@@ -472,7 +474,7 @@ def handler_for(app):
                 self.security_headers()
                 self.end_headers()
                 return
-            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/telegram.js': ('telegram.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
             if route in static:
                 name, mime = static[route]
@@ -492,6 +494,8 @@ def handler_for(app):
                 return self.json(200, app.telemetry.snapshot())
             if route == '/api/usage':
                 return self.json(200, app.usage.snapshot())
+            if route == '/api/telegram-groups':
+                return self.json(200, {'groups': app.telegram_groups.snapshot()})
             if route.startswith('/api/attachments/'):
                 app.refresh()
                 with app.lock:
@@ -563,6 +567,10 @@ def handler_for(app):
                     # This rejection happens before any mutation or dispatch. The
                     # client may refresh its snapshot and retry the same request.
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
+                if route == '/api/telegram-groups':
+                    group = app.telegram_groups.save(body.get('group'), body.get('expected_revision'))
+                    app.changed()
+                    return self.json(200, {'ok': True, 'group': group})
                 if route == '/api/pair':
                     if not app.remote_origin:
                         raise ValueError('Für diesen Arbeitsraum ist noch kein privater Fernzugang eingerichtet.')
