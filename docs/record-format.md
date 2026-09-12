@@ -38,9 +38,19 @@ Do not refer only to an internal ID or to evidence that the UI does not expose.
 Mail records may use `source_url` for the exact Gmail HTTPS deep link. Cuntrol
 shows it on the overview card and in the detail view. A genuinely short message
 may additionally include its complete plain-text body as `mail_preview` (at most
-2,000 characters). `mail_preview` is accepted only for `kind: "Mail"`; HTML and
+12,000 characters). `mail_preview` is accepted only for `kind: "Mail"`; HTML and
 raw threads are unsupported. Keep private mail in a private source and do not
 copy it into a team-safe record.
+
+A card that asks the owner whether to send a prepared message must make the
+message reviewable in Cuntrol itself. Supply all of `mail_from`, `mail_to`,
+`mail_subject`, `mail_status` and the complete body in `mail_preview`.
+`mail_status` is one of `draft`, `approved`, `sending`, `sent`, `failed` or
+`unknown`. Cuntrol rejects incomplete structured mail metadata instead of showing
+an ambiguous send choice. Use a private source when any recipient or message
+content is private. A plain-text `details` field (up to 12,000 characters) can
+hold other owner-facing review context; object-shaped internal evidence stays
+out of the UI.
 
 Private records belong in a distinct source configured with `visibility:
 private`. The local owner may view both. Team sources must set `team_safe:

@@ -21,13 +21,32 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(base['mail_preview'], card['mail_preview'])
             for field, value in (('source_url', 'javascript:alert(1)'),
                                  ('source_url', 'https://user:secret@example.com/'),
-                                 ('mail_preview', 'x' * 2001)):
+                                 ('mail_preview', 'x' * 12001)):
                 path.write_text(json.dumps({**base, field: value}))
                 with self.assertRaisesRegex(ValueError, field):
                     read_records({'sources': [dict(path=temp, visibility='private')]})
             path.write_text(json.dumps({**base, 'kind': 'Execution'}))
             with self.assertRaisesRegex(ValueError, 'mail_preview'):
                 read_records({'sources': [dict(path=temp, visibility='private')]})
+
+    def test_structured_mail_review_requires_complete_bounded_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'mail.json'
+            base = dict(id='mail', title='Review mail', project='Private', kind='Mail',
+                        visibility='private', mail_from='Sender <sender@example.test>',
+                        mail_to='Recipient <recipient@example.test>', mail_subject='Pilot invitation',
+                        mail_status='draft', mail_preview='Complete message body', details='Why this recipient was selected.')
+            path.write_text(json.dumps(base)); card = read_records({'sources':[dict(path=temp, visibility='private')]})[0]
+            for field in ('mail_from','mail_to','mail_subject','mail_status','mail_preview','details'):
+                self.assertEqual(base[field], card[field])
+            for broken in ({**base, 'mail_status':'not-sent'},
+                           {key:value for key,value in base.items() if key!='mail_to'},
+                           {**base, 'kind':'Execution'}):
+                path.write_text(json.dumps(broken))
+                with self.assertRaisesRegex(ValueError, 'Mail|mail_'):
+                    read_records({'sources':[dict(path=temp, visibility='private')]})
+            path.write_text(json.dumps({**base, 'details':{'private_path':'not for UI'}}))
+            self.assertNotIn('details', read_records({'sources':[dict(path=temp, visibility='private')]})[0])
 
     def test_plain_language_copy_expires_when_underlying_evidence_changes(self):
         with tempfile.TemporaryDirectory() as temp:

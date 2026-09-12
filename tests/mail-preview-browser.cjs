@@ -31,6 +31,9 @@ let browser;
     urgency: 'normal', due_at: null, outcome: 'Neue kurze Nachricht.', next: 'Nachricht einordnen.', waiting_on: '',
     verified_at: now, source: 'Synthetic mail fixture', evidence: 'Synthetic only', thread_id: 'synthetic-owner',
     source_url: 'https://mail.google.com/mail/u/0/#all/synthetic-message',
+    mail_from: 'FanClave Operations <operations@example.test>',
+    mail_to: 'Creator <creator@example.test>',
+    mail_subject: 'A reviewable pilot invitation', mail_status: 'draft',
     mail_preview: 'Hallo <b>Veit</b>,\ndies ist die vollständige kurze Nachricht.',
     changes: [], replies: [], actions: [], action_results: [], attachments: [], choices: [], depends_on: []};
   const fixture = {cards: [card], version: 991001, instance_id: 'synthetic-mail', frontend_version: 'synthetic-assets',
@@ -47,6 +50,10 @@ let browser;
   await page.locator('#workspace').waitFor({state: 'visible'});
   const overview = page.locator('[data-card-id="gmail:synthetic-short"]');
   assert.equal(await overview.locator('.mail-preview p').innerText(), card.mail_preview);
+  assert.ok((await overview.locator('.mail-preview').innerText()).includes(card.mail_to));
+  assert.ok((await overview.locator('.mail-preview').innerText()).includes(card.mail_from));
+  assert.ok((await overview.locator('.mail-preview').innerText()).includes(card.mail_subject));
+  assert.ok((await overview.locator('.mail-status').innerText()).includes('Entwurf · nicht gesendet'));
   assert.equal(await overview.locator('.mail-preview b').count(), 0, 'Mail HTML was interpreted');
   const link = overview.locator('.source-link');
   assert.equal(await link.getAttribute('href'), card.source_url);
@@ -57,12 +64,14 @@ let browser;
   assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
   await overview.locator('.open').click();
   assert.equal(await page.locator('#detail .mail-preview p').innerText(), card.mail_preview);
+  assert.ok((await page.locator('#detail .mail-preview').innerText()).includes(card.mail_to));
   assert.equal(await page.locator('#detail .source-link').getAttribute('href'), card.source_url);
   await page.evaluate(() => window.cuntrolI18n.set('en'));
   assert.ok((await page.locator('[data-card-id="gmail:synthetic-short"] .source-link').innerText()).includes('Open Gmail'));
-  assert.equal(await page.locator('#detail .mail-preview').getAttribute('aria-label'), 'Email content');
+  assert.equal(await page.locator('#detail .mail-preview').getAttribute('aria-label'), 'Email draft');
+  assert.ok((await page.locator('#detail .mail-status').innerText()).includes('Draft · not sent'));
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({passed: true, checks: ['short mail shown on card and detail', 'HTML escaped', 'Gmail deep link present on overview and detail', 'German and English labels']}));
+  console.log(JSON.stringify({passed: true, checks: ['complete structured mail shown on card and detail', 'sender, recipient, subject and delivery status visible', 'HTML escaped', 'Gmail deep link present on overview and detail', 'German and English labels']}));
 })().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {
   if (browser) await browser.close();
   server.kill('SIGTERM');

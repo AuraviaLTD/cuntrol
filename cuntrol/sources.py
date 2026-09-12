@@ -10,9 +10,10 @@ from .attachments import normalize_attachments
 
 FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waiting_on',
           'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'parent_id', 'choices', 'actions', 'attachments',
-          'urgency', 'due_at', 'source_url', 'mail_preview')
+          'urgency', 'due_at', 'source_url', 'details', 'mail_preview', 'mail_from', 'mail_to', 'mail_subject', 'mail_status')
 STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done'}
 URGENCIES = {'normal', 'urgent', 'critical'}
+MAIL_STATUSES = {'draft', 'approved', 'sending', 'sent', 'failed', 'unknown'}
 DUE_PATTERN = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$')
 
 
@@ -29,12 +30,13 @@ def normalize_source_url(value):
     return value
 
 
-def normalize_mail_preview(value):
+def normalize_plain_text(value, field, limit, multiline=False):
     if not isinstance(value, str):
-        raise RecordFieldError('Die Mailvorschau mail_preview muss Klartext enthalten.')
+        raise RecordFieldError(f'Das Feld {field} muss Klartext enthalten.')
     value = value.strip()
-    if not 0 < len(value) <= 2000 or any(ord(char) < 32 and char not in '\n\t' for char in value):
-        raise RecordFieldError('Die Mailvorschau mail_preview muss zwischen 1 und 2.000 Zeichen lang sein.')
+    allowed = '\n\t' if multiline else ''
+    if not 0 < len(value) <= limit or any(ord(char) < 32 and char not in allowed for char in value):
+        raise RecordFieldError(f'Das Feld {field} muss zwischen 1 und {limit:,} Zeichen lang sein.'.replace(',', '.'))
     return value
 
 
@@ -83,12 +85,27 @@ def read_records(config, attachments=None):
                 card['source_url'] = normalize_source_url(card['source_url'])
             else:
                 card.pop('source_url', None)
+            if isinstance(card.get('details'), str):
+                card['details'] = normalize_plain_text(card['details'], 'details', 12000, True)
+            else:
+                # Existing object-shaped technical evidence remains private and
+                # intentionally does not become arbitrary UI JSON.
+                card.pop('details', None)
             if card.get('mail_preview') is not None:
                 if card.get('kind') != 'Mail':
                     raise RecordFieldError('Die Mailvorschau mail_preview ist nur für Karten vom Typ Mail erlaubt.')
-                card['mail_preview'] = normalize_mail_preview(card['mail_preview'])
+                card['mail_preview'] = normalize_plain_text(card['mail_preview'], 'mail_preview', 12000, True)
             else:
                 card.pop('mail_preview', None)
+            mail_fields = ('mail_from', 'mail_to', 'mail_subject', 'mail_status')
+            if any(field in card for field in mail_fields):
+                if card.get('kind') != 'Mail' or not all(field in card for field in mail_fields) or 'mail_preview' not in card:
+                    raise RecordFieldError('Ein strukturierter Mailentwurf benötigt mail_from, mail_to, mail_subject, mail_status und mail_preview bei kind Mail.')
+                card['mail_from'] = normalize_plain_text(card['mail_from'], 'mail_from', 500)
+                card['mail_to'] = normalize_plain_text(card['mail_to'], 'mail_to', 1000)
+                card['mail_subject'] = normalize_plain_text(card['mail_subject'], 'mail_subject', 500)
+                if not isinstance(card['mail_status'], str) or card['mail_status'] not in MAIL_STATUSES:
+                    raise RecordFieldError('Der Versandstatus mail_status muss draft, approved, sending, sent, failed oder unknown sein.')
             hint = config.get('dependency_hints', {}).get(card['id'], {})
             waiting_hash = hashlib.sha256(str(raw.get('waiting_on', '')).encode()).hexdigest()
             if hint.get('waiting_sha256') == waiting_hash:

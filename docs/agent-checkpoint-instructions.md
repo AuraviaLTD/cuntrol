@@ -15,6 +15,10 @@ record atomically. Keep the record ID and owning task ID stable.
 - `next`: the follow-up after that dependency or result.
 - Use `status`, `needs_owner`, `urgency`, `due_at`, `choices`, `actions` and
   `depends_on` only when they are explicit and current.
+- Before offering a send/no-send choice for a prepared message, put its complete
+  body in `mail_preview` and supply `mail_from`, `mail_to`, `mail_subject` and
+  `mail_status`. The owner must be able to verify the exact sender, recipient,
+  subject, full text and current delivery state inside Cuntrol.
 
 Do not infer completion from an attempted action, a draft, a queued request, or a
 healthy probe. Do not rewrite the checkpoint for unchanged state, do not copy the
