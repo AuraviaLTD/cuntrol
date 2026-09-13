@@ -26,6 +26,7 @@ from .thread_lifecycle import ThreadLifecycle
 from .telemetry import MachineTelemetry
 from .cluster_metrics import collect_cluster
 from .usage import UsageSnapshot
+from .usage_control import UsageControl
 from .goal_state import GoalState
 from .telegram_groups import TelegramGroupStore
 
@@ -101,6 +102,7 @@ class App:
         self.frontend_version = self.asset_digest()
         self.telemetry = MachineTelemetry(config.get('machines', {}), collect_cluster)
         self.usage = UsageSnapshot(config.get('usage', {}))
+        self.usage_control = UsageControl(config.get('usage', {}))
         adapter = config.get('desktop', {})
         self.thread_lifecycle = ThreadLifecycle(adapter.get('state_db'), state / 'thread-lifecycle.json')
         self.goal_state = GoalState(adapter.get('goals_db'), adapter.get('history_db'), adapter.get('state_db'),
@@ -494,6 +496,8 @@ def handler_for(app):
                 return self.json(200, app.telemetry.snapshot())
             if route == '/api/usage':
                 return self.json(200, app.usage.snapshot())
+            if route == '/api/usage/control':
+                return self.json(200, app.usage_control.snapshot())
             if route == '/api/telegram-groups':
                 return self.json(200, {'groups': app.telegram_groups.snapshot()})
             if route.startswith('/api/attachments/'):
@@ -567,6 +571,10 @@ def handler_for(app):
                     # This rejection happens before any mutation or dispatch. The
                     # client may refresh its snapshot and retry the same request.
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
+                if route == '/api/usage/control':
+                    if app.config.get('demo'):
+                        raise ValueError('Die Demo kann keine Konten oder Reset-Bestätigungen ändern.')
+                    return self.json(200, app.usage_control.submit(body))
                 if route == '/api/telegram-groups':
                     group = app.telegram_groups.save(body.get('group'), body.get('expected_revision'))
                     app.changed()

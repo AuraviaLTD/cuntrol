@@ -136,6 +136,30 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(sample,self.request('/api/usage')[1])
             self.assertEqual(2,snapshot.call_count)
         self.assertEqual(version,self.app.version)
+
+    def test_usage_control_requires_private_session_csrf_and_explicit_non_demo_dispatch(self):
+        body = dict(action='confirm_reset', action_id=str(uuid.uuid4()), runtime_ref='profile-3',
+                    account_ref='account-3', confirm_one_credit=True)
+        with patch.object(self.app.usage_control, 'submit', return_value={'ok':True, 'state':'confirmed'}) as submit:
+            self.assertEqual(401, self.request('/api/usage/control')[0])
+            self.assertEqual(401, self.request('/api/usage/control', body)[0])
+            self.login()
+            self.assertEqual(403, self.request('/api/usage/control', body, {'X-Cuntrol-CSRF':''})[0])
+            self.assertEqual(403, self.request('/api/usage/control', body, {'Origin':'https://evil.invalid'})[0])
+            self.assertEqual(409, self.request('/api/usage/control', body)[0])
+            submit.assert_not_called()
+            self.app.config['demo'] = False
+            code, result, _ = self.request('/api/usage/control', body)
+            self.assertEqual(200, code)
+            self.assertEqual('confirmed', result['state'])
+            submit.assert_called_once_with(body)
+        sample = dict(enabled=True, profiles=[dict(ref='profile-3')], switch_ready=False,
+                      switch_reason='Aktivierung noch nicht angebunden.')
+        with patch.object(self.app.usage_control, 'snapshot', return_value=sample):
+            self.assertEqual(sample, self.request('/api/usage/control')[1])
+        with patch.object(self.app.usage_control, 'submit', side_effect=ValueError('Bestätigung fehlt.')):
+            self.assertEqual(409, self.request('/api/usage/control', body)[0])
+
     def test_source_change_before_action_is_rejected(self):
         self.login();c=self.app.store.snapshot()[0]
         changed=card();changed['outcome']='New version';self.file.write_text(json.dumps(changed))

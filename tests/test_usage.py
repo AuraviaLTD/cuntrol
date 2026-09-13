@@ -1,4 +1,5 @@
 import json
+import copy
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -82,3 +83,34 @@ class UsageSnapshotTests(unittest.TestCase):
         self.fixture['accounts'][0]['account_ref']='owner@example.test'
         self.write()
         self.assertEqual([],UsageSnapshot(dict(snapshot=str(self.path))).snapshot()['accounts'])
+
+    def test_more_than_eight_accounts_and_per_account_decisions_remain_private(self):
+        template = self.fixture['accounts'][0]
+        self.fixture['accounts'] = [dict(copy.deepcopy(template), account_ref=f'account-{i}', runtime_ref=f'profile-{i}') for i in range(12)]
+        self.fixture['coverage'].update(accounts_expected=12, accounts_observed=12, profiles_configured=12)
+        self.fixture['policy']['account_policies'] = [dict(runtime_ref='profile-11', account_ref='account-11',
+            remaining_percent=1, state='reset_confirmation_required', reset_state='not_authorized',
+            switch_state='unsupported_no_safe_activation', account_binding='PRIVATE_BINDING', token='PRIVATE_TOKEN',
+            switch_candidates=[dict(account_ref='account-2', runtime_ref='profile-2', remaining_percent=75,
+                observed_at=self.fixture['generated_at'], token='PRIVATE_TOKEN')])]
+        self.write()
+        result = UsageSnapshot(dict(snapshot=str(self.path))).snapshot()
+        self.assertEqual(12, len(result['accounts']))
+        self.assertEqual(12, result['coverage']['accounts_expected'])
+        policy = result['policy']['account_policies'][0]
+        self.assertEqual('reset_confirmation_required', policy['state'])
+        self.assertEqual('profile-2', policy['switch_candidates'][0]['runtime_ref'])
+        self.assertEqual(75, policy['switch_candidates'][0]['remaining_percent'])
+        self.assertNotIn('PRIVATE_', json.dumps(result))
+
+    def test_account_policy_invalid_values_are_not_actionable_numbers(self):
+        self.fixture['policy']['account_policies'] = [dict(runtime_ref='profile-1', account_ref='owner@example.test',
+            remaining_percent=True, switch_candidates=[dict(account_ref='account-2', runtime_ref='profile-2',
+                remaining_percent=float('inf'), observed_at='bad', private_path='/private/auth.json')])]
+        self.write()
+        result = UsageSnapshot(dict(snapshot=str(self.path))).snapshot()['policy']['account_policies'][0]
+        self.assertIsNone(result['account_ref'])
+        self.assertIsNone(result['remaining_percent'])
+        self.assertIsNone(result['switch_candidates'][0]['remaining_percent'])
+        self.assertIsNone(result['switch_candidates'][0]['observed_at'])
+        self.assertNotIn('private_path', result['switch_candidates'][0])
