@@ -365,3 +365,8 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 .master-dependency{display:grid;width:100%;min-height:0;margin-top:8px;padding:9px 10px;text-align:left;background:var(--bg)}.master-dependency strong{font-size:11px}.master-dependency span{color:var(--muted);font-size:11px;line-height:1.45}
 .master-clear{margin:10px 0 0;color:var(--muted);font-size:11px}
 @media(max-width:740px){.master-grid{grid-template-columns:1fr}.master-head{display:block}.master-badges{justify-content:flex-start;margin:8px 0}.master-card{padding:16px}}
+
+/* Passive cards remain discoverable without resetting their cleanup clock. */
+.card.passive-aging{transition:opacity .18s ease}
+.card.passive-aging:hover,.card.passive-aging:focus-within{opacity:1}
+@media(prefers-reduced-motion:reduce){.card.passive-aging{transition:none}}
