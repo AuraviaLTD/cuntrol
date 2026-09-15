@@ -12,6 +12,12 @@ class ActionTests(unittest.TestCase):
         actions=public_actions({'actions':['unlock','bad','shell','unknown','url']},config)
         self.assertEqual(['unlock','url'],[a['id'] for a in actions])
         self.assertEqual([],public_actions({},config))
+
+    def test_open_task_is_a_link_for_the_clicking_device(self):
+        thread = '01a07933-d8f4-7561-8ef4-4ff9be056495'
+        actions = public_actions({'thread_id': thread, 'actions': ['open']},
+                                 {'actions': {'open': {'kind': 'open_task', 'label': 'Aufgabe öffnen'}}})
+        self.assertEqual('codex://threads/' + thread, actions[0]['url'])
     def test_unlock_is_immediate_deduplicated_and_uses_native_pinentry(self):
         process=Mock();process.poll.return_value=None
         runner=LocalActions()

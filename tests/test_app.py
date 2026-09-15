@@ -232,7 +232,8 @@ class HTTPTests(unittest.TestCase):
 
     def action_fixture(self, kind='unlock_bitwarden'):
         self.app.config.update(demo=False, actions={'instant':dict(kind=kind,label='Sofort',url='https://example.org/login')})
-        self.file.write_text(json.dumps(card(actions=['instant'])))
+        owner = '01a07933-d8f4-7561-8ef4-4ff9be056495' if kind == 'open_task' else 'demo'
+        record = card(actions=['instant']); record['thread_id'] = owner; self.file.write_text(json.dumps(record))
         self.app.refresh();self.login()
         c=self.app.store.snapshot()[0]
         self.app.desktop=Mock();self.app.desktop.send.return_value='confirmed turn'
@@ -283,21 +284,12 @@ class HTTPTests(unittest.TestCase):
             self.assertIn('keinen bestätigten Erfolg',self.app.desktop.send.call_args.args[1])
             self.assertEqual('delivered',self.app.snapshot()['cards'][0]['action_results'][0]['delivery_state'])
 
-    def test_retry_only_saved_blocked_notification_without_reopening(self):
-        from cuntrol.desktop import DeliveryError
+    def test_open_task_is_never_dispatched_by_the_server(self):
         body=self.action_fixture('open_task')
-        with patch.object(self.app,'wake_deliveries'):
-            self.assertEqual('opened',self.request('/api/action',body)[1]['state'])
-            self.app.desktop.send.side_effect=DeliveryError('Desktop unavailable')
-            deliver_action_results(self.app.action_events,self.app.desktop)
-            retry=dict(card=body['card'],revision=body['revision'],event_id=body['id'])
-            self.assertEqual(403,self.request('/api/action-retry',retry,{'X-Cuntrol-CSRF':''})[0])
-            self.assertEqual(200,self.request('/api/action-retry',retry)[0])
-            self.app.desktop.send.side_effect=None
-            deliver_action_results(self.app.action_events,self.app.desktop)
-            self.app.desktop.open_thread.assert_called_once()
-            self.assertEqual(409,self.request('/api/action-retry',retry)[0])
-            self.assertEqual(2,self.app.desktop.send.call_count)
+        code,result,_=self.request('/api/action',body)
+        self.assertEqual(409,code)
+        self.assertIn('direkt auf diesem Gerät',result['error'])
+        self.app.desktop.open_thread.assert_not_called()
 
     def test_pairing_is_authenticated_single_use_host_bound_and_expiring(self):
         self.app.remote_origin='https://demo.example.ts.net'

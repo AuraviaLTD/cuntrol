@@ -21,6 +21,16 @@ def public_actions(card, config):
             if url.scheme != 'https' or not url.hostname or url.username or url.password:
                 continue
             action['url'] = spec['url']
+        elif kind == 'open_task':
+            thread_id = card.get('thread_id')
+            try:
+                if str(uuid.UUID(thread_id)) != thread_id:
+                    continue
+            except (TypeError, ValueError, AttributeError):
+                continue
+            # The current browser handles this custom link. Never launch it
+            # from the host that happens to serve Cuntrol.
+            action['url'] = f'codex://threads/{thread_id}'
         result.append(action)
     return result
 

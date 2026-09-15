@@ -35,7 +35,7 @@ never reach an agent. Use a private persistent directory for real work.
 - Decision choices and free-text replies, saved drafts, durable receipts.
 - Waiting reasons directly on cards, with repeated sentences collapsed.
 - Safe Gmail deep links directly on overview cards; curated short mail text can be shown inline.
-- Explicit native unlock/task and login-link actions without an AI call.
+- Explicit native unlock, task links and login-link actions without an AI call.
 - Relative timestamps on cards, history and replies; exact dates in tooltips.
 - Source updates streamed to the browser without another model invocation.
 - Optimistic revision checks, idempotent sends, no retry after ambiguous delivery.
@@ -370,7 +370,8 @@ clicks, another card for the same owner, browser retries and restarts cannot rep
 an ambiguous approval. Unsupported forms remain available in Codex. An answered
 request disappears through the live stream without a page refresh.
 
-Existing source-confined image/table/metric attachments remain available. Runtime
+Source-confined image, MP4 video, table and metric attachments remain available.
+Video uses native click-to-play controls and metadata-only loading. Runtime
 file references do not grant a browser arbitrary filesystem access.
 
 The optional goal and history databases add a read-only **Project masters**

@@ -115,6 +115,13 @@ private details. A team record's `team_safe: true` also covers its attachments.
       "path": "assets/pilot-chart.png",
       "alt": "The pilot measurements plotted by run",
       "caption": "Chart exported from the verified pilot data."
+    },
+    {
+      "type": "video",
+      "title": "Short verified clip",
+      "path": "assets/pilot-clip.mp4",
+      "alt": "A short video of the verified pilot result",
+      "caption": "Click play to view the original clip."
     }
   ]
 }
@@ -134,17 +141,19 @@ plain-text `label` (120 characters) and an HTTP/HTTPS `url` (2,000). Credentials
 control characters and other URL schemes are rejected. Source links are not
 fetched by the importer or loaded as images; they open only after a user click.
 
-Image paths must begin with `assets/` and resolve beneath that source directory,
+Image and video paths must begin with `assets/` and resolve beneath that source directory,
 for example `/private/team-records/assets/pilot-chart.png` for a record in
 `/private/team-records/`. Absolute paths, parent traversal, symlink components,
 hard-linked files and remote URLs are rejected. Use PNG or JPEG of at most 5 MiB,
-at most 8,192 pixels per side and 16 million pixels overall. Images require
+at most 8,192 pixels per side and 16 million pixels overall. Videos use native
+browser controls, never autoplay, and load metadata only until play. They must be
+MP4 containers up to 64 MiB. Images require
 plain-text `alt` of 1–300 characters. Create the image first, then atomically
 publish the record referencing it. Keep private images in the private source's
 own `assets/` directory.
 
-Snapshots replace image paths with opaque same-origin URLs, dimensions and
-the supplied display text. These URLs require the existing authenticated owner
+Snapshots replace image and video paths with opaque same-origin URLs, dimensions
+where applicable and the supplied display text. These URLs require the existing authenticated owner
 session, match the owning record's team/private scope and are served without
 browser caching. No filesystem path is sent to the browser. Image content is
 bound to the card revision; replacing a file changes its URL and revision, and
@@ -185,17 +194,19 @@ never commands. The private deployment config separately registers each ID:
 
 Only these implemented kinds are supported. Unknown IDs/kinds and non-HTTPS or
 credential-bearing URLs are omitted. Commands never come from records, HTTP or
-model text. Native actions require authenticated, CSRF-protected, current-revision
-POSTs. `unlock_bitwarden` starts `rbw unlock` with its configured native pinentry;
+model text. `unlock_bitwarden` and `open_url` require authenticated,
+CSRF-protected, current-revision POSTs. `unlock_bitwarden` starts `rbw unlock` with its configured native pinentry;
 no password is collected or stored by Cuntrol. It runs on the serving desktop,
 including when clicked on a phone. A second click shares the pending dialog.
-`open_task` opens the existing allowlisted Desktop task.
+`open_task` opens `codex://threads/<task-id>` on the browser device that clicked
+the action. It never starts an application on the host serving Cuntrol, so the
+two can run separately.
 `open_url` opens the exact registered page in the user's browser.
 
 Do not present opening a dialog as authentication, delivery or task completion.
 Keep action IDs current with the blocker; remove obsolete unlock/login actions.
-No model inference occurs before opening the dialog or page. The action's terminal
-result is then automatically sent to the initiating existing task, with the card
+No model inference occurs before opening the dialog or page. The terminal result
+of an unlock or page action is then automatically sent to the initiating existing task, with the card
 and owner bound at the time of the click. This includes failure and cancellation;
 opening a page only asks the task to check access, never claims authentication.
 With `resume_after_unlock: true`, confirmed CLI unlock also reaches the other

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -317,10 +318,7 @@ class App:
                 if action['kind'] == 'unlock_bitwarden':
                     result = self.actions.unlock(event_id)
                 elif action['kind'] == 'open_task':
-                    if not self.desktop:
-                        raise DeliveryError('Für diese Aufgabe ist noch keine Desktop-Verbindung eingerichtet.')
-                    self.desktop.open_thread(card.get('thread_id'))
-                    result = dict(state='opened', message='Öffnen der bestehenden Aufgabe an Codex Desktop übergeben.')
+                    raise ValueError('Diese Aufgabe wird direkt auf diesem Gerät geöffnet.')
                 else:
                     result = dict(state='opened' if opened else 'blocked', message=(
                         'Browser hat das Öffnen der Seite angenommen. Eine Anmeldung ist damit noch nicht bestätigt.'
@@ -520,13 +518,40 @@ def handler_for(app):
                         data, mime = attachment_bytes(asset)
                     except (OSError, ValueError):
                         return self.json(404, {'error': 'Dieser Bildanhang ist nicht verfügbar.'})
-                self.send_response(200)
+                range_header = self.headers.get('Range', '') if asset.get('type') == 'video' else ''
+                start, end = 0, len(data) - 1
+                if range_header:
+                    match = re.fullmatch(r'bytes=(\d*)-(\d*)', range_header.strip())
+                    if not match:
+                        self.send_response(416)
+                        self.send_header('Content-Range', f'bytes */{len(data)}')
+                        self.send_header('Content-Length', '0')
+                        self.security_headers()
+                        self.end_headers()
+                        return
+                    start = int(match.group(1)) if match.group(1) else 0
+                    end = int(match.group(2)) if match.group(2) else len(data) - 1
+                    if not match.group(1):
+                        start, end = max(0, len(data) - end), len(data) - 1
+                    if start > end or start >= len(data):
+                        self.send_response(416)
+                        self.send_header('Content-Range', f'bytes */{len(data)}')
+                        self.send_header('Content-Length', '0')
+                        self.security_headers()
+                        self.end_headers()
+                        return
+                    end = min(end, len(data) - 1)
+                self.send_response(206 if range_header else 200)
                 self.send_header('Content-Type', mime)
-                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Content-Length', str(end - start + 1))
                 self.send_header('Content-Disposition', 'inline')
+                if asset.get('type') == 'video':
+                    self.send_header('Accept-Ranges', 'bytes')
+                    if range_header:
+                        self.send_header('Content-Range', f'bytes {start}-{end}/{len(data)}')
                 self.security_headers()
                 self.end_headers()
-                self.wfile.write(data)
+                self.wfile.write(data[start:end + 1])
                 return
             if route == '/api/snapshot':
                 # Active devices keep their existing HttpOnly session. A service
@@ -640,6 +665,8 @@ def handler_for(app):
                     action = next((a for a in public_actions(card, app.config) if a['id'] == body.get('action')), None)
                     if not action or card.get('status') == 'Done':
                         raise ValueError('Diese Direktaktion ist für diese Karte nicht verfügbar.')
+                    if action['kind'] == 'open_task':
+                        raise ValueError('Diese Aufgabe wird direkt auf diesem Gerät geöffnet.')
                     if app.config.get('demo'):
                         return self.json(200, {'state':'demo','message':'Demo: kein Dialog gestartet.'})
                     request_id = str(uuid.UUID(body['id'])) if 'id' in body else str(uuid.uuid4())

@@ -10,7 +10,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from cuntrol.attachments import MAX_IMAGE_BYTES, attachment_bytes
+from cuntrol.attachments import MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, attachment_bytes
 from cuntrol.server import App, handler_for
 from cuntrol.sources import read_records
 from cuntrol.store import Store
@@ -21,6 +21,12 @@ def png(red=80, width=1, height=1):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
             + chunk(b'IDAT', zlib.compress(bytes((0, red, 30, 50)))) + chunk(b'IEND', b''))
+
+
+def mp4(payload=b'video'):
+    def atom(kind, data):
+        return struct.pack('>I', len(data) + 8) + kind + data
+    return atom(b'ftyp', b'isom\x00\x00\x02\x00isomiso2') + atom(b'moov', b'') + atom(b'mdat', payload)
 
 
 def record(attachments, identifier='result', visibility='team'):
@@ -133,6 +139,28 @@ class AttachmentSourceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_records(self.config)
 
+    def test_video_path_is_opaque_bounded_and_content_bound(self):
+        video = self.assets / 'result.mp4'
+        video.write_bytes(mp4())
+        self.write([dict(type='video', path='assets/result.mp4', alt='Verified short clip')])
+        registry = {}
+        first = read_records(self.config, registry)[0]
+        attachment = first['attachments'][0]
+        self.assertEqual('video', attachment['type'])
+        self.assertNotIn('path', attachment)
+        self.assertNotIn(self.temp.name, json.dumps(first))
+        asset = next(iter(registry.values()))
+        self.assertEqual((mp4(), 'video/mp4'), attachment_bytes(asset))
+        video.write_bytes(mp4(b'changed'))
+        with self.assertRaises(ValueError):
+            attachment_bytes(asset)
+        second = read_records(self.config)[0]
+        self.assertNotEqual(attachment['url'], second['attachments'][0]['url'])
+        for invalid in [b'not an mp4', mp4() + b'x', b'X' * (MAX_VIDEO_BYTES + 1)]:
+            video.write_bytes(invalid)
+            with self.assertRaises(ValueError):
+                read_records(self.config)
+
     def test_image_source_root_and_ancestors_cannot_be_symlinks(self):
         self.write([dict(type='image', path='assets/result.png', alt='Chart')])
         root_link = self.root / 'linked-source'
@@ -229,6 +257,21 @@ class AttachmentHTTPTests(unittest.TestCase):
         self.assertEqual(200, self.get(current)[0])
         (self.root / 'team' / 'result.json').unlink()
         self.assertEqual(404, self.get(current)[0])
+
+    def test_video_is_owner_scoped_and_supports_byte_ranges(self):
+        source = self.root / 'team'
+        (source / 'assets' / 'clip.mp4').write_bytes(mp4(b'payload'))
+        (source / 'result.json').write_text(json.dumps(record(
+            [dict(type='video', path='assets/clip.mp4', alt='Example clip')], visibility='team')))
+        self.app.refresh()
+        url = self.url()
+        status, body, headers = self.get(url, {'Range': 'bytes=0-7'})
+        self.assertEqual(206, status)
+        self.assertEqual(mp4(b'payload')[:8], body)
+        self.assertEqual('video/mp4', headers['Content-Type'])
+        self.assertEqual('bytes', headers['Accept-Ranges'])
+        self.assertTrue(headers['Content-Range'].startswith('bytes 0-7/'))
+        self.assertEqual(416, self.get(url, {'Range': 'bytes=99999-100000'})[0])
 
     def test_symlink_swap_and_direct_path_probes_do_not_serve_files(self):
         original = self.url()
