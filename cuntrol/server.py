@@ -29,9 +29,10 @@ from .usage import UsageSnapshot
 from .usage_control import UsageControl
 from .goal_state import GoalState
 from .telegram_groups import TelegramGroupStore
+from .deployments import DeploymentSnapshot
 
 WEB = Path(__file__).resolve().parent / 'web'
-FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'style.css', 'manifest.webmanifest', 'sw.js')
+FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'deployments.js', 'style.css', 'manifest.webmanifest', 'sw.js')
 
 
 def reply_progress(reply, runtime):
@@ -103,6 +104,7 @@ class App:
         self.telemetry = MachineTelemetry(config.get('machines', {}), collect_cluster)
         self.usage = UsageSnapshot(config.get('usage', {}))
         self.usage_control = UsageControl(config.get('usage', {}))
+        self.deployments = DeploymentSnapshot(config.get('deployments', {}))
         adapter = config.get('desktop', {})
         self.thread_lifecycle = ThreadLifecycle(adapter.get('state_db'), state / 'thread-lifecycle.json')
         self.goal_state = GoalState(adapter.get('goals_db'), adapter.get('history_db'), adapter.get('state_db'),
@@ -114,6 +116,7 @@ class App:
         self.runtime = RuntimeObserver(self.desktop, self.changed) if self.desktop else None
         self.refresh()
         self.telemetry.tick()
+        self.deployments.tick()
 
     def changed(self):
         """Publish a new revision and wake connected browsers immediately."""
@@ -232,6 +235,7 @@ class App:
             self.wake_deliveries()
             self.wake_replies()
             self.telemetry.tick()
+            self.deployments.tick()
 
     def poll_actions(self):
         with self.action_lock:
@@ -476,7 +480,7 @@ def handler_for(app):
                 self.security_headers()
                 self.end_headers()
                 return
-            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/telegram.js': ('telegram.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/telegram.js': ('telegram.js', 'text/javascript'), '/deployments.js': ('deployments.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
             if route in static:
                 name, mime = static[route]
@@ -500,6 +504,8 @@ def handler_for(app):
                 return self.json(200, app.usage_control.snapshot())
             if route == '/api/telegram-groups':
                 return self.json(200, {'groups': app.telegram_groups.snapshot()})
+            if route == '/api/deployments':
+                return self.json(200, app.deployments.snapshot())
             if route.startswith('/api/attachments/'):
                 app.refresh()
                 with app.lock:
@@ -579,6 +585,12 @@ def handler_for(app):
                     group = app.telegram_groups.save(body.get('group'), body.get('expected_revision'))
                     app.changed()
                     return self.json(200, {'ok': True, 'group': group})
+                if route == '/api/deployments/control':
+                    if app.config.get('demo'):
+                        raise ValueError('Die Demo kann keine Pipeline abbrechen.')
+                    result = app.deployments.cancel(body.get('repository_id'), body.get('pipeline_number'), body.get('confirmation'))
+                    app.changed()
+                    return self.json(200, result)
                 if route == '/api/pair':
                     if not app.remote_origin:
                         raise ValueError('Für diesen Arbeitsraum ist noch kein privater Fernzugang eingerichtet.')
@@ -696,6 +708,11 @@ def main():
     parser.add_argument('--port', type=int, default=18882)
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
+    # Deployment credentials and mutable environment inventory deliberately live
+    # beside the private runtime configuration, never in the source repository.
+    deployments_file = args.config.with_name('deployments.json')
+    if deployments_file.exists():
+        config['deployments'] = json.loads(deployments_file.read_text())
     for source in config['sources']:
         source['path'] = str((args.config.parent / source['path']).resolve())
     app = App(config, args.state)

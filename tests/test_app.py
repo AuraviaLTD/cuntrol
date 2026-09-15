@@ -137,6 +137,20 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(2,snapshot.call_count)
         self.assertEqual(version,self.app.version)
 
+    def test_deployment_inventory_is_private_and_stop_requires_csrf(self):
+        self.assertEqual(401,self.request('/api/deployments')[0])
+        self.login()
+        self.assertEqual(403,self.request('/api/deployments',headers={'Host':'evil.invalid'})[0])
+        sample=dict(enabled=True,state='ok',projects=[])
+        with patch.object(self.app.deployments,'snapshot',return_value=sample):
+            self.assertEqual(sample,self.request('/api/deployments')[1])
+        body=dict(repository_id=1,pipeline_number=2,confirmation='STOP')
+        with patch.object(self.app.deployments,'cancel',return_value={'ok':True}) as cancel:
+            self.assertEqual(403,self.request('/api/deployments/control',body,{'X-Cuntrol-CSRF':''})[0])
+            self.app.config['demo']=False
+            self.assertEqual(200,self.request('/api/deployments/control',body)[0])
+            cancel.assert_called_once_with(1,2,'STOP')
+
     def test_usage_control_requires_private_session_csrf_and_explicit_non_demo_dispatch(self):
         body = dict(action='confirm_reset', action_id=str(uuid.uuid4()), runtime_ref='profile-3',
                     account_ref='account-3', confirm_one_credit=True)
