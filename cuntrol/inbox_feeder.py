@@ -29,7 +29,7 @@ from .sources import read_records
 HOME = Path.home()
 LOCAL_ID = re.compile(r'^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 KEEP_ANSWERED = 24 * 3600
-PARSER_VERSION = 2  # bump when chat_questions changes, so cached transcripts are read again
+PARSER_VERSION = 3  # bump when chat_questions changes, so cached transcripts are read again
 
 
 def iso(ts):
@@ -134,18 +134,20 @@ def project_name(cwd):
     return os.path.basename(cwd.rstrip('/')) or 'Claude'
 
 
-def claude_records(cfg, cache, now):
+def claude_records(cfg, cache, now, previous=None):
+    """Cards for all recent chats. A chat that cannot be read keeps its previous cards."""
     index_glob = cfg.get('index_glob', str(HOME / '.config/Claude/claude-code-sessions/*/*/local_*.json'))
     projects = Path(cfg.get('projects_dir', HOME / '.claude/projects'))
     metas = glob.glob(index_glob)
     if not metas:
         raise RuntimeError('Der Sitzungsindex von Claude Desktop wurde nicht gefunden.')
     days = float(cfg.get('days', 14))
-    records, new_cache = [], {}
+    records, new_cache, unreadable = [], {}, set()
     for meta_file in metas:
         try:
             meta = json.loads(Path(meta_file).read_text())
         except (OSError, ValueError):
+            unreadable.add(Path(meta_file).stem)  # the file is named after the chat
             continue
         chat = meta.get('sessionId', '')
         last = parse_time(meta.get('lastActivityAt')) or 0
@@ -153,20 +155,23 @@ def claude_records(cfg, cache, now):
             continue
         cli_ids = list(dict.fromkeys(i for i in (meta.get('cliSessionId'), meta.get('lastAssistantCliSessionId'))
                                      if isinstance(i, str) and re.fullmatch(r'[0-9a-f-]{36}', i)))
-        paths = [p for cli in cli_ids for p in projects.glob(f'*/{cli}.jsonl')]
+        paths = sorted((p for cli in cli_ids for p in projects.glob(f'*/{cli}.jsonl')), key=lambda p: p.stat().st_mtime_ns)
         if not paths:
+            unreadable.add(chat)
             continue
         stamp = [[str(p), p.stat().st_mtime_ns, p.stat().st_size] for p in paths]
         cached = cache.get(chat)
         if cached and cached.get('stamp') == stamp and cached.get('parser') == PARSER_VERSION:
             questions, recap = cached['questions'], cached['recap']
         else:
-            questions, recap = [], ''
-            for path in paths:
-                with open(path, errors='replace') as handle:
-                    found, last_recap = chat_questions(handle)
-                questions += found
-                recap = last_recap or recap
+            try:
+                # One pass over all of a chat's transcripts, oldest first, so an
+                # answer in a later file closes a question from an earlier one.
+                lines = [line for path in paths for line in path.read_text(errors='replace').splitlines()]
+            except OSError:
+                unreadable.add(chat)
+                continue
+            questions, recap = chat_questions(lines)
         new_cache[chat] = {'stamp': stamp, 'parser': PARSER_VERSION, 'questions': questions, 'recap': recap}
         title = clip(meta.get('title') or project_name(meta.get('cwd', '')), 200)
         project = project_name(meta.get('cwd', ''))
@@ -191,6 +196,9 @@ def claude_records(cfg, cache, now):
                 'inbox': {'type': 'claude', 'chat': chat, 'chat_title': title, 'options': q['options'],
                           'asked_at': iso(q['asked_at']), 'answered_at': iso(q['answered_at']) if not q['open'] else None,
                           'answer': q.get('answer') if not q['open'] else None}})
+    for record in (previous or {}).values():
+        if (record.get('inbox') or {}).get('chat') in unreadable:
+            records.append(record)
     return records, new_cache
 
 
@@ -307,7 +315,7 @@ def run(config, bridge=None, now=None):
     status = {'at': iso(now), 'errors': [], 'claude_open': None, 'phantasia_open': None}
     if config.get('claude', {}).get('enabled', True):
         try:
-            records, cache = claude_records(config.get('claude', {}), cache, now)
+            records, cache = claude_records(config.get('claude', {}), cache, now, existing(records_dir, 'claude_'))
             sync(records_dir, 'claude_', records, status['errors'])
             write_atomic(cache_file, json.dumps(cache))
             status['claude_open'] = sum(1 for r in records if r['kind'] != 'Project' and r['needs_owner'])

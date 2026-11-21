@@ -130,6 +130,24 @@ class FeederRunTests(unittest.TestCase):
         self.assertTrue(any('Claude' in e for e in status['errors']))
         self.assertIn(f'claude:{CHAT}:t1', self.records())
 
+    def test_a_chat_that_cannot_be_read_keeps_its_cards(self):
+        feeder.run(self.config, self.bridge([]), self.now)
+        self.transcript.unlink()
+        feeder.run(self.config, self.bridge([]), self.now + 60)
+        self.assertIn(f'claude:{CHAT}:t1', self.records())
+        (self.index / f'{CHAT}.json').write_text('{broken')
+        feeder.run(self.config, self.bridge([]), self.now + 120)
+        self.assertIn(f'claude:{CHAT}:t1', self.records())
+
+    def test_an_answer_in_a_later_transcript_closes_the_question(self):
+        meta = json.loads((self.index / f'{CHAT}.json').read_text())
+        later = 'ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee'
+        meta['lastAssistantCliSessionId'] = later
+        (self.index / f'{CHAT}.json').write_text(json.dumps(meta))
+        (self.projects / '-work-shop' / f'{later}.jsonl').write_text(human('Yes, ship', '2026-01-01T11:00:00Z') + '\n')
+        status = feeder.run(self.config, self.bridge([]), self.now)
+        self.assertEqual(status['claude_open'], 0)
+
     def test_unchanged_cards_are_not_rewritten(self):
         feeder.run(self.config, self.bridge([]), self.now)
         path = next(Path(self.config['records']).glob('claude_*t1.json'))

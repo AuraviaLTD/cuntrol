@@ -60,7 +60,8 @@ small server, so a tunnel can expose the inbox without exposing the cockpit.
 `http://127.0.0.1:<port>` always works.
 
 To show the same cards in the cockpit, add the records folder as a source with
-`"replies": false`. Without it, every card would inherit the Codex
+`"replies": false`, but only once the cockpit itself runs code that knows this
+option. An older cockpit ignores it, and every card would inherit the Codex
 `intake_thread` and offer a reply into Codex:
 
 ```json
@@ -76,6 +77,10 @@ the login form. Sessions last 30 days (cookie limited to `/inbox`).
 ## Running
 
 See `systemd/cuntrol-inbox.service` and `systemd/cuntrol-inbox-feeder.{service,timer}`.
+The units use `~/git/cuntrol/.venv`. Push needs the `cryptography` package in
+that environment (for example a venv created with `--system-site-packages`
+on a host that has `python3-cryptography`); without it the inbox works and
+simply offers no notifications.
 Push needs a secure origin: `http://127.0.0.1` on this host, or an HTTPS
 tunnel for other devices. Phones and Windows browsers outside RDP need the
 tunnel before they can subscribe.

@@ -175,6 +175,21 @@ class InboxServerTests(unittest.TestCase):
         self.app.data['pushed'] = {k: 1_000_000 for k in self.app.data['pushed']}
         reminders = self.app.push_tick(now=1_000_000 + 3 * 3600 + 1)
         self.assertEqual(reminders[0]['title'], 'Erinnerung · 2 Fragen warten')  # Claude questions have no reminder
+        moved = folder / 'phantasia_8_k2.json'
+        data = moved.read_text()
+        moved.unlink()  # missing for one feeder run
+        self.app.push_tick(now=1_000_000 + 3 * 3600 + 30)
+        moved.write_text(data)
+        self.assertEqual(self.app.push_tick(now=1_000_000 + 3 * 3600 + 60), [])
+
+    def test_a_send_cut_off_by_a_restart_is_never_repeated(self):
+        self.app.data['sent']['phantasia:7:k1'] = {'at': 1, 'answer': '1) Yes', 'result': 'sending'}
+        self.app.save()
+        again = Inbox({'state': str(self.app.state), 'records': str(self.app.records), 'port': 0,
+                       'phantasia_decide_url': 'https://decide.example/hook', '_fetch': lambda url: (200, 'Gespeichert')})
+        self.assertEqual(again.data['sent']['phantasia:7:k1']['result'], 'unknown')
+        with self.assertRaises(ValueError):
+            again.answer('phantasia:7:k1', 0)
 
 
 if __name__ == '__main__':

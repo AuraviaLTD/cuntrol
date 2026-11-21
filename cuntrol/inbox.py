@@ -41,7 +41,7 @@ STATIC = {
 }
 LOCAL_ID = re.compile(r'^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 # xdg-open did not reach the running app in tests; its own launcher hands the link over.
-OPEN_COMMAND = ['systemd-run', '--user', '--collect', '--quiet', 'claude-desktop']
+OPEN_COMMAND = ['systemd-run', '--user', '--collect', '--quiet', '--wait', 'claude-desktop']
 COOKIE = 'cuntrol_inbox'
 PUBLIC_FIELDS = ('id', 'title', 'project', 'kind', 'status', 'needs_owner', 'outcome', 'next', 'urgency', 'parent_id')
 PUBLIC_INBOX = ('type', 'chat', 'chat_title', 'options', 'recommended', 'customer', 'question', 'case',
@@ -106,6 +106,9 @@ class Inbox:
         for key in ('dismissed', 'sent', 'pushed'):
             self.data.setdefault(key, {})
         self.data.setdefault('subscriptions', [])
+        for sent in self.data['sent'].values():
+            if sent.get('result') == 'sending':  # interrupted by a restart: may have reached n8n
+                sent.update(result='unknown', message='Unklar, ob die Antwort angekommen ist. Bitte auf der Entscheidungsseite prüfen.')
         self.vapid = webpush.Vapid(self.state / 'vapid.pem', cfg.get('vapid_subject', 'https://cuntrol.lol')) if webpush.AVAILABLE else None
         self.sender = cfg.get('_send') or (lambda sub, payload: webpush.send(self.vapid, sub, payload))
 
@@ -304,7 +307,9 @@ class Inbox:
                                     and now - self.data['pushed'][rid] > self.remind[r['inbox']['type']] * 3600]
             for r in fresh + due:
                 self.data['pushed'][r['id']] = int(now)
-            self.data['pushed'] = {k: v for k, v in self.data['pushed'].items() if k in open_cards}
+            # Keep pushed ids for two days after a card disappears, so a card that
+            # is missing for one feeder run does not notify again when it returns.
+            self.data['pushed'] = {k: v for k, v in self.data['pushed'].items() if k in open_cards or now - v < 2 * 86400}
             self.save()
         messages = []
         if len(fresh) > 3:
