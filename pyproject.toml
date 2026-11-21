@@ -13,8 +13,10 @@ license = {file = "LICENSE"}
 packages = ["cuntrol"]
 
 [tool.setuptools.package-data]
-cuntrol = ["web/*.html", "web/*.js", "web/*.css", "web/*.png", "web/*.svg", "web/*.webmanifest"]
+cuntrol = ["web/*.html", "web/*.js", "web/*.css", "web/*.png", "web/*.svg", "web/*.webmanifest", "web/inbox/*"]
 
 [project.scripts]
 coding-gpu = "cuntrol.coding_gpu:main"
 cuntrol = "cuntrol.server:main"
+cuntrol-inbox = "cuntrol.inbox:main"
+cuntrol-inbox-feeder = "cuntrol.inbox_feeder:main"

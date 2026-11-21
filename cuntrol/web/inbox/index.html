@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#16131f">
+<title>Posteingang</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Posteingang</h1>
+    <p id="summary" class="muted">Lädt …</p>
+  </div>
+  <div class="push" id="push" hidden>
+    <button type="button" id="push-toggle">Benachrichtigungen aktivieren</button>
+    <button type="button" id="push-test" class="quiet" hidden>Test</button>
+  </div>
+</header>
+<p id="feeder" class="banner" hidden></p>
+<nav class="tabs" aria-label="Ansicht">
+  <button type="button" data-view="open" aria-pressed="true">Offen</button>
+  <button type="button" data-view="done" aria-pressed="false">Beantwortet</button>
+  <button type="button" data-view="hidden" aria-pressed="false">Ausgeblendet</button>
+</nav>
+<main id="main"></main>
+<section id="login" class="login" hidden>
+  <h2>Anmelden</h2>
+  <p class="muted">Mit dem Zugangsschlüssel des Posteingangs oder einem einmaligen Zugangslink (<code>cuntrol-inbox --pair</code>).</p>
+  <form id="login-form">
+    <input id="login-token" type="password" autocomplete="current-password" placeholder="Zugangsschlüssel" required>
+    <button type="submit">Anmelden</button>
+  </form>
+  <p id="login-error" class="error" hidden></p>
+</section>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
