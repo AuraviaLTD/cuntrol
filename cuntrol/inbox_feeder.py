@@ -1,0 +1,339 @@
+"""Write inbox records: one card per open owner question, from Claude Desktop chats and Phantasia.
+
+Each record is a valid Cuntrol checkpoint record (private source) plus an `inbox`
+object that only the inbox server reads. Cuntrol's importer drops that object.
+
+Claude Desktop: reads the app's local session index and the chat transcripts
+(both undocumented formats). Every `wrap_up` question and every
+`AskUserQuestion` question becomes its own card; a later human message or the
+tool's answer closes it. Phantasia: reads open owner questions from Chatwoot
+through the existing owner bridge, without changing anything there.
+
+A failing reader never reads as "everything answered": its previous cards stay
+and the status file reports the error.
+"""
+import argparse
+import glob
+import importlib.util
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .sources import read_records
+
+HOME = Path.home()
+LOCAL_ID = re.compile(r'^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+KEEP_ANSWERED = 24 * 3600
+PARSER_VERSION = 2  # bump when chat_questions changes, so cached transcripts are read again
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def parse_time(value):
+    if isinstance(value, (int, float)):
+        return value / 1000 if value > 1e12 else float(value)
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def clip(text, limit):
+    text = ' '.join(str(text or '').split()) if limit <= 300 else str(text or '').strip()
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+def file_name(record_id):
+    return re.sub(r'[^A-Za-z0-9_.-]', '_', record_id) + '.json'
+
+
+# ---------------------------------------------------------------- Claude Desktop
+
+def human_text(event):
+    """The text of a message the person typed, or None for tool results and injected turns."""
+    if event.get('type') != 'user' or event.get('isMeta') or event.get('isSidechain'):
+        return None
+    if event.get('turnOrigin') != 'human' and (event.get('origin') or {}).get('kind') != 'human':
+        return None
+    content = (event.get('message') or {}).get('content')
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list) and content and all(isinstance(x, dict) and x.get('type') == 'text' for x in content):
+        return ' '.join(x.get('text', '') for x in content)
+    return None
+
+
+def chat_questions(lines):
+    """Return (questions, last_recap) from transcript lines. Each question is a dict."""
+    questions, last_recap, seen = [], '', set()
+
+    def close(match, outcome, at):
+        for q in questions:
+            if q['open'] and match(q):
+                q.update(open=False, answer=outcome, answered_at=at)
+
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue  # a line still being written
+        if event.get('type') not in ('assistant', 'user'):
+            continue
+        at = parse_time(event.get('timestamp')) or time.time()
+        text = human_text(event)
+        if text is not None:
+            close(lambda q: True, clip(text, 300), at)
+            continue
+        content = (event.get('message') or {}).get('content')
+        for part in content if isinstance(content, list) else []:
+            if not isinstance(part, dict):
+                continue
+            if part.get('type') == 'tool_result' and part.get('tool_use_id'):
+                result = part.get('content')
+                result = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+                # Only AskUserQuestion results carry an answer; wrap_up's result is a UI receipt.
+                close(lambda q: q['kind'] == 'ask' and q['tool_id'] == part['tool_use_id'], clip(result, 300), at)
+                continue
+            if part.get('type') != 'tool_use' or part.get('id') in seen:
+                continue
+            seen.add(part.get('id'))
+            data = part.get('input') if isinstance(part.get('input'), dict) else {}
+            if part.get('name') == 'mcp__ccd_turn__wrap_up':
+                last_recap = clip(data.get('recap'), 2000)
+                if data.get('ask'):
+                    # A new question replaces an unanswered earlier one; a plain recap does not.
+                    close(lambda q: q['kind'] == 'wrap', 'Durch eine spätere Frage ersetzt.', at)
+                    options = [a.get('label') or a.get('action') for a in data.get('actions') or []
+                               if isinstance(a, dict) and (a.get('label') or a.get('action'))]
+                    questions.append({'kind': 'wrap', 'id': part['id'], 'tool_id': part['id'], 'question': clip(data['ask'], 300),
+                                      'options': [clip(o, 120) for o in options][:8], 'context': last_recap,
+                                      'asked_at': at, 'open': True})
+            elif part.get('name') == 'AskUserQuestion':
+                for index, q in enumerate(data.get('questions') or []):
+                    if not isinstance(q, dict) or not q.get('question'):
+                        continue
+                    options = [o.get('label') for o in q.get('options') or [] if isinstance(o, dict) and o.get('label')]
+                    questions.append({'kind': 'ask', 'id': f"{part['id']}:{index}", 'tool_id': part['id'],
+                                      'question': clip(q['question'], 300), 'options': [clip(o, 120) for o in options][:8],
+                                      'context': last_recap, 'asked_at': at, 'open': True})
+    return questions, last_recap
+
+
+def project_name(cwd):
+    if '/scratch-workspaces/' in cwd or not cwd:
+        return 'Claude · ohne Projekt'
+    return os.path.basename(cwd.rstrip('/')) or 'Claude'
+
+
+def claude_records(cfg, cache, now):
+    index_glob = cfg.get('index_glob', str(HOME / '.config/Claude/claude-code-sessions/*/*/local_*.json'))
+    projects = Path(cfg.get('projects_dir', HOME / '.claude/projects'))
+    metas = glob.glob(index_glob)
+    if not metas:
+        raise RuntimeError('Der Sitzungsindex von Claude Desktop wurde nicht gefunden.')
+    days = float(cfg.get('days', 14))
+    records, new_cache = [], {}
+    for meta_file in metas:
+        try:
+            meta = json.loads(Path(meta_file).read_text())
+        except (OSError, ValueError):
+            continue
+        chat = meta.get('sessionId', '')
+        last = parse_time(meta.get('lastActivityAt')) or 0
+        if not LOCAL_ID.match(chat) or meta.get('isArchived') or now - last > days * 86400:
+            continue
+        cli_ids = list(dict.fromkeys(i for i in (meta.get('cliSessionId'), meta.get('lastAssistantCliSessionId'))
+                                     if isinstance(i, str) and re.fullmatch(r'[0-9a-f-]{36}', i)))
+        paths = [p for cli in cli_ids for p in projects.glob(f'*/{cli}.jsonl')]
+        if not paths:
+            continue
+        stamp = [[str(p), p.stat().st_mtime_ns, p.stat().st_size] for p in paths]
+        cached = cache.get(chat)
+        if cached and cached.get('stamp') == stamp and cached.get('parser') == PARSER_VERSION:
+            questions, recap = cached['questions'], cached['recap']
+        else:
+            questions, recap = [], ''
+            for path in paths:
+                with open(path, errors='replace') as handle:
+                    found, last_recap = chat_questions(handle)
+                questions += found
+                recap = last_recap or recap
+        new_cache[chat] = {'stamp': stamp, 'parser': PARSER_VERSION, 'questions': questions, 'recap': recap}
+        title = clip(meta.get('title') or project_name(meta.get('cwd', '')), 200)
+        project = project_name(meta.get('cwd', ''))
+        parent_id = f'claude:{chat}'
+        kept = [q for q in questions if q['open'] or now - q.get('answered_at', now) < KEEP_ANSWERED]
+        if not kept:
+            continue
+        open_count = sum(q['open'] for q in kept)
+        records.append({
+            'id': parent_id, 'kind': 'Project', 'title': title, 'project': project, 'visibility': 'private',
+            'status': 'Waiting' if open_count else 'In Progress', 'needs_owner': bool(open_count),
+            'outcome': recap or 'Noch keine Zusammenfassung.',
+            'next': f'{open_count} offene Frage(n) in diesem Chat.' if open_count else 'Keine offene Frage.',
+            'inbox': {'type': 'claude-chat', 'chat': chat, 'chat_title': title, 'last_activity': iso(last)}})
+        for q in kept:
+            records.append({
+                'id': f"{parent_id}:{q['id']}", 'kind': 'Execution', 'title': q['question'], 'project': project,
+                'visibility': 'private', 'parent_id': parent_id,
+                'status': 'Waiting' if q['open'] else 'Done', 'needs_owner': q['open'],
+                'outcome': (q['context'] if q['open'] else q.get('answer')) or 'Frage im Chat.',
+                'next': f'Im Chat „{title}“ beantworten.' if q['open'] else 'Beantwortet.',
+                'inbox': {'type': 'claude', 'chat': chat, 'chat_title': title, 'options': q['options'],
+                          'asked_at': iso(q['asked_at']), 'answered_at': iso(q['answered_at']) if not q['open'] else None,
+                          'answer': q.get('answer') if not q['open'] else None}})
+    return records, new_cache
+
+
+# ---------------------------------------------------------------- Phantasia
+
+def load_bridge(path):
+    spec = importlib.util.spec_from_file_location('phantasia_owner_bridge', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def phantasia_records(cfg, previous, now, bridge=None):
+    bridge = bridge or load_bridge(cfg['bridge'])
+    questions = bridge.open_questions(bridge.admin_token())
+    records, current = [], set()
+    for conv, q in questions:
+        cid = int(conv['id'])
+        rid = f"phantasia:{cid}:{clip(q.get('id'), 80)}"
+        current.add(rid)
+        options = [clip(o, 200) for o in q.get('options') or []][:8]
+        rec = q.get('recommended', 0) if isinstance(q.get('recommended'), int) and 0 <= q.get('recommended', 0) < len(options) else None
+        sender = ((conv.get('meta') or {}).get('sender') or {})
+        customer = clip(sender.get('name') or sender.get('email') or f'Fall C{cid}', 120)
+        asked = parse_time(q.get('asked_at')) or parse_time(conv.get('created_at')) or now
+        records.append({
+            'id': rid, 'kind': 'Execution', 'title': clip(q.get('question'), 300), 'project': 'NEBULITE Support',
+            'visibility': 'private', 'status': 'Waiting', 'needs_owner': True, 'urgency': 'urgent',
+            'outcome': f'Kunde: {customer}.' + (f' Empfehlung: {options[rec]}' if rec is not None else ''),
+            'next': 'Entscheidung im Posteingang oder auf der Entscheidungsseite treffen.',
+            'inbox': {'type': 'phantasia', 'case': cid, 'question_id': clip(q.get('id'), 80), 'token': q.get('token'),
+                      'options': options, 'recommended': rec, 'customer': customer,
+                      'question': clip(q.get('question'), 2000), 'asked_at': iso(asked)}})
+    for rid, old in previous.items():
+        if rid in current:
+            continue
+        info = old.get('inbox') or {}
+        answered = parse_time(info.get('answered_at')) or now
+        if now - answered < KEEP_ANSWERED:
+            info = {**info, 'answered_at': iso(answered), 'token': None}
+            records.append({**old, 'status': 'Done', 'needs_owner': False, 'next': 'Entschieden.', 'inbox': info})
+    return records
+
+
+# ---------------------------------------------------------------- writing
+
+def valid(record):
+    """Cuntrol's importer rejects a whole source for one bad record, so check each one alone."""
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, 'r.json').write_text(json.dumps(record, ensure_ascii=False))
+        try:
+            read_records({'sources': [{'name': 'check', 'path': tmp, 'visibility': 'private', 'replies': False}]})
+            return True
+        except (ValueError, OSError):
+            return False
+
+
+def write_atomic(path, data, mode=0o600):
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.tmp-', suffix='.part')
+    try:
+        with os.fdopen(fd, 'w') as handle:
+            handle.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def existing(records_dir, prefix):
+    out = {}
+    for path in records_dir.glob(prefix + '*.json'):
+        try:
+            record = json.loads(path.read_text())
+            out[record['id']] = record
+        except (OSError, ValueError, KeyError):
+            continue
+    return out
+
+
+def sync(records_dir, prefix, records, errors):
+    """Make the files with this prefix match `records`; write only what changed."""
+    wanted = {}
+    for record in records:
+        if valid(record):
+            wanted[file_name(record['id'])] = json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True)
+        else:
+            errors.append(f"Karte {record['id'][:60]} wurde nicht übernommen (ungültig).")
+    for name, data in wanted.items():
+        path = records_dir / name
+        try:
+            if path.read_text() == data:
+                continue
+        except OSError:
+            pass
+        write_atomic(path, data)
+    for path in records_dir.glob(prefix + '*.json'):
+        if path.name not in wanted:
+            path.unlink(missing_ok=True)
+
+
+def run(config, bridge=None, now=None):
+    now = now or time.time()
+    records_dir = Path(config['records'])
+    state_dir = Path(config['state'])
+    for directory in (records_dir, state_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+    cache_file = state_dir / 'claude-cache.json'
+    try:
+        cache = json.loads(cache_file.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    status = {'at': iso(now), 'errors': [], 'claude_open': None, 'phantasia_open': None}
+    if config.get('claude', {}).get('enabled', True):
+        try:
+            records, cache = claude_records(config.get('claude', {}), cache, now)
+            sync(records_dir, 'claude_', records, status['errors'])
+            write_atomic(cache_file, json.dumps(cache))
+            status['claude_open'] = sum(1 for r in records if r['kind'] != 'Project' and r['needs_owner'])
+        except Exception as exc:  # keep the previous cards
+            status['errors'].append(f'Claude-Chats nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
+    if config.get('phantasia', {}).get('enabled'):
+        try:
+            records = phantasia_records(config['phantasia'], existing(records_dir, 'phantasia_'), now, bridge)
+            sync(records_dir, 'phantasia_', records, status['errors'])
+            status['phantasia_open'] = sum(1 for r in records if r['needs_owner'])
+        except Exception as exc:  # keep the previous cards
+            status['errors'].append(f'Phantasia nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
+    write_atomic(state_dir / 'status.json', json.dumps(status, ensure_ascii=False))
+    return status
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--config', required=True, type=Path)
+    args = parser.parse_args()
+    status = run(json.loads(args.config.read_text()).get('feeder', {}))
+    print(json.dumps({k: v for k, v in status.items() if k != 'errors'} | {'errors': len(status['errors'])}))
+    for error in status['errors']:
+        print(error, file=sys.stderr)
+    return 1 if status['errors'] else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

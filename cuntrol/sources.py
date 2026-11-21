@@ -203,6 +203,11 @@ def read_records(config, attachments=None):
                 except (ValueError, TypeError, AttributeError):
                     if config.get('intake_thread'):
                         card['thread_id'] = config['intake_thread']
+            if source.get('replies') is False:
+                # Sources without a reply route (for example the inbox feeder)
+                # must never inherit the Codex intake thread or send choices.
+                card.pop('thread_id', None)
+                card['choices'] = []
             if not isinstance(card.get('choices', []), list):
                 card['choices'] = []
             card['choices'] = [c for c in card.get('choices', []) if isinstance(c, str) and 0 < len(c) <= 160][:8]
