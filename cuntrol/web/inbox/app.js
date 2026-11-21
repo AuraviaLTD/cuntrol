@@ -2,6 +2,8 @@
 // Inbox page: open owner questions as cards. No framework; untrusted text only via textContent.
 const $ = id => document.getElementById(id);
 let state = null, view = 'open', busy = new Set(), armed = null;
+// Typed text and open sections survive every redraw (the page refreshes itself).
+const drafts = new Map(), opened = new Set();
 
 function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -76,6 +78,9 @@ function render() {
   else banner.hidden = true;
 
   const main = $('main');
+  const active = document.activeElement;
+  const typing = active && active.dataset && active.dataset.draft
+    ? {key: active.dataset.draft, start: active.selectionStart, end: active.selectionEnd} : null;
   main.replaceChildren();
   const s = support.filter(inView).sort((a, b) => Date.parse(a.asked_at) - Date.parse(b.asked_at));
   if (s.length) main.append(h('h2', {}, 'NEBULITE Support'), ...s.map(supportCard));
@@ -88,7 +93,10 @@ function render() {
   const chats = [...byChat.entries()].sort((a, b) => Math.max(...b[1].map(c => Date.parse(c.asked_at))) - Math.max(...a[1].map(c => Date.parse(c.asked_at))));
   if (chats.length) main.append(h('h2', {}, 'Claude-Chats'), ...chats.map(([chat, list]) => chatGroup(parents.get(chat), list)));
   if (!s.length && !chats.length) main.append(h('p', {class: 'empty'}, view === 'open' ? 'Nichts offen. 🎉' : 'Hier ist nichts.'));
-  focusHash();
+  if (typing) {
+    const field = main.querySelector(`[data-draft="${CSS.escape(typing.key)}"]`);
+    if (field) { field.focus(); field.setSelectionRange(typing.start, typing.end); }
+  } else focusHash();
 }
 
 function cardShell(c, ...body) {
@@ -108,9 +116,12 @@ function supportCard(c) {
     return h('button', {type: 'button', class: 'option' + (i === c.recommended ? ' rec' : '') + (armed === key ? ' armed' : ''),
       disabled: !isOpen(c) || busy.has(c.id), onclick: () => choose(c, i, key)}, label);
   });
-  const text = h('textarea', {rows: 3, maxlength: 2000, placeholder: 'Eigene Anweisung an Phantasia …'});
-  const own = h('details', {class: 'own'}, h('summary', {}, 'Eigene Anweisung'), text,
-    h('button', {type: 'button', disabled: !isOpen(c) || busy.has(c.id), onclick: () => send(c, {text: text.value})}, 'Anweisung senden'));
+  const text = h('textarea', {rows: 3, maxlength: 2000, placeholder: 'Eigene Anweisung an Phantasia …', 'data-draft': c.id});
+  text.value = drafts.get(c.id) || '';
+  text.addEventListener('input', () => { if (text.value) drafts.set(c.id, text.value); else drafts.delete(c.id); });
+  const own = keepOpen(h('details', {class: 'own'}, h('summary', {}, 'Eigene Anweisung'), text,
+    h('button', {type: 'button', disabled: !isOpen(c) || busy.has(c.id), onclick: () => send(c, {text: text.value})}, 'Anweisung senden')),
+    'own:' + c.id, drafts.has(c.id));
   return cardShell(c,
     h('div', {class: 'meta'}, h('strong', {}, `C${c.case}`), ` · ${c.customer || ''}`, h('span', {class: 'muted'}, ` · ${ago(c.asked_at)}`)),
     h('p', {class: 'question'}, c.question || c.title),
@@ -130,7 +141,7 @@ function chatGroup(parent, list) {
     h('div', {class: 'chat-head'},
       h('h3', {}, first.chat_title || first.project),
       h('span', {class: 'muted'}, `${first.project} · ${ago(parent ? parent.last_activity : first.asked_at)}`)),
-    parent && parent.outcome ? h('details', {class: 'recap'}, h('summary', {}, 'Letzter Stand'), h('p', {}, parent.outcome)) : null,
+    parent && parent.outcome ? keepOpen(h('details', {class: 'recap'}, h('summary', {}, 'Letzter Stand'), h('p', {}, parent.outcome)), 'recap:' + first.chat) : null,
     ...list.sort((a, b) => Date.parse(b.asked_at) - Date.parse(a.asked_at)).map(claudeCard));
 }
 
@@ -143,6 +154,12 @@ function claudeCard(c) {
     h('div', {class: 'links'},
       h('button', {type: 'button', class: 'primary', disabled: busy.has(c.id), onclick: () => openChat(c)}, 'Auf srv0 öffnen'),
       dismissButton(c)));
+}
+
+function keepOpen(details, key, force = false) {
+  details.open = force || opened.has(key);
+  details.addEventListener('toggle', () => { if (details.open) opened.add(key); else opened.delete(key); });
+  return details;
 }
 
 function dismissButton(c) {
@@ -160,6 +177,7 @@ async function send(c, answer) {
   busy.add(c.id); render();
   try {
     const r = await api('api/answer', {id: c.id, ...answer});
+    if (r.result === 'saved' || r.result === 'unknown' || r.result === 'closed') drafts.delete(c.id);
     toast(r.message);
   } catch (e) { toast(e.message); }
   busy.delete(c.id);
@@ -244,6 +262,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   window.addEventListener('hashchange', focusHash);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-  setInterval(() => { if (!document.hidden && !busy.size && !armed) load(); }, 20000);
+  // Never redraw under the cursor: skip the refresh while a field has focus.
+  const editing = () => { const a = document.activeElement; return a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT'); };
+  setInterval(() => { if (!document.hidden && !busy.size && !armed && !editing()) load(); }, 20000);
   load();
 });
