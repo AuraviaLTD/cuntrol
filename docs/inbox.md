@@ -1,0 +1,81 @@
+# Inbox
+
+One card per open owner question, answered or opened with one tap, with push
+notifications on Windows and Android. It runs next to the cockpit as its own
+small server, so a tunnel can expose the inbox without exposing the cockpit.
+
+## Parts
+
+- `cuntrol-inbox-feeder` (`cuntrol/inbox_feeder.py`) writes the cards, once a minute:
+  - **Claude Desktop:** every `wrap_up` question and every `AskUserQuestion`
+    question of a chat becomes its own card, plus one parent card per chat with
+    its latest summary. A later message typed by the owner, or the tool's
+    answer, closes a card; injected turns (other sessions, schedules) do not.
+    Reads the app's local session index and transcripts. Both formats are
+    undocumented and may change with an app update; the status file then
+    reports the error and the previous cards stay.
+  - **Phantasia:** open owner questions from Chatwoot through the existing
+    `owner_bridge.py` (read-only). Answered questions stay one day as done.
+- `cuntrol-inbox` (`cuntrol/inbox.py`) serves `/inbox/` on `127.0.0.1`:
+  - Phantasia: option buttons (tap, then tap again to confirm) and free text.
+    The server calls the decision page with the token stored for that card. A
+    client never sends a URL or token. One attempt only; an unclear result is
+    never retried and the card links to the decision page instead.
+  - Claude: "Auf srv0 öffnen" brings the exact chat to the front of Claude
+    Desktop on this host (`claude-desktop claude://claude.ai/epitaxy/<id>`).
+    The answer is given in the chat. Nothing outside the app can answer a chat.
+  - Web Push (VAPID, RFC 8291; needs the `cryptography` package): new
+    questions are pushed to subscribed browsers; open support decisions are
+    reminded every `remind_hours` outside `quiet_hours`. A newly subscribed
+    device starts quiet. Tapping a notification opens the card.
+
+## Configuration
+
+`~/.config/cuntrol/inbox.json`, private (mode 600):
+
+```json
+{
+  "feeder": {
+    "records": "/home/me/.local/state/cuntrol-inbox/records",
+    "state": "/home/me/.local/state/cuntrol-inbox/feeder",
+    "claude": {"enabled": true, "days": 14},
+    "phantasia": {"enabled": true, "bridge": "/path/to/phantasia/owner_bridge.py"}
+  },
+  "server": {
+    "state": "/home/me/.local/state/cuntrol-inbox/server",
+    "records": "/home/me/.local/state/cuntrol-inbox/records",
+    "feeder_status": "/home/me/.local/state/cuntrol-inbox/feeder/status.json",
+    "port": 18890,
+    "origins": ["https://inbox.example.org"],
+    "vapid_subject": "https://example.org",
+    "phantasia_decide_url": "https://n8n.example.org/webhook/phantasia-v2-decide",
+    "chatwoot_case_url": "https://support.example.org/app/accounts/1/conversations/",
+    "remind_hours": {"phantasia": 3},
+    "quiet_hours": [23, 8]
+  }
+}
+```
+
+`origins` lists extra HTTPS addresses (for example a tunnel). Local access via
+`http://127.0.0.1:<port>` always works.
+
+To show the same cards in the cockpit, add the records folder as a source with
+`"replies": false`. Without it, every card would inherit the Codex
+`intake_thread` and offer a reply into Codex:
+
+```json
+{"name": "Posteingang", "path": "/home/me/.local/state/cuntrol-inbox/records", "visibility": "private", "replies": false}
+```
+
+## Login
+
+`cuntrol-inbox --config inbox.json --pair http://127.0.0.1:18890` prints a
+one-time link valid for 15 minutes. `--show-token` prints the access key for
+the login form. Sessions last 30 days (cookie limited to `/inbox`).
+
+## Running
+
+See `systemd/cuntrol-inbox.service` and `systemd/cuntrol-inbox-feeder.{service,timer}`.
+Push needs a secure origin: `http://127.0.0.1` on this host, or an HTTPS
+tunnel for other devices. Phones and Windows browsers outside RDP need the
+tunnel before they can subscribe.

@@ -1,0 +1,6 @@
+[Unit]
+Description=Write inbox cards from Claude Desktop chats and Phantasia
+
+[Service]
+Type=oneshot
+ExecStart=%h/git/cuntrol/.venv/bin/python -m cuntrol.inbox_feeder --config %h/.config/cuntrol/inbox.json

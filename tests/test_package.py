@@ -12,7 +12,9 @@ class PackageTests(unittest.TestCase):
         self.assertEqual('cuntrol', config['project']['name'])
         self.assertEqual(['cuntrol'], config['tool']['setuptools']['packages'])
         self.assertEqual({'cuntrol': 'cuntrol.server:main',
-                          'coding-gpu': 'cuntrol.coding_gpu:main'}, config['project']['scripts'])
+                          'coding-gpu': 'cuntrol.coding_gpu:main',
+                          'cuntrol-inbox': 'cuntrol.inbox:main',
+                          'cuntrol-inbox-feeder': 'cuntrol.inbox_feeder:main'}, config['project']['scripts'])
         self.assertEqual({'cuntrol'}, set(config['tool']['setuptools']['package-data']))
 
     def test_module_entry_points_start(self):

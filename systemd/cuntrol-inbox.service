@@ -1,0 +1,11 @@
+[Unit]
+Description=Cuntrol inbox (owner questions, push)
+After=network-online.target
+
+[Service]
+ExecStart=%h/git/cuntrol/.venv/bin/python -m cuntrol.inbox --config %h/.config/cuntrol/inbox.json
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
