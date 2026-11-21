@@ -16,4 +16,5 @@ packages = ["cuntrol"]
 cuntrol = ["web/*.html", "web/*.js", "web/*.css", "web/*.png", "web/*.svg", "web/*.webmanifest"]
 
 [project.scripts]
+coding-gpu = "cuntrol.coding_gpu:main"
 cuntrol = "cuntrol.server:main"

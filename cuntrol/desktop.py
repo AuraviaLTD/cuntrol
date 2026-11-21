@@ -37,6 +37,7 @@ class Desktop:
         self.delivery_guard = None
         self._send_locks = {thread: threading.Lock() for thread in self.allowed}
         self._answered_requests = set()
+        self._open_requests = {}
 
     def open_thread(self, thread_id):
         # Load the existing Desktop task through its registered link handler.
@@ -45,7 +46,24 @@ class Desktop:
             raise DeliveryError('Diese Aufgabe darf nicht automatisch geöffnet werden.')
         if self.delivery_guard:
             self.delivery_guard(thread_id)
-        subprocess.run(['xdg-open', f'codex://threads/{thread_id}'], check=True,
+        # The same unloaded history may take longer than one discovery window.
+        # Do not keep activating its window on every queued retry. A replaced
+        # Desktop socket invalidates the throttle after an actual restart.
+        info = Path(self.path).stat()
+        identity = (info.st_ino, info.st_mtime_ns)
+        now = time.monotonic()
+        previous = self._open_requests.get(thread_id)
+        if previous and previous[0] == identity and now - previous[1] < 120:
+            return
+        self._open_requests[thread_id] = (identity, now)
+        command = ['xdg-open', f'codex://threads/{thread_id}?hostId=local']
+        if not os.environ.get('DISPLAY') and not os.environ.get('WAYLAND_DISPLAY'):
+            # The Telegram system worker has a read-only home and no graphical
+            # session environment. Let the user's manager invoke the registered
+            # handler in the desktop session, outside the worker's namespace.
+            command = ['systemd-run', '--user', '--quiet', '--collect', '--wait',
+                       '--property=Type=exec', '--', *command]
+        subprocess.run(command, check=True,
                        timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def connect(self):
@@ -156,7 +174,10 @@ class Desktop:
     def runtime_state(self, s, thread_id, client, target):
         state = self.owner_snapshot(s, thread_id, client, target)
         status = state.get('threadRuntimeStatus')
-        if not isinstance(status, dict) or status.get('type') not in ('idle', 'active'):
+        # systemError describes an inactive failed run, not a refusal of new
+        # user input. The app accepts a fresh turn in this state. Dispatch only
+        # once and still require a turn receipt; never replay the failed run.
+        if not isinstance(status, dict) or status.get('type') not in ('idle', 'active', 'systemError'):
             raise DeliveryError('Der Zustand der Codex-Aufgabe ist gerade nicht abrufbar. Die Antwort wurde noch nicht gesendet und bleibt gespeichert.', retryable=True)
         return status['type']
 
@@ -218,21 +239,24 @@ class Desktop:
                 raise DeliveryError('Die Verbindung zu Codex ist unterbrochen. Die Antwort bleibt gespeichert.',
                                     ambiguous=dispatched, retryable=not dispatched) from exc
 
-    def send(self, thread_id, text, message_id):
+    def send(self, thread_id, text, message_id, prefer_steer=False):
         if thread_id not in self.allowed:
             raise DeliveryError('Für diese Aufgabe ist noch keine Zustellung eingerichtet.')
         # Manual replies and action results share one ordered channel per owner.
         with self._send_locks[thread_id]:
             if self.delivery_guard:
                 self.delivery_guard(thread_id)
-            return self._send_locked(thread_id, text, message_id)
+            return self._send_locked(thread_id, text, message_id, prefer_steer)
 
-    def _send_locked(self, thread_id, text, message_id):
+    def _send_locked(self, thread_id, text, message_id, prefer_steer=False):
         dispatched = False
         try:
             with self.connect() as s:
                 client, target = self.discover(thread_id, s)
-                mode = 'start' if self.runtime_state(s, thread_id, client, target) == 'idle' else 'steer'
+                # Very long Desktop tasks can exceed a practical snapshot size.
+                # A steer attempt has an exact pre-submission rejection when no
+                # turn is active; only that rejection permits a start fallback.
+                mode = 'steer' if prefer_steer or self.runtime_state(s, thread_id, client, target) == 'active' else 'start'
                 user_input = [{'type': 'text', 'text': text, 'text_elements': []}]
                 if mode == 'steer':
                     method, version = 'thread-follower-steer-turn', 1

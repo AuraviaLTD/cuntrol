@@ -34,7 +34,7 @@ class LifecycleIntegrationTests(unittest.TestCase):
         self.file = self.source / 'card.json'
         self.record = dict(id='task:synthetic-owner', title='Synthetic task', project='Test',
                            status='BLOCKER', outcome='A source checkpoint', next='Continue',
-                           visibility='team', team_safe=True, thread_id=OWNER,
+                           visibility='team', team_safe=True, thread_id=OWNER, needs_owner=True,
                            choices=['Continue'], actions=['unlock'])
         self.file.write_text(json.dumps(self.record))
         self.metadata = self.root / 'codex-state.sqlite3'

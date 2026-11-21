@@ -1,0 +1,8 @@
+[Unit]
+Description=Stop only journalled RunPod coding GPU after owner's deadline
+[Service]
+Type=oneshot
+WorkingDirectory=/home/veit/git/cuntrol
+ExecStart=/home/veit/git/cuntrol/.venv/bin/python -m cuntrol.coding_gpu reap
+UMask=0077
+NoNewPrivileges=yes

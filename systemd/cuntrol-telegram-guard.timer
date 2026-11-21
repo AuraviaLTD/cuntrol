@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Enchant Telegram route every two minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Persistent=true
+Unit=cuntrol-telegram-guard.service
+
+[Install]
+WantedBy=timers.target

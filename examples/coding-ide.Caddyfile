@@ -1,0 +1,27 @@
+# Include alongside the existing cuntrol.lol front door. Keep this listener
+# bound only to the host Tailscale IP; never 0.0.0.0. No secret values belong here.
+# OpenCode requires an origin root of its own. Keep the cockpit hostname and
+# host-only owner cookie, without exposing either upstream outside loopback.
+https://cuntrol.lol:9443 {
+    bind {$PAPERCLIP_PROXY_BIND}
+    tls {
+        dns porkbun {
+            api_key {env.PORKBUN_API_KEY}
+            api_secret_key {env.PORKBUN_API_SECRET_KEY}
+        }
+        propagation_delay 30s
+        propagation_timeout 5m
+        resolvers 1.1.1.1 8.8.8.8
+    }
+    @foreignOrigin expression `{header.Origin} != "" && {header.Origin} != "https://cuntrol.lol:9443"`
+    respond @foreignOrigin 403
+    @unprovenWrite expression `!({method} in ["GET", "HEAD", "OPTIONS"]) && {header.Origin} != "https://cuntrol.lol:9443"`
+    respond @unprovenWrite 403
+    reverse_proxy 127.0.0.1:18946 {
+        flush_interval -1
+        header_up Host 127.0.0.1:18946
+        # Origin has been checked above, before translation for the existing
+        # authenticated loopback proxy. Cookies are checked there, never here.
+        header_up Origin http://127.0.0.1:18946
+    }
+}

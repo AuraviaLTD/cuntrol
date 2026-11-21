@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cuntrol.deployments import DeploymentSnapshot
+from cuntrol.deployments import DeploymentSnapshot, woodpecker_agent_state
 
 
 class Response:
@@ -31,6 +31,11 @@ class Woodpecker:
 
 
 class DeploymentTests(unittest.TestCase):
+    @patch('cuntrol.deployments.time.time', return_value=1000)
+    def test_agent_heartbeat_reports_remote_state(self, _now):
+        self.assertEqual('online', woodpecker_agent_state({'name': 'ci', 'last_contact': 950})['state'])
+        self.assertEqual('offline', woodpecker_agent_state({'name': 'ci', 'last_contact': 800})['state'])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.token = Path(self.tmp.name) / 'token'; self.token.write_text('token')

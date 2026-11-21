@@ -2,11 +2,11 @@
 const $ = s => document.querySelector(s);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let data = {cards: []}, view = 'inbox', selected = null, selectedRevision = null, stream, sending = false, messageId = null, sentText = null;
-let scope='team', statusFilter='all';
+let scope='all', statusFilter='all';
 const statusFilters={all:'Alle',attention:'Braucht mich',working:'In Arbeit',waiting:'Wartet',unread:'Ungesehen'};
-const viewNames={inbox:'inbox',kanban:'kanban',graph:'mindmap',mindmap:'mindmap',projects:'projects',telegram:'telegram',deployments:'deployments',answered:'answered',changes:'changes',archived:'archived'};
-function readLocation(){const params=new URLSearchParams(location.search);view=Object.hasOwn(viewNames,params.get('view'))?viewNames[params.get('view')]:'inbox';scope=['private','all'].includes(params.get('scope'))?params.get('scope'):'team';statusFilter=Object.hasOwn(statusFilters,params.get('filter'))?params.get('filter'):'all';if(['answered','changes','archived'].includes(view))statusFilter='all';}
-function saveLocation(replace=false){const url=new URL(location.href);url.searchParams.set('view',view==='mindmap'?'graph':view);if(scope!=='team')url.searchParams.set('scope',scope);else url.searchParams.delete('scope');if(statusFilter!=='all')url.searchParams.set('filter',statusFilter);else url.searchParams.delete('filter');if(url.href!==location.href)history[replace?'replaceState':'pushState'](null,'',url);}
+const viewNames={inbox:'inbox',kanban:'kanban',graph:'mindmap',mindmap:'mindmap',projects:'projects',telegram:'telegram',deployments:'deployments',orchestrator:'orchestrator',answered:'answered',changes:'changes',archived:'archived'};
+function readLocation(){const params=new URLSearchParams(location.search);view=Object.hasOwn(viewNames,params.get('view'))?viewNames[params.get('view')]:'inbox';scope=['private','team'].includes(params.get('scope'))?params.get('scope'):'all';statusFilter=Object.hasOwn(statusFilters,params.get('filter'))?params.get('filter'):'all';if(['answered','changes','archived'].includes(view))statusFilter='all';}
+function saveLocation(replace=false){const url=new URL(location.href);url.searchParams.set('view',view==='mindmap'?'graph':view);if(scope!=='all')url.searchParams.set('scope',scope);else url.searchParams.delete('scope');if(statusFilter!=='all')url.searchParams.set('filter',statusFilter);else url.searchParams.delete('filter');if(url.href!==location.href)history[replace?'replaceState':'pushState'](null,'',url);}
 function navigate(nextView,nextScope=scope){view=nextView;scope=nextScope;if(['answered','changes','archived'].includes(view))statusFilter='all';saveLocation();render();}
 function selectStatus(next){if(!Object.hasOwn(statusFilters,next))return;statusFilter=next===statusFilter?'all':next;if(['answered','changes','archived'].includes(view))view='inbox';saveLocation();render();$('#metrics [data-status-filter="'+next+'"]')?.focus({preventScroll:true});}
 readLocation();
@@ -19,12 +19,16 @@ const actionRequests = new Set();
 const actionDeliveryRequests = new Set();
 const codexRequestSends=new Map();
 let disposeGraph=null;
-const labels = {'To-Do':'Als Nächstes','In Progress':'In Arbeit','Waiting':'Wartet','BLOCKER':'Blockiert','Done':'Erledigt'};
+const labels = {'To-Do':'Als Nächstes','In Progress':'In Arbeit','Waiting':'Wartet','BLOCKER':'Blockiert','Done':'Erledigt','Failed':'Fehlgeschlagen'};
 const delivery = {queued:'Wartet auf Verbindung',sending:'Wird zugestellt …',delivered:'Von Codex angenommen',blocked:'Noch nicht zugestellt',unknown:'Zustellung unklar',demo:'Demo-Antwort gespeichert',superseded:'Durch spätere Antwort ersetzt'};
-const isAttention = c => !hasActiveWork(c) && (c.needs_owner || c.status === 'BLOCKER' || isDueCritical(c) || hasRuntimeRequest(c));
+// "Für mich" is an assignment inbox. Internal blockers and deadlines remain
+// visible in project views, but do not become owner decisions by status alone.
+const isAttention = c => c.id?.startsWith('paperclip-') ? c.id.startsWith('paperclip-attention-') && c.needs_owner && c.status !== 'Done' : !hasActiveWork(c) && (c.needs_owner === true || hasRuntimeRequest(c));
 const isOpen = c => c.status !== 'Done';
 const ownerUnavailable=c=>['archived','removed'].includes(c?.owner_state);
-const codexRuntime=c=>c?.codex&&typeof c.codex==='object'?c.codex:null;
+// Paperclip cards use their native execution feed and reply transport. The
+// default Desktop "unknown" placeholder is not an assigned Codex chat.
+const codexRuntime=c=>!c?.id?.startsWith('paperclip-')&&c?.codex&&typeof c.codex==='object'?c.codex:null;
 function runtimeState(c){const r=codexRuntime(c);return !r?null:r.stale?'stale':r.state||'unknown';}
 // The published card state remains meaningful when live Codex telemetry is
 // delayed, stale, or temporarily unavailable.  Runtime activity can add the
@@ -38,6 +42,8 @@ function hasActiveWork(c){
  return false;
 }
 function isWorking(c){
+ if(c.source_error&&c.id?.startsWith('paperclip-'))return false;
+ if(c.id?.startsWith('paperclip-issue-')&&c.paperclip_execution)return c.paperclip_execution==='running';
  if(c.goal_primary)return c.goal.work_state==='running';
  const r=codexRuntime(c),state=runtimeState(c);return hasActiveWork(c)||(c.status==='In Progress'&&(!r||state==='unknown'||state==='stale'));
 }
@@ -54,7 +60,8 @@ function nodeSymbol(c,project=false){
  if(requests.some(q=>q.kind==='user_input')||(c.choices?.length&&isAttention(c)))return 'question';
  if(requests.length)return 'action';
  if(isWorking(c))return 'task';
- if(c.needs_owner||c.status==='BLOCKER')return 'action';
+ if(c.needs_owner)return 'action';
+ if(c.status==='BLOCKER')return 'waiting';
  if(isWaiting(c))return 'waiting';
  if(c.status==='Done'||(r?.content_scope==='card'&&r.result?.text))return 'result';
  return project?'project':'task';
@@ -75,12 +82,14 @@ function runtimeLine(c){
  return `<p class="codex-status ${esc(unbound?'owner-status':state)}" data-codex-state="${esc(state)}" title="${r.observed_at?'Codex beobachtet: '+esc(timestamp(r.observed_at).toLocaleString('de-DE')):'Noch kein bestätigter Laufzeitstand'}">${unbound?'':symbolSVG(nodeSymbol(c,c.kind==='Project'))}<span>${esc(label)}</span>${r.observed_at?timeTag(r.observed_at):''}</p>`;
 }
 function localDay(value=new Date()){const d=new Date(value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
-function isDueCritical(c){if(!isOpen(c)||c.urgency!=='critical'||!c.due_at)return false;const due=new Date(c.due_at);return !Number.isNaN(due.getTime())&&localDay(due)<=localDay();}
+function isDueCritical(c){if(!isOpen(c)||c.urgency!=='critical')return false;if(!c.due_at)return Boolean(c.due_on&&c.due_on<=localDay());const due=new Date(c.due_at);return !Number.isNaN(due.getTime())&&localDay(due)<=localDay();}
 function urgencyBadge(c){if(!isOpen(c)||!['urgent','critical'].includes(c.urgency))return '';return `<span class="urgency-badge ${esc(c.urgency)} ${isDueCritical(c)?'today-critical':''}">${isDueCritical(c)?'Heute kritisch':c.urgency==='critical'?'Kritisch':'Dringend'}</span>`;}
-function deadline(c){if(!c.due_at)return '';const due=new Date(c.due_at);if(Number.isNaN(due.getTime()))return '';const overdue=isOpen(c)&&due.getTime()<Date.now();return `<p class="deadline ${overdue?'overdue':''}">${overdue?'Frist überschritten':'Frist'}: <time datetime="${esc(c.due_at)}" data-deadline title="${esc(due.toLocaleString('de-DE',{dateStyle:'full',timeStyle:'long'}))}">${esc(due.toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'}))}</time></p>`;}
+function deadline(c){if(!c.due_at){if(!c.due_on||!/^\d{4}-\d{2}-\d{2}$/.test(c.due_on))return '';const [year,month,day]=c.due_on.split('-').map(Number),due=new Date(year,month-1,day),overdue=isOpen(c)&&c.due_on<localDay();return `<p class="deadline ${overdue?'overdue':''}">${overdue?'Gemeldetes Fristdatum überschritten':'Gemeldetes Fristdatum'}: <time datetime="${esc(c.due_on)}" data-deadline>${esc(due.toLocaleDateString('de-DE'))}</time> · Uhrzeit nicht angegeben</p>`;}const due=new Date(c.due_at);if(Number.isNaN(due.getTime()))return '';const overdue=isOpen(c)&&due.getTime()<Date.now();return `<p class="deadline ${overdue?'overdue':''}">${overdue?'Frist überschritten':'Frist'}: <time datetime="${esc(c.due_at)}" data-deadline title="${esc(due.toLocaleString('de-DE',{dateStyle:'full',timeStyle:'long'}))}">${esc(due.toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'}))}</time></p>`;}
 function urgencyRank(c){return isDueCritical(c)?3:isOpen(c)&&c.urgency==='critical'?2:isOpen(c)&&c.urgency==='urgent'?1:0;}
 let lastLocalDay=localDay();
-function currentReply(c){return (c.replies||[]).find(r=>r.revision===c.revision);}
+// A native interaction stays the same question when its source context changes.
+function unresolvedNativeReply(c){return c?.id?.startsWith('paperclip-attention-issue_thread_interaction-')?(c.replies||[]).find(r=>['sending','queued','unknown'].includes(r.state)):null;}
+function currentReply(c){return unresolvedNativeReply(c)||(c.replies||[]).find(r=>r.revision===c.revision);}
 function isAnswered(c){const latest=currentReply(c);return latest?.state==='delivered'||(data.demo&&latest?.state==='demo');}
 function answerIsPending(c){return ['sending','queued'].includes(currentReply(c)?.state);}
 function answerWasSubmitted(c){return ['sending','queued','unknown','delivered'].includes(currentReply(c)?.state)||(data.demo&&currentReply(c)?.state==='demo');}
@@ -95,9 +104,7 @@ function passiveProgress(c){
 function passiveStep(progress){return Math.min(23,Math.max(0,Math.floor(progress*24)));}
 function passiveExpired(c){const progress=passiveProgress(c);return progress!==null&&progress>=1;}
 function actionableChoices(c){
- if(!c.needs_owner)return [];
- const choices=c.choices||[];
- return choices.length===1&&choiceTone(choices[0])==='negative'?['Fortfahren.',choices[0]]:choices;
+ return c.needs_owner ? (c.choices||[]) : [];
 }
 function attentionCards(cards){
  const items=cards.filter(c=>(isOpen(c)||hasRuntimeRequest(c))&&isAttention(c)).sort((a,b)=>urgencyRank(b)-urgencyRank(a)),tasks=items.filter(c=>c.kind!=='Project'),keys=new Set();
@@ -201,6 +208,14 @@ function noteMeaningfulCardUpdates(previousCards,nextCards,wasHidden){
   if(blocks.size)updatedBlocks.set(nextCard.id,blocks);
  }
 }
+function renderIntakeHealth(){
+ const intake=$('#intake-health'),health=data.intake_health;intake.hidden=!health;intake.textContent=health?.message||'';intake.className=health?.state==='warning'?'notice':'hint';
+ const due=health?.pending_dispatch_due_at,date=new Date(due*1000);
+ if(health?.state==='info'&&health.pending>0&&health.active_batches===0&&typeof due==='number'&&Number.isFinite(due)&&due>Date.now()/1000&&!Number.isNaN(date.getTime())){
+  const time=document.createElement('time');time.dateTime=date.toISOString();time.textContent=date.toLocaleString(window.cuntrolI18n.locale(),{dateStyle:'medium',timeStyle:'short'});
+  intake.append(' '+(window.cuntrolI18n.language==='en'?'Earliest processing':'Früheste Bearbeitung')+': ',time,'.');
+ }
+}
 function applySnapshot(fresh){
  if(!fresh||!Array.isArray(fresh.cards))throw apiError('Der Arbeitsraum konnte noch nicht gelesen werden.',200,'invalid_response');
  const previousData=data,previousRevision=selectedRevision,wasHidden=$('#workspace').hidden;
@@ -210,7 +225,9 @@ function applySnapshot(fresh){
  try{
  if(changed)noteMeaningfulCardUpdates(data.cards,fresh.cards,wasHidden);else updatedBlocks.clear();
  data=fresh;
- $('#workspace').hidden=false;window.machineTelemetry?.start();window.usageTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error;$('#source-error').textContent=data.source_error||data.thread_error||'';
+ renderIntakeHealth();
+ const autonomy=$('#autonomy-health');autonomy.hidden=data.autonomy_health?.state!=='warning';autonomy.textContent=data.autonomy_health?.message||'';
+ $('#workspace').hidden=false;window.machineTelemetry?.start();window.usageTelemetry?.start();$('#pair-device').hidden=!data.pairing_enabled;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error&&!data.paperclip_projection_health;$('#source-error').textContent=data.source_error||data.thread_error||data.paperclip_projection_health?.message||'';
  if(changed){
   if(resumeView){$('#search').value=resumeView.search||'';const option=document.createElement('option');option.value=resumeView.project||'';$('#project-filter').append(option);$('#project-filter').value=option.value;}
   const current=data.cards.find(c=>c.id===selected),removed=$('#detail').open&&(!current||Boolean(previous?.archived)!==Boolean(current.archived));
@@ -279,7 +296,7 @@ function filterStatus(cards,filter=statusFilter){
  if(filter==='unread')return cards.filter(c=>c.unread);
  return cards;
 }
-function visibleBase(){const cards=baseFiltered();return view==='inbox'?cards.filter(c=>!passiveExpired(c)):cards;}
+function visibleBase(){const cards=baseFiltered();return view==='mindmap'?cards.filter(graphVisibleCard):view==='inbox'?cards.filter(c=>!c.id?.startsWith('paperclip-issue-')&&!passiveExpired(c)):cards;}
 function filtered(){return filterStatus(visibleBase());}
 function renderStatusFilters(){
  const base=visibleBase();
@@ -288,10 +305,18 @@ function renderStatusFilters(){
  if(focused)$('#metrics [data-status-filter="'+focused+'"]')?.focus({preventScroll:true});
 }
 const copyKey = text => String(text||'').toLocaleLowerCase('de').replace(/[\s.,;:!?–—-]+/g,' ').trim();
+const expandedCardSteps=new Set();
+function cardStep(c,text,field='next'){
+ if(text.length<=1000)return esc(text);
+ const prefix=text.slice(0,420),boundary=prefix.lastIndexOf(' '),preview=prefix.slice(0,boundary>300?boundary:420)+' …';
+ const key=field==='next'?c.id:JSON.stringify([c.id,field]),expand=field==='waiting'?'Vollständigen Wartegrund anzeigen':'Vollständigen nächsten Schritt anzeigen',collapse=field==='waiting'?'Wartegrund einklappen':'Nächsten Schritt einklappen';
+ return `<details class="card-long-step" data-card-step="${esc(key)}" ${expandedCardSteps.has(key)?'open':''}><summary><span class="step-preview">${esc(preview)}</span><span class="hint step-expand">${expand}</span><span class="hint step-collapse">${collapse}</span></summary><p>${esc(text)}</p></details>`;
+}
 function cardText(c){
  const parts=cardTextParts(c),highlight=updatedBlocks.get(c.id)||new Set(),flash=key=>highlight.has(key)?' card-update-highlight':'';
- return `${parts.outcome?`<p class="summary${flash('outcome')}">${esc(parts.outcome)}</p>`:''}${parts.waiting?`<div class="waiting${flash('waiting')}"><strong>Worauf es wartet</strong>${esc(parts.waiting)}</div>`:''}${parts.next?`<div class="next${flash('next')}"><strong>Nächster Schritt</strong>${esc(parts.next)}</div>`:''}`;
+ return `${parts.outcome?`<p class="summary${flash('outcome')}">${esc(parts.outcome)}</p>`:''}${parts.waiting?`<div class="waiting${flash('waiting')}"><strong>Worauf es wartet</strong>${cardStep(c,parts.waiting,'waiting')}</div>`:''}${parts.next?`<div class="next${flash('next')}"><strong>Nächster Schritt</strong>${cardStep(c,parts.next)}</div>`:''}`;
 }
+document.addEventListener('toggle',event=>{const step=event.target;if(!step.matches?.('details[data-card-step]'))return;if(step.open)expandedCardSteps.add(step.dataset.cardStep);else expandedCardSteps.delete(step.dataset.cardStep);},true);
 function cardTextParts(c){
  const waiting=String(c.waiting_on||'').trim();
  const next=copyKey(c.next)===copyKey(waiting)?'':String(c.next||'').trim();
@@ -302,7 +327,7 @@ function cardTextParts(c){
 function sourceLink(c,compact=false){
  if(!c.source_url)return '';
  let gmail=false;try{gmail=new URL(c.source_url).hostname==='mail.google.com';}catch{return '';}
- const label=window.cuntrolI18n.t(gmail?'gmailOpen':'sourceOpen');
+ const label=c.id?.startsWith('paperclip-')?'Original in Paperclip öffnen':window.cuntrolI18n.t(gmail?'gmailOpen':'sourceOpen');
  return `<a class="source-link${compact?' compact':''}" href="${esc(c.source_url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(c.title)}: ${esc(label)}">${esc(label)} ↗</a>`;
 }
 function mailPreview(c,detail=false){
@@ -312,10 +337,25 @@ function mailPreview(c,detail=false){
  const metadata=structured?`<dl><div><dt>${esc(uiText('mailFrom'))}</dt><dd>${esc(c.mail_from)}</dd></div><div><dt>${esc(uiText('mailTo'))}</dt><dd>${esc(c.mail_to)}</dd></div><div><dt>${esc(uiText('mailSubject'))}</dt><dd>${esc(c.mail_subject)}</dd></div><div><dt>${esc(uiText('mailStatus'))}</dt><dd><span class="mail-status status-${esc(c.mail_status)}">${esc(status)}</span></dd></div></dl>`:'';
  return `<section class="mail-preview${structured?' structured-mail':''}${detail?' detail-mail-preview':''}" aria-label="${esc(uiText(structured?'mailDraft':'mailContent'))}"><strong>${esc(uiText(structured?'mailDraft':'mailContent'))}</strong>${metadata}<p class="mail-body ${flash.trim()}">${esc(c.mail_preview)}</p></section>`;
 }
+function paperclipDetailLinks(text,source){
+ let html='',offset=0;
+ for(const match of text.matchAll(/\[([^\]\n]{1,500})\]\(([^()\s]{1,2000})\)/g)){
+  html+=esc(text.slice(offset,match.index));
+  let href='';
+  try{
+   const base=new URL(source),url=new URL(match[2],base);
+   if(url.protocol==='https:'&&!url.username&&!url.password&&(!match[2].startsWith('/')||url.origin===base.origin))href=url.href;
+  }catch{}
+  html+=href?`<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(match[1])} ↗</a>`:esc(match[0]);
+  offset=match.index+match[0].length;
+ }
+ return html+esc(text.slice(offset));
+}
 function recordDetails(c,detail=false){
  if(!c.details||c.mail_status)return '';
  const flash=updatedBlocks.get(c.id)?.has('mail')?' card-update-highlight':'';
- return `<section class="record-details${detail?' detail-record-details':''}" aria-label="${esc(uiText('details'))}"><strong>${esc(uiText('details'))}</strong><p class="${flash.trim()}">${esc(c.details)}</p></section>`;
+ const body=detail&&c.id?.startsWith('paperclip-attention-issue_thread_interaction-')&&c.paperclip_confirmation?paperclipDetailLinks(c.details,c.source_url):esc(c.details);
+ return `<section class="record-details${detail?' detail-record-details':''}" aria-label="${esc(uiText('details'))}"><strong>${esc(uiText('details'))}</strong><p class="${flash.trim()}">${body}</p></section>`;
 }
 function directActions(c){
  const actions=isOpen(c)&&!ownerUnavailable(c)?c.actions||[]:[],result=c.action_results?.[0];
@@ -350,10 +390,29 @@ async function runDirectAction(id,action){
  catch(e){notify(e.message);}
  finally{actionRequests.delete(key);updateActionButtons();}
 }
+function replyDeliveryAvailable(c){return c?.reply_delivery?.available??Boolean(data.demo||c?.id?.startsWith('paperclip-')||(c?.thread_id&&data.delivery_enabled));}
+function replyDeliveryWarning(c){return !c.source_error&&!ownerUnavailable(c)&&c.needs_owner&&!replyDeliveryAvailable(c)?`<p class="reply-delivery-warning hint" role="status">${esc(c.reply_delivery?.message||'Direkte Antworten sind für diese Karte noch nicht eingerichtet.')}</p>`:'';}
 function cardChoices(c){
+ if(c.id?.startsWith('paperclip-'))return '';
  const available=actionableChoices(c);if(!isOpen(c)||ownerUnavailable(c)||hasRuntimeRequest(c)||answerWasSubmitted(c)||!(c.thread_id||data.demo)||!available.length)return '';
- const choices=orderedChoices(available).map(choice=>choiceButton(choice,`title="Diese Antwort sofort senden" ${sending?'disabled':''} data-id="${esc(c.id)}"`,'card-choice'));
+ const choices=orderedChoices(available).map(choice=>choiceButton(choice,`title="Diese Antwort sofort senden" ${sending||!replyDeliveryAvailable(c)?'disabled':''} data-id="${esc(c.id)}"`,'card-choice'));
  return `<div class="choices choice-row card-choices" aria-label="Antwortvorschläge">${choices.slice(0,3).join('')}${choices.length>3?`<details><summary>Weitere ${choices.length-3} Antworten</summary><div class="choices choice-row">${choices.slice(3).join('')}</div></details>`:''}</div>`;
+}
+function cardAnswerReceipt(c){
+ const answer=c.replies?.[0];if(!answer)return '';
+ const text=String(answer.body||'');
+ return `<div class="card-answer-receipt ${esc(answer.state)}" role="status"><strong>Deine Antwort · ${esc(delivery[answer.state]||answer.state)}</strong><p><span aria-hidden="true">☑</span> ${esc(text.length>250?text.slice(0,249)+'…':text)}</p>${answer.revision!==c.revision?'<small>Antwort auf den vorherigen Kartenstand</small>':''}</div>`;
+}
+function sourceWarning(c){return c.source_error?`<p class="source-warning" role="status">${esc(c.source_error)} Dieser Stand ist möglicherweise veraltet; Antworten warten auf aktuelle Daten.</p>`:'';}
+function paperclipForm(c){
+ if(c.source_error||!replyDeliveryAvailable(c)||!c.id?.startsWith('paperclip-attention-')||!c.needs_owner)return '';
+ const unresolved=unresolvedNativeReply(c);
+ if(unresolved)return `<div data-native-reply-hold role="status"><p>${unresolved.state==='unknown'?'Die Zustellung deiner früheren Antwort ist noch ungeklärt. Bitte zuerst den aktuellen Stand in Paperclip prüfen.':'Deine frühere Antwort wartet noch auf bestätigte Zustellung.'} Eine Aktualisierung der Karte ist keine neue Rückfrage.</p>${sourceLink(c)}</div>`;
+ if(answerWasSubmitted(c))return '';
+ const confirmation=c.paperclip_confirmation,questions=c.paperclip_questions;
+ if(confirmation)return `<form class="paperclip-answer" data-paperclip-form="confirmation"><h3>Deine Entscheidung</h3><p>${esc(confirmation.prompt)}</p>${recordDetails(c,true)}<label class="paperclip-reason">Andere Entscheidung oder Begründung<textarea name="reason" rows="3" maxlength="3000" placeholder="Falls du eine andere Option möchtest, beschreibe sie hier."></textarea></label><p class="paperclip-error error" role="alert" hidden></p><div class="paperclip-answer-actions"><button type="button" class="choice-button positive" data-paperclip-decision="accept">✓ ${esc(confirmation.accept)}</button><button type="button" class="choice-button negative" data-paperclip-decision="reject">× ${esc(confirmation.reject)}</button></div></form>`;
+ if(!Array.isArray(questions)||!questions.length)return '';
+ return `<form class="paperclip-answer" data-paperclip-form="questions"><h3>Deine Antwort an Paperclip</h3>${questions.map((q,index)=>`<fieldset data-question="${index}"><legend>${esc(q.prompt)}${q.required?' *':''}</legend>${q.help_text?`<p class="hint">${esc(q.help_text)}</p>`:''}${q.options.map((option,optionIndex)=>`<label class="paperclip-option"><input type="${q.selection_mode==='multiple'?'checkbox':'radio'}" name="paperclip-q-${index}" value="${optionIndex}"><span>${esc(option.label)}</span></label>${option.free_text?`<textarea data-option-text="${optionIndex}" rows="2" maxlength="2000" aria-label="Angaben zu ${esc(option.label)}" placeholder="Details eintragen"></textarea>`:''}`).join('')}${q.allow_other?`<label class="paperclip-other">Sonstiges<textarea data-other rows="2" maxlength="2000" placeholder="Eigene Antwort"></textarea></label>`:''}</fieldset>`).join('')}<p class="paperclip-error error" role="alert" hidden></p><button type="submit" class="primary">Antwort an Paperclip senden</button></form>`;
 }
 function choiceTone(choice){
  const text=String(choice||'').trim();
@@ -363,6 +422,20 @@ function choiceTone(choice){
 }
 function orderedChoices(choices){const rank={positive:0,neutral:1,negative:2};return [...choices].sort((a,b)=>rank[choiceTone(a)]-rank[choiceTone(b)]);}
 function choiceButton(choice,attributes='',extraClass=''){const tone=choiceTone(choice),icon={positive:'✓',neutral:'•',negative:'×'}[tone];return `<button type="button" class="choice-button ${tone} ${extraClass}" ${attributes} data-choice="${esc(choice)}"><span class="choice-symbol" aria-hidden="true">${icon}</span><span>${esc(choice)}</span></button>`;}
+function linkedWorkStatus(c){
+ if(c.visibility!=='private'||c.id?.startsWith('paperclip-')||!c.paperclip_issue_id||c.status==='Done')return '';
+ const target=data.cards.find(x=>x.id==='paperclip-issue-'+c.paperclip_issue_id&&x.visibility==='private');
+ let message='Zugehöriger Vorgang nicht im aktuellen Datenstand.';
+ if(target){
+  if(target.source_error)message='Vorgangsstand derzeit nicht aktuell. Letzter bekannter Stand:';
+  else if(target.status==='Done')message='Vorgang beendet; der Ausgang dieser Meldung ist noch offen.';
+  else if(target.paperclip_execution==='running')message='Vorgang wird gerade bearbeitet.';
+  else if(target.status==='BLOCKER'||target.status==='Failed')message='Vorgang blockiert; aktuell keine laufende Bearbeitung.';
+  else if(target.paperclip_execution==='unknown')message='Ausführung des Vorgangs derzeit nicht bestätigt.';
+  else message='Vorgang offen; aktuell keine laufende Bearbeitung.';
+ }
+ return `<div class="dependency-links linked-work-status"><strong>${esc(message)}</strong>${target?`<button type="button" class="open dependency-link" data-id="${esc(target.id)}">${esc(target.title)}</button>`:''}</div>`;
+}
 function dependencyLinks(c){
  const visible=new Map(scopedCards().map(x=>[x.id,x]));
  const before=(c.depends_on||[]).map(id=>visible.get(id)).filter(Boolean);
@@ -471,7 +544,7 @@ function card(c){
  const masterWork=c.goal_primary?uiText(goalWorkKeys[c.goal.work_state]):'',badge=masterWork|| (isWorking(c)?'In Arbeit':pending?'Wartet auf Zustellung':codexRuntime(c)?labels[c.status]||c.status:answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.unread?'Neu':labels[c.status]);
  const progress=view==='inbox'?passiveProgress(c):null,passive=progress!==null;
  const step=passive?passiveStep(progress):null;
- return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''} ${passive?`passive-aging passive-age-${step}`:''}" data-card-id="${esc(c.id)}"${passive?` data-passive-since="${new Date(c.verified_at).getTime()}" data-passive-step="${step}"`:''}>${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${cardText(c)}${mailPreview(c)}${recordDetails(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${sourceLink(c,true)}${archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
+ return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''} ${passive?`passive-aging passive-age-${step}`:''}" data-card-id="${esc(c.id)}"${passive?` data-passive-since="${new Date(c.verified_at).getTime()}" data-passive-step="${step}"`:''}>${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${linkedWorkStatus(c)}${cardText(c)}${mailPreview(c)}${recordDetails(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}${replyDeliveryWarning(c)}${sourceWarning(c)}${cardAnswerReceipt(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${sourceLink(c,true)}${c.id?.startsWith('paperclip-')?'':archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${c.id?.startsWith('paperclip-attention-')&&needs?'Ansehen & antworten':c.id?.startsWith('paperclip-')?'Details':hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
 }
 function empty(title,text){return `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;}
 function group(title,cards,note=''){return `<div class="section-label">${esc(title)} <small>${cards.length} ${esc(note)}</small></div><div class="grid">${cards.map(card).join('')}</div>`;}
@@ -503,16 +576,19 @@ function masterCard(group){
  return `<article class="master-card ${goal.work_state==='running'?'working':''}" data-master-thread="${esc(c.thread_id)}">${goal.work_state==='running'?workingIndicator({...c,kind:'Project'}):''}<div class="master-head"><div><span class="project">${esc(goal.project_key||c.project)}</span><h2>${esc(goal.name||c.title)}</h2></div><div class="master-badges"><span class="badge goal-${esc(goal.status)}">${esc(uiText(goalStatusKeys[goal.status])||goal.status)}</span><span class="badge work-${esc(goal.work_state)}">${esc(workLabel)}</span></div></div><p class="master-work-evidence">${esc(workLabel)}${workTime}</p><section><h3>${esc(objectiveHeading)}</h3><p class="master-objective">${esc(goal.objective||uiText('noAssignedGoal'))}</p></section>${resultBlock}${next}${dependencyList}</article>`;
 }
 function renderMasters(cards){const groups=masterGroups(cards),warning=data.goal_error?`<div class="notice">${esc(data.goal_error)}</div>`:'';return warning+(groups.length?`<div class="section-label">${esc(uiText('masterHeading'))} <small>${groups.length} ${esc(uiText('nativeGoals'))}</small></div><div class="master-grid">${groups.map(masterCard).join('')}</div>`:'');}
-function render(){const now=performance.now(),telegramView=view==='telegram',deploymentsView=view==='deployments',specialView=telegramView||deploymentsView;document.documentElement.style.setProperty('--working-spin-delay',`${-(now%800)}ms`);document.documentElement.style.setProperty('--working-orbit-delay',`${-(now%5000)}ms`);$('#workspace').classList.toggle('graph-view',view==='mindmap');$('#workspace').classList.toggle('telegram-view',telegramView);$('#workspace').classList.toggle('deployments-view',deploymentsView);disposeGraph?.();disposeGraph=null;$('#nav-count').textContent=attentionCards(data.cards.filter(c=>inScope(c)&&!c.archived)).length;$('#metrics').hidden=view==='archived'||specialView;
+function render(){const now=performance.now(),telegramView=view==='telegram',deploymentsView=view==='deployments',orchestratorView=view==='orchestrator',specialView=telegramView||deploymentsView||orchestratorView;document.documentElement.style.setProperty('--working-spin-delay',`${-(now%800)}ms`);document.documentElement.style.setProperty('--working-orbit-delay',`${-(now%5000)}ms`);$('#workspace').classList.toggle('graph-view',view==='mindmap');$('#workspace').classList.toggle('telegram-view',telegramView);$('#workspace').classList.toggle('deployments-view',deploymentsView);disposeGraph?.();disposeGraph=null;$('#nav-count').textContent=attentionCards(data.cards.filter(c=>inScope(c)&&!c.archived)).length;$('#metrics').hidden=view==='archived'||specialView;
+ $('#machine-telemetry').hidden=view==='mindmap'||telegramView||orchestratorView;
  const project=$('#project-filter').value;const names=[...new Set(scopedCards().map(c=>c.project))].sort();$('#project-filter').innerHTML='<option value="">Alle Projekte</option>'+names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');$('#project-filter').value=names.includes(project)?project:'';renderStatusFilters();
  const cards=filtered().sort((a,b)=>urgencyRank(b)-urgencyRank(a)||Number(b.unread)-Number(a.unread)||String(b.verified_at).localeCompare(String(a.verified_at)));$('#result-count').textContent=`${cards.length} Meldungen${statusFilter!=='all'?' · '+statusFilters[statusFilter]:''}`;
- const titles={mindmap:'Graph',answered:'Beantwortet',inbox:'Für mich',kanban:'Alle Aufgaben',projects:'Projekte',telegram:'Telegram-Gruppen',deployments:'Deployments',changes:'Neue Meldungen',archived:'Archiv'};$('#view-title').textContent=view==='inbox'&&statusFilter!=='all'?statusFilters[statusFilter]:titles[view];document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false');});
- $('.page-heading').hidden=specialView;$('.scope-filter-bar').hidden=specialView;$('#board').hidden=specialView;$('#telegram-board').hidden=!telegramView;$('#deployments-board').hidden=!deploymentsView;$('#source-error').hidden=specialView||(!data.source_error&&!data.thread_error);
- if(telegramView){window.telegramGroups?.mount($('#telegram-board'),data.telegram_groups||[]);return;}
- if(deploymentsView){window.cuntrolDeployments?.mount($('#deployments-board'));return;}
+   const titles={mindmap:'Graph',answered:'Beantwortet',inbox:'Für mich',kanban:'Alle Aufgaben',projects:'Projekte',telegram:'Telegram-Gruppen',deployments:'Deployments',orchestrator:'Orchestrator',changes:'Neue Meldungen',archived:'Archiv'};$('#view-title').textContent=view==='inbox'&&statusFilter!=='all'?statusFilters[statusFilter]:titles[view];document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false');});
+  $('.page-heading').hidden=specialView;$('.scope-filter-bar').hidden=specialView;$('#board').hidden=specialView;$('#telegram-board').hidden=!telegramView;$('#deployments-board').hidden=!deploymentsView;$('#orchestrator-board').hidden=!orchestratorView;$('#source-error').hidden=specialView||(!data.source_error&&!data.thread_error);
+  $('#nav-orchestrator').hidden=!data.orchestrator_enabled;
+  if(telegramView){window.telegramGroups?.mount($('#telegram-board'),data.telegram_groups||[],data.telegram_runtime||{},[...new Set(data.cards.map(c=>c.project).filter(Boolean))],data.telegram_deleted_drafts||[]);return;}
+  if(deploymentsView){window.cuntrolDeployments?.mount($('#deployments-board'));return;}
+  if(orchestratorView){window.cuntrolOrchestrator?.mount($('#orchestrator-board'),data.cards);return;}
  $('#scope-private').hidden=!data.cards.some(c=>c.visibility==='private');document.querySelectorAll('[data-scope]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.scope===scope));const items=attentionCards(data.cards.filter(c=>!c.archived&&inScope(c,b.dataset.scope))),count=items.length,critical=items.filter(isDueCritical).length;const badge=b.querySelector('.scope-count');badge.hidden=!count;badge.textContent=count;const title=count+' offene Blocker, Entscheidungen oder kritische Fristen';badge.setAttribute('aria-label',title);b.title=title;const urgent=b.querySelector('.scope-critical-count');urgent.hidden=!critical;urgent.textContent=critical+' heute kritisch';});
  if(view==='inbox'&&statusFilter!=='all'){$('#board').innerHTML=cards.length?(statusFilter==='attention'?attentionGroups(cards):group(statusFilters[statusFilter],cards)):empty('Keine passenden Meldungen.','Wähle einen anderen Status oder Bereich.');}
- else if(view==='inbox'){const needs=attentionCards(cards);const news=cards.filter(c=>c.unread&&!isAttention(c));$('#board').innerHTML=(needs.length?attentionGroups(needs):empty('Gerade keine offenen Blocker.','Neue wichtige Meldungen tauchen hier auf.'))+(news.length?group('Außerdem neu',news.slice(0,8),news.length>8?'· weitere unter Neue Entwicklungen':''):'');}
+ else if(view==='inbox'){const needs=attentionCards(cards);$('#board').innerHTML=needs.length?attentionGroups(needs):empty('Gerade keine Aufgaben für dich.','Projektmeldungen findest du unter Neue Meldungen und in den Projektansichten.');}
  else if(view==='kanban'){$('#board').innerHTML=`<div class="kanban">${Object.keys(labels).map(status=>{const items=cards.filter(c=>c.status===status);return `<section class="lane"><div class="lane-title"><span>${esc(labels[status])}</span><span>${items.length}</span></div>${items.map(card).join('')||'<p class="hint">Keine Aufgaben</p>'}</section>`;}).join('')}</div>`;}
  else if(view==='mindmap'){$('#board').innerHTML=mindmap(cards);if(cards.length)disposeGraph=mountGraph($('#board .graph-container'),cards,id=>openDetail(id,true),project=>{$('#project-filter').value=project;navigate('kanban');},scope+'|'+$('#project-filter').value+'|'+$('#search').value+'|'+statusFilter);}
  else if(view==='answered'){const items=cards.filter(isAnswered);$('#board').innerHTML=items.length?group('Antwort zugestellt',items):empty('Noch keine zugestellten Antworten.','Nach bestätigtem Versand findest du die Karte hier.');}
@@ -520,7 +596,7 @@ function render(){const now=performance.now(),telegramView=view==='telegram',dep
  else if(view==='changes'){const items=cards.filter(c=>c.unread);$('#board').innerHTML=items.length?group('Noch nicht gesehen',items):empty('Du bist auf dem aktuellen Stand.','Neue Projektmeldungen werden automatisch angezeigt.');}
  else{const masterOverview=renderMasters(visibleBase());const projectRows=names.map(name=>{const items=cards.filter(c=>c.project===name);if(!items.length)return '';return `<button class="project-row" data-project="${esc(name)}"><span><b>${esc(name)}</b><small>${items.filter(isOpen).length} offene Aufgaben</small></span><span class="counts">${attentionCards(items).length} brauchen Aufmerksamkeit<br>${items.filter(c=>c.unread).length} neu ↗</span></button>`;}).join('');$('#board').innerHTML=masterOverview+(projectRows?`<div class="section-label">${esc(uiText('tasksByProject'))}</div>${projectRows}`:'');}
 }
-function mindmap(cards){if(!cards.length)return empty('Keine passenden Aufgaben.','Passe die Filter an.');return `<div class="graph-container"><div class="graph-controls"><button data-graph="out" aria-label="Graph verkleinern">−</button><span class="graph-zoom">100%</span><button data-graph="in" aria-label="Graph vergrößern">+</button><button data-graph="reset">Zentrieren</button><button data-graph="expand" aria-pressed="false">Große Ansicht</button></div><svg viewBox="0 0 1000 660" aria-label="Interaktives Projektnetz"><g class="graph-layer"></g></svg><div class="graph-legend" aria-label="Legende"><span>${symbolSVG('project')}Großer Knoten: Projekt</span><span>${symbolSVG('question')}Rückfrage / Entscheidung</span><span>${symbolSVG('action')}Freigabe / deine Aktion</span><span>${symbolSVG('waiting')}Wartet</span><span>${symbolSVG('result')}Ergebnis</span><span><i class="legend-membership" aria-hidden="true"></i>Pfeil: gehört zum Projekt</span><span><i class="legend-parent-arrow" aria-hidden="true"></i>Beschrifteter Pfeil: Hauptprojekt → Unteraufgabe</span><span><i class="legend-arrow" aria-hidden="true"></i>Gestrichelter Pfeil: Voraussetzung → Folgeaufgabe</span><span><i class="legend-blocker" aria-hidden="true"></i>Rot: blockiert oder heute kritisch</span><span><i class="legend-working" aria-hidden="true"></i>Ring: Codex arbeitet</span></div><div class="graph-footer"><span class="graph-selection">${cards.length} Meldungen · ${statusFilter==='all'&&!$('#search').value&&!$('#project-filter').value?'Alle Aufgaben sichtbar':'Gefilterte Ansicht'}</span><button class="graph-show-project" hidden>Projekt öffnen</button></div></div>`;}
+function mindmap(cards){if(!cards.length)return empty('Keine passenden Aufgaben.','Passe die Filter an.');return `<div class="graph-container"><div class="graph-controls"><button data-graph="out" aria-label="Graph verkleinern">−</button><span class="graph-zoom">100%</span><button data-graph="in" aria-label="Graph vergrößern">+</button><button data-graph="reset">Zentrieren</button><button data-graph="expand" aria-pressed="false">Große Ansicht</button></div><svg viewBox="0 0 1000 660" aria-label="Interaktives Projektnetz"><g class="graph-layer"></g></svg><div class="graph-legend" aria-label="Legende"><span>${symbolSVG('project')}Großer Knoten: Projekt</span><span>${symbolSVG('question')}Rückfrage / Entscheidung</span><span>${symbolSVG('action')}Freigabe / deine Aktion</span><span>${symbolSVG('waiting')}Wartet</span><span>${symbolSVG('result')}Ergebnis</span><span><i class="legend-membership" aria-hidden="true"></i>Pfeil: gehört zum Projekt</span><span><i class="legend-parent-arrow" aria-hidden="true"></i>Beschrifteter Pfeil: Hauptprojekt → Unteraufgabe</span><span><i class="legend-arrow" aria-hidden="true"></i>Gestrichelter Pfeil: Voraussetzung → Folgeaufgabe</span><span><i class="legend-blocker" aria-hidden="true"></i>Rot: blockiert oder heute kritisch</span><span><i class="legend-working" aria-hidden="true"></i>Ring: Codex arbeitet</span></div><div class="graph-footer"><span class="graph-selection">${cards.length} Meldungen · ${statusFilter==='all'&&!$('#search').value&&!$('#project-filter').value?'Paperclip: nur offene Fragen an Menschen':'Gefilterte Ansicht · Paperclip: nur offene Fragen an Menschen'}</span><button class="graph-show-project" hidden>Projekt öffnen</button></div></div>`;}
 
 
 async function undoSeen(id){
@@ -553,24 +629,26 @@ function renderDetail(c){
  const status=`<span class="badge ${isAttention(c)?'warn':''}" title="Projektstand">${codexRuntime(c)?'Projektstand: ':''}${esc(displayed)}</span>${workingIndicator(c)}`;
  if($('#detail-status').innerHTML!==status)$('#detail-status').innerHTML=status;
  const changed=updatedBlocks.get(c.id)||new Set(),flash=key=>changed.has(key)?' card-update-highlight':'';
- const template=document.createElement('template');template.innerHTML=`<div data-detail-block="heading">${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}</div><div data-detail-block="summary">${codexRuntime(c)?'<h3>Projektmeldung</h3>':''}<p class="detail-summary${flash('outcome')}">${esc(c.outcome)}</p></div><div data-detail-block="mail">${mailPreview(c,true)}${recordDetails(c,true)}</div><div data-detail-block="results">${cardResults(c)}</div><div data-detail-block="next"><div class="next${flash('next')}"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div></div><div data-detail-block="waiting">${c.waiting_on?`<h3>Worauf es wartet</h3><p class="${flash('waiting').trim()}">${esc(c.waiting_on)}</p>`:''}</div><div data-detail-block="codex-requests"></div><div data-detail-block="runtime">${codexRuntimeMarkup(c)}</div><div data-detail-block="actions">${directActions(c)}</div><div data-detail-block="dependencies">${dependencyLinks(c)}</div><div data-detail-block="meta"><p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p></div><div data-detail-block="history">${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}</div><div data-detail-block="replies">${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p>${r.progress?`<p class="reply-progress" data-progress="${esc(r.progress.state)}">${esc(r.progress.label)}</p>`:''}<p class="hint">${r.state==='delivered'&&!r.progress?'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.':esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" ${sending?'disabled':''} data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}</div><div data-detail-block="owner-requests"></div><div data-detail-block="original">${c.original?`<details data-detail-section="original"><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}</div><div data-detail-block="evidence"><details data-detail-section="evidence"><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${sourceLink(c)}${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details></div>`;
+ const ownerForm=paperclipForm(c),showSummary=!ownerForm||c.outcome!==c.paperclip_confirmation?.prompt;
+ const template=document.createElement('template');template.innerHTML=`<div data-detail-block="heading">${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}</div><div data-detail-block="summary">${sourceWarning(c)}${replyDeliveryWarning(c)}${showSummary?`${codexRuntime(c)?'<h3>Projektmeldung</h3>':''}<p class="detail-summary${flash('outcome')}">${esc(c.outcome)}</p>`:''}</div><div data-detail-block="linked-work">${linkedWorkStatus(c)}</div><div data-detail-block="owner-requests">${ownerForm}</div><div data-detail-block="mail">${mailPreview(c,true)}${ownerForm&&c.paperclip_confirmation?'':recordDetails(c,true)}</div><div data-detail-block="results">${cardResults(c)}</div><div data-detail-block="next"><div class="next${flash('next')}"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div></div><div data-detail-block="waiting">${c.waiting_on?`<h3>Worauf es wartet</h3><p class="${flash('waiting').trim()}">${esc(c.waiting_on)}</p>`:''}</div><div data-detail-block="codex-requests"></div><div data-detail-block="runtime">${codexRuntimeMarkup(c)}</div><div data-detail-block="actions">${directActions(c)}</div><div data-detail-block="dependencies">${dependencyLinks(c)}</div><div data-detail-block="meta"><p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p></div><div data-detail-block="history">${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}</div><div data-detail-block="replies">${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p>${r.progress?`<p class="reply-progress" data-progress="${esc(r.progress.state)}">${esc(r.progress.label)}</p>`:''}<p class="hint">${r.state==='delivered'&&!r.progress?(c.id?.startsWith('paperclip-')?(r.paperclip_response?'Paperclip hat deine Entscheidung übernommen. Der weitere Aufgabenstand folgt nach der Synchronisierung.':'Deine Antwort ist als Paperclip-Kommentar angekommen. Der neue Aufgabenstand folgt nach der Synchronisierung.'):'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.'):esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" ${sending||c.source_error||!replyDeliveryAvailable(c)?'disabled':''} data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}</div><div data-detail-block="original">${c.original?`<details data-detail-section="original"><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}</div><div data-detail-block="evidence"><details data-detail-section="evidence"><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${sourceLink(c)}${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details></div>`;
  for(const fresh of template.content.children){
   const key=fresh.dataset.detailBlock,html=fresh.innerHTML,old=$('#detail-body [data-detail-block="'+key+'"]');
-  if(old&&(['codex-requests','owner-requests'].includes(key)||detailMarkup.get(key)===html))continue;
+  if(old&&(key==='codex-requests'||(key==='owner-requests'&&old.querySelector('.paperclip-answer')&&detailMarkup.get('owner-requests-revision')===`${c.revision}|${Boolean(c.source_error)}`&&!answerWasSubmitted(c))||detailMarkup.get(key)===html))continue;
   const focusKey=old?.contains(document.activeElement)?detailFocusKey(document.activeElement):null;
   const expanded=new Set([...old?.querySelectorAll('details[open]')||[]].map(d=>d.dataset.detailSection||d.querySelector('summary')?.textContent));
   fresh.querySelectorAll('details').forEach(d=>d.open=expanded.has(d.dataset.detailSection||d.querySelector('summary')?.textContent));
   const replacement=fresh.cloneNode(true);
-  if(old)old.replaceWith(replacement);else $(['history','replies','owner-requests','original','evidence'].includes(key)?'#detail-secondary':'#detail-primary').append(replacement);
+  if(old)old.replaceWith(replacement);else $(['history','replies','original','evidence'].includes(key)?'#detail-secondary':'#detail-primary').append(replacement);
   if(focusKey){const target=[...replacement.querySelectorAll('button,a,summary,[tabindex]')].find(el=>detailFocusKey(el)===focusKey);(target||$('#close-detail')).focus({preventScroll:true});}
   detailMarkup.set(key,html);
+  if(key==='owner-requests')detailMarkup.set('owner-requests-revision',`${c.revision}|${Boolean(c.source_error)}`);
  }
  renderCodexRequests(c);
- const choices=orderedChoices(hasRuntimeRequest(c)?[]:actionableChoices(c)).map(choice=>choiceButton(choice)).join('');
+ const choices=orderedChoices(hasRuntimeRequest(c)?[]:actionableChoices(c)).map(choice=>choiceButton(choice,!replyDeliveryAvailable(c)?'disabled':'')).join('');
  if($('#choices').innerHTML!==choices){const focused=document.activeElement?.closest('#choices [data-choice]')?.dataset.choice;$('#choices').innerHTML=choices;if(focused)[...$('#choices').children].find(b=>b.dataset.choice===focused)?.focus({preventScroll:true});}
- $('#reply-form').hidden=ownerUnavailable(c)||(!c.thread_id&&!data.demo);
- $('label[for="reply"]').textContent=hasRuntimeRequest(c)?'Weitere Anweisung an die zuständige Aufgabe':'Deine Antwort oder nächste Anweisung';
- $('#send').disabled=sending||(!data.delivery_enabled&&!data.demo);
+ $('#reply-form').hidden=Boolean(c.source_error)||ownerUnavailable(c)||(!c.id?.startsWith('paperclip-')&&!c.thread_id&&!data.demo);
+ $('label[for="reply"]').textContent=hasRuntimeRequest(c)?'Weitere Anweisung an die zuständige Aufgabe':c.id?.startsWith('paperclip-')?'Freitext-Antwort an Paperclip':'Deine Antwort oder nächste Anweisung';
+ $('#send').disabled=sending||Boolean(unresolvedNativeReply(c))||!replyDeliveryAvailable(c);
  $('#detail-update').hidden=selectedRevision===c.revision;
  $('#detail').classList.toggle('has-results',!!c.attachments?.length);
  dialog.scrollTop=scrollTop;
@@ -581,7 +659,7 @@ function openDetail(id,focusReply=false){
  $('#reply').value=sessionStorage.getItem('draft:'+id)||'';$('#reply-error').hidden=true;
  detailMarkup.clear();$('#detail-primary').replaceChildren();$('#detail-secondary').replaceChildren();renderDetail(c);
  $('#detail').showModal();$('#detail').scrollTop=0;
- if(focusReply){const native=$('[data-detail-block="codex-requests"] input:not(:disabled),[data-detail-block="codex-requests"] textarea:not(:disabled),[data-detail-block="codex-requests"] button:not(:disabled)');if(native)native.focus({preventScroll:true});else if(!$('#reply-form').hidden)focusReplyInput();}
+ if(focusReply){const native=$('[data-detail-block="owner-requests"] input:not(:disabled),[data-detail-block="owner-requests"] textarea:not(:disabled),[data-detail-block="owner-requests"] button:not(:disabled),[data-detail-block="codex-requests"] input:not(:disabled),[data-detail-block="codex-requests"] textarea:not(:disabled),[data-detail-block="codex-requests"] button:not(:disabled)');if(native)native.focus({preventScroll:true});else if(!$('#reply-form').hidden)focusReplyInput();}
 }
 $('#use-current-detail').onclick=()=>{const c=data.cards.find(c=>c.id===selected);if(!c||sending)return;selectedRevision=c.revision;messageId=null;sentText=null;$('#detail-update').hidden=true;$('#reply-error').hidden=true;$('#reply').focus({preventScroll:true});};
 $('#board').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.actionRetry){retryActionResult(b.dataset.id,b.dataset.actionRetry);}else if(b.dataset.action){runDirectAction(b.dataset.id,b.dataset.action);}else if(b.classList.contains('card-choice')){const c=data.cards.find(c=>c.id===b.dataset.id);if(c)sendAnswer(c.id,c.revision,b.dataset.choice,false);}else if(b.classList.contains('seen'))seen(b.dataset.id);else if(b.classList.contains('open'))openDetail(b.dataset.id,b.dataset.focusReply==='true');else if(b.dataset.project){$('#project-filter').value=b.dataset.project;navigate('kanban');}});
@@ -601,8 +679,10 @@ $('#reply-form').addEventListener('keydown',e=>{
  if(e.repeat||sending||$('#send').disabled||$('#reply-form').hidden)return;
  $('#reply-form').requestSubmit($('#send'));
 });
-async function sendAnswer(id,revision,text,fromForm=true,retryId=null){
+async function sendAnswer(id,revision,text,fromForm=true,retryId=null,paperclipResponse=null){
  if(sending)return;
+ const target=data.cards.find(c=>c.id===id);
+ if(!target||!replyDeliveryAvailable(target)){notify(target?.reply_delivery?.message||'Für diese Karte ist noch keine Zustellung eingerichtet.');return;}
  text=text.trim();if(!text){notify('Bitte eine Antwort eingeben.');return;}
  sending=true;notify('Antwort wird zugestellt …');$('#send').disabled=true;$('#send').textContent='Wird zugestellt …';$('#reply-error').hidden=true;
  document.querySelectorAll('.card-choice,.retry-reply').forEach(b=>b.disabled=true);
@@ -610,7 +690,7 @@ async function sendAnswer(id,revision,text,fromForm=true,retryId=null){
  let rid=retryId||crypto.randomUUID();
  if(fromForm){if(text!==sentText){messageId=rid;sentText=text;}else if(messageId){rid=messageId;}}
  try{
-  await api('reply',{card:id,revision,text,id:rid});await refresh();
+  await api('reply',{card:id,revision,text,id:rid,...(paperclipResponse?{paperclip_response:paperclipResponse}:{})});await refresh();
   const c=data.cards.find(c=>c.id===id),receipt=c?.replies.find(r=>r.id===rid);
   const confirmed=receipt?.state==='delivered'||(data.demo&&receipt?.state==='demo');
   if(confirmed){
@@ -621,16 +701,53 @@ async function sendAnswer(id,revision,text,fromForm=true,retryId=null){
   }
   notify(delivery[receipt?.state]||'Antwort gespeichert.');
  }catch(err){
+  if(paperclipResponse)await refresh().catch(()=>{});
   if(fromForm&&selected===id){$('#reply-error').textContent=err.message;$('#reply-error').hidden=false;}
   notify(err.message);
  }finally{
-  sending=false;$('#send').disabled=!data.delivery_enabled&&!data.demo;$('#send').textContent='Antwort senden ↗';
-  document.querySelectorAll('.card-choice,.retry-reply').forEach(b=>b.disabled=false);
+  sending=false;$('#send').disabled=Boolean(unresolvedNativeReply(data.cards.find(c=>c.id===selected)))||!replyDeliveryAvailable(data.cards.find(c=>c.id===selected));$('#send').textContent='Antwort senden ↗';
+  document.querySelectorAll('.card-choice').forEach(b=>b.disabled=!replyDeliveryAvailable(data.cards.find(c=>c.id===b.dataset.id)));
+  document.querySelectorAll('.retry-reply').forEach(b=>b.disabled=!replyDeliveryAvailable(data.cards.find(c=>c.id===selected)));
  }
 }
 $('#reply-form').onsubmit=e=>{e.preventDefault();sendAnswer(selected,selectedRevision,$('#reply').value);};
-$('#detail-body').addEventListener('submit',e=>{const form=e.target.closest('.codex-request');if(form){e.preventDefault();sendCodexRequest(form);}});
-$('#detail-body').addEventListener('click',e=>{const native=e.target.closest('[data-native-decision]');if(native){sendCodexRequest(native.closest('.codex-request'),native.dataset.nativeDecision);return;}const dep=e.target.closest('.dependency-link');if(dep){openDetail(dep.dataset.id);return;}const retry=e.target.closest('button[data-action-retry]');if(retry){retryActionResult(retry.dataset.id,retry.dataset.actionRetry);return;}const action=e.target.closest('button[data-action]');if(action){runDirectAction(action.dataset.id,action.dataset.action);return;}const b=e.target.closest('.retry-reply');if(!b)return;const c=data.cards.find(c=>c.id===selected),r=c?.replies.find(r=>r.id===b.dataset.reply);if(r?.state==='blocked'&&r.revision===c.revision)sendAnswer(c.id,c.revision,r.body,false,r.id);});
+function submitPaperclipForm(form,submitter){
+ const c=data.cards.find(card=>card.id===selected),error=form.querySelector('.paperclip-error');
+ if(!c||!error||sending)return;
+ error.hidden=true;let answer='',response;
+ if(form.dataset.paperclipForm==='confirmation'){
+  const confirmation=c.paperclip_confirmation,reason=form.elements.reason.value.trim();
+  if(!confirmation)return;
+  if(!['accept','reject'].includes(submitter?.dataset?.paperclipDecision))return;
+  if(submitter.dataset.paperclipDecision==='reject'){
+   if(confirmation.reject_requires_reason&&!reason){error.textContent='Bitte beschreibe die andere Entscheidung.';error.hidden=false;form.elements.reason.focus();return;}
+   answer=`${confirmation.prompt}\nAntwort: ${confirmation.reject}${reason?'\nBegründung / Alternative: '+reason:''}`;
+  }else answer=`${confirmation.prompt}\nAntwort: ${confirmation.accept}`;
+  response={decision:submitter.dataset.paperclipDecision,reason:submitter.dataset.paperclipDecision==='reject'?reason:''};
+ }else{
+  const lines=[],answers=[];
+  for(const [index,question] of (c.paperclip_questions||[]).entries()){
+   const selections=[];
+   const field=form.querySelector(`[data-question="${index}"]`),picked=[...field.querySelectorAll('input:checked')].map(input=>{
+    const option=question.options[Number(input.value)],extra=field.querySelector(`[data-option-text="${input.value}"]`)?.value.trim();
+    if(option.free_text&&!extra)return null;
+    selections.push({option:Number(input.value),text:extra||''});
+    return option.label+(extra?': '+extra:'');
+   });
+   if(picked.includes(null)){error.textContent='Bitte ergänze die Angaben zur gewählten Option.';error.hidden=false;field.scrollIntoView({block:'nearest'});return;}
+   const other=field.querySelector('[data-other]')?.value.trim();if(other)picked.push(other);
+   if(question.required&&!picked.length){error.textContent='Bitte beantworte alle Pflichtfragen.';error.hidden=false;field.scrollIntoView({block:'nearest'});return;}
+   if(picked.length)lines.push(`${question.prompt}\nAntwort: ${picked.join('; ')}`);
+   answers.push({selections,other:other||''});
+  }
+  answer=lines.join('\n\n');response={answers};
+ }
+ if(!answer||answer.length>8000){error.textContent='Die Antwort muss zwischen 1 und 8000 Zeichen enthalten.';error.hidden=false;return;}
+ sendAnswer(c.id,c.revision,answer,false,null,response);
+}
+$('#detail-body').addEventListener('submit',e=>{const paperclip=e.target.closest('.paperclip-answer');if(paperclip){e.preventDefault();submitPaperclipForm(paperclip,e.submitter);return;}const form=e.target.closest('.codex-request');if(form){e.preventDefault();sendCodexRequest(form);}});
+$('#detail-body').addEventListener('click',e=>{const button=e.target.closest('[data-paperclip-decision]');if(button)submitPaperclipForm(button.closest('.paperclip-answer'),button);});
+$('#detail-body').addEventListener('click',e=>{const native=e.target.closest('[data-native-decision]');if(native){sendCodexRequest(native.closest('.codex-request'),native.dataset.nativeDecision);return;}const dep=e.target.closest('.dependency-link');if(dep){openDetail(dep.dataset.id);return;}const retry=e.target.closest('button[data-action-retry]');if(retry){retryActionResult(retry.dataset.id,retry.dataset.actionRetry);return;}const action=e.target.closest('button[data-action]');if(action){runDirectAction(action.dataset.id,action.dataset.action);return;}const b=e.target.closest('.retry-reply');if(!b)return;const c=data.cards.find(c=>c.id===selected),r=c?.replies.find(r=>r.id===b.dataset.reply);if(r?.state==='blocked'&&r.revision===c.revision)sendAnswer(c.id,c.revision,r.body,false,r.id,r.paperclip_response);});
 
 function applyTheme(theme, persist=false){const dark=theme!=='light';document.body.classList.toggle('dark',dark);$('#theme').setAttribute('aria-pressed',String(dark));$('#theme-label').textContent=dark?'Violett':'Hell';$('#theme').title=dark?'Zum hellen Design wechseln':'Zum dunkelvioletten Design wechseln';if(persist){try{localStorage.setItem('cuntrol-theme',dark?'dark':'light');}catch{}}}
 let savedTheme='dark';try{savedTheme=localStorage.getItem('cuntrol-theme')||'dark';}catch{}
@@ -695,4 +812,4 @@ async function archiveCard(id,archived,expected=null){
 }
 $('#board').addEventListener('click',event=>{const button=event.target.closest('[data-card-archive]');if(button)archiveCard(button.dataset.cardArchive,button.dataset.archived==='true');});
 $('#archive-detail').onclick=()=>archiveCard(selected,$('#archive-detail').dataset.archived==='true',data.cards.find(c=>c.id===selected)?.revision);
-window.addEventListener('cuntrol:languagechange',()=>{relativeFormat=new Intl.RelativeTimeFormat(window.cuntrolI18n.locale(),{numeric:'auto'});render();if(selected&&$('#detail').open){const current=data.cards.find(card=>card.id===selected);if(current)renderDetail(current);}window.cuntrolI18n.localize();});
+window.addEventListener('cuntrol:languagechange',()=>{relativeFormat=new Intl.RelativeTimeFormat(window.cuntrolI18n.locale(),{numeric:'auto'});render();renderIntakeHealth();if(selected&&$('#detail').open){const current=data.cards.find(card=>card.id===selected);if(current)renderDetail(current);}window.cuntrolI18n.localize();});

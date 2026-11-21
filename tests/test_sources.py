@@ -9,6 +9,93 @@ from cuntrol.store import Store, revision
 
 
 class SourceTests(unittest.TestCase):
+    def test_legacy_deadline_preserves_date_precision_and_canonical_precedence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'record.json'
+            config = {'sources': [dict(path=temp, visibility='private')]}
+            base = dict(id='date', title='Date', visibility='private')
+            def load(**fields):
+                path.write_text(json.dumps({**base, **fields}))
+                return read_records(config)[0]
+            self.assertEqual('2026-10-09', load(due='2026-10-09')['due_on'])
+            self.assertNotIn('due_at', load(due='2026-10-09'))
+            self.assertEqual('2026-09-10T10:00:00Z', load(due='2026-09-10T12:00:00+02:00')['due_at'])
+            self.assertEqual('2026-11-12T10:00:00Z', load(due='2026-10-09', due_at='2026-11-12T10:00:00Z')['due_at'])
+            self.assertNotIn('due_on', load(due='2026-10-09', due_at='2026-11-12T10:00:00Z'))
+            self.assertEqual('2026-11-12', load(due='2026-10-09', due_on='2026-11-12')['due_on'])
+            for invalid in ('2026-02-30', '2026-1-01', 'tomorrow', '2026-10-09T11:00:00', True, {}):
+                self.assertNotIn('due_at', load(due=invalid))
+                self.assertNotIn('due_on', load(due=invalid))
+                with self.assertRaisesRegex(ValueError, 'due_on'):
+                    load(due_on=invalid)
+
+    def test_native_execution_state_is_private_and_bounded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'execution.json'
+            record = dict(id='paperclip-issue-task', title='Business work', visibility='private', paperclip_execution='idle')
+            config = {'sources': [dict(path=temp, visibility='private')]}
+            for state in ('idle', 'queued', 'running', 'unknown'):
+                record['paperclip_execution'] = state
+                path.write_text(json.dumps(record))
+                self.assertEqual(read_records(config)[0]['paperclip_execution'], state)
+            for state in ('invalid', True, {'private': 'trace'}):
+                record['paperclip_execution'] = state
+                path.write_text(json.dumps(record))
+                with self.assertRaisesRegex(ValueError, 'Ausführungsstatus'):
+                    read_records(config)
+            record.update(id='ordinary-card', paperclip_execution='running')
+            path.write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, 'Ausführungsstatus'):
+                read_records(config)
+
+    def test_failed_checkpoint_keeps_failed_status_for_backlog(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, 'failed.json').write_text(json.dumps({
+                'id': 'failed-build', 'title': 'Failed build', 'project': 'FanClave',
+                'status': 'Failed', 'visibility': 'team', 'team_safe': True}))
+            card = read_records({'sources': [dict(path=temp, visibility='team')]})[0]
+            self.assertEqual('Failed', card['status'])
+
+    def test_paperclip_followup_keeps_owner_without_codex_reply_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            record = dict(id='gmail:followup', title='Private follow-up',
+                          visibility='private', paperclip_issue_id='AUR-259',
+                          paperclip_owner_agent_id='owner-id',
+                          thread_id='old-codex-thread')
+            (Path(temp) / 'card.json').write_text(json.dumps(record))
+            card = read_records({'sources': [dict(path=temp, visibility='private')],
+                                 'intake_thread': 'fallback-codex-thread'})[0]
+            self.assertEqual('AUR-259', card['paperclip_issue_id'])
+            self.assertEqual('owner-id', card['paperclip_owner_agent_id'])
+            self.assertNotIn('thread_id', card)
+
+    def test_paperclip_question_controls_are_private_and_bounded(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'decision.json'
+            record = dict(id='paperclip-attention-issue_thread_interaction-test', title='Decision',
+                          visibility='private', paperclip_questions=[dict(prompt='What happened?', required=True,
+                          selection_mode='single', options=[dict(label='Done', free_text=False)])])
+            path.write_text(json.dumps(record))
+            card = read_records({'sources': [dict(path=temp, visibility='private')]})[0]
+            self.assertEqual(card['paperclip_questions'][0]['options'][0]['label'], 'Done')
+            path.write_text(json.dumps({**record, 'visibility': 'team', 'team_safe': True}))
+            with self.assertRaisesRegex(ValueError, 'privaten'):
+                read_records({'sources': [dict(path=temp, visibility='team')]})
+
+    def test_long_native_confirmation_prompt_keeps_controls_and_bound(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'decision.json'
+            record = dict(id='paperclip-attention-issue_thread_interaction-test',
+                          title='Confirmation', visibility='private',
+                          paperclip_confirmation=dict(prompt='P' * 4000, accept='Yes', reject='No'))
+            config = {'sources': [dict(path=temp, visibility='private')]}
+            path.write_text(json.dumps(record))
+            self.assertEqual(4000, len(read_records(config)[0]['paperclip_confirmation']['prompt']))
+            record['paperclip_confirmation']['prompt'] += 'P'
+            path.write_text(json.dumps(record))
+            with self.assertRaises(ValueError):
+                read_records(config)
+
     def test_mail_preview_and_https_source_link_are_bounded(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'mail.json'

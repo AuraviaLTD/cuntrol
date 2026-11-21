@@ -70,6 +70,33 @@ class StoreTests(unittest.TestCase):
         c['outcome']='Changed';self.store.import_cards([c])
         with self.assertRaises(ValueError):self.store.begin_reply(rid,c['id'],rev,'Blue')
 
+    def test_native_question_holds_unresolved_answers_across_source_revisions(self):
+        for state in ('sending', 'queued', 'unknown'):
+            with self.subTest(state=state):
+                cid='paperclip-attention-issue_thread_interaction-'+str(uuid.uuid4())
+                c=dict(id=cid,title='Native question',status='Waiting',visibility='private',needs_owner=True)
+                self.store.import_cards([c]);_,revision=self.store.get(cid)
+                rid=str(uuid.uuid4());response={'kind':'confirmation','decision':'accept'}
+                self.store.begin_reply(rid,cid,revision,'Approve',request=response)
+                self.store.finish_reply(rid,state,'No confirmed final receipt')
+                c['title']='Same question with updated context'
+                self.store.import_cards([c]);_,updated=self.store.get(cid)
+                self.assertNotEqual(revision,updated)
+                self.assertFalse(self.store.begin_reply(rid,cid,revision,'Approve',request=response)[1])
+                with self.assertRaisesRegex(ValueError,'frühere Zustellung noch ungeklärt'):
+                    self.store.begin_reply(str(uuid.uuid4()),cid,updated,'Reject',request={'kind':'confirmation','decision':'reject'})
+                self.store.finish_reply(rid,'blocked','Verified no dispatch')
+                self.assertTrue(self.store.begin_reply(str(uuid.uuid4()),cid,updated,'Reject',request={'kind':'confirmation','decision':'reject'})[1])
+
+    def test_unresolved_native_answer_does_not_block_a_different_question(self):
+        first=dict(id='paperclip-attention-issue_thread_interaction-'+str(uuid.uuid4()),title='First question',status='Waiting',visibility='private')
+        second=dict(first,id='paperclip-attention-issue_thread_interaction-'+str(uuid.uuid4()),title='Second question')
+        self.store.import_cards([first,second]);_,revision=self.store.get(first['id'])
+        rid=str(uuid.uuid4());self.store.begin_reply(rid,first['id'],revision,'Answer')
+        self.store.finish_reply(rid,'unknown','No receipt')
+        _,revision=self.store.get(second['id'])
+        self.assertTrue(self.store.begin_reply(str(uuid.uuid4()),second['id'],revision,'Answer')[1])
+
     def test_viewers_are_independent(self):
         c, rev = self.store.get('task:example')
         self.store.mark_seen(c['id'],rev,'alice')
@@ -78,6 +105,135 @@ class StoreTests(unittest.TestCase):
 
 
 class HTTPTests(unittest.TestCase):
+    def native_reply_request(self):
+        self.login()
+        self.app.config['demo'] = False
+        self.app.config['sources'][0]['visibility'] = 'private'
+        interaction, issue = str(uuid.uuid4()), str(uuid.uuid4())
+        record = card()
+        record.update(id='paperclip-attention-issue_thread_interaction-' + interaction,
+                      visibility='private', team_safe=False, needs_owner=True,
+                      source_url='https://paperclip.auravia.ltd/AUR/issues/AUR-1#interaction-' + interaction,
+                      evidence=f'Paperclip issue={issue}; interaction/decision={interaction}; sourceKind=issue_thread_interaction',
+                      paperclip_confirmation=dict(prompt='Continue?', accept='Yes', reject='No', reject_requires_reason=True))
+        self.file.write_text(json.dumps(record))
+        self.app.refresh()
+        current = self.app.store.snapshot()[0]
+        return dict(card=current['id'], revision=current['revision'], id=str(uuid.uuid4()),
+                    text='Continue?\nAntwort: Yes', paperclip_response=dict(decision='accept', reason=''))
+
+    def test_native_reply_intent_survives_confirmed_blocked_retry(self):
+        from cuntrol.paperclip_reply import ReplyError
+        request = self.native_reply_request()
+        with patch('cuntrol.server.deliver_paperclip_reply', side_effect=[ReplyError('HTTP 422'), 'native receipt']) as deliver:
+            self.assertEqual(403, self.request('/api/reply', request, {'X-Cuntrol-CSRF': ''})[0])
+            deliver.assert_not_called()
+            status, result, _ = self.request('/api/reply', request)
+            self.assertEqual((409, 'blocked'), (status, result['state']))
+            saved = self.app.store.snapshot()[0]['replies'][0]
+            self.assertEqual(request['paperclip_response'], saved['paperclip_response'])
+            status, result, _ = self.request('/api/reply', request)
+            self.assertEqual((200, 'delivered'), (status, result['state']))
+            self.assertEqual(request['paperclip_response'], deliver.call_args.kwargs['response'])
+            self.assertEqual(200, self.request('/api/reply', request)[0])
+            self.assertEqual(2, deliver.call_count)
+
+    def test_native_reply_unknown_cannot_dispatch_again(self):
+        from cuntrol.paperclip_reply import ReplyError
+        request = self.native_reply_request()
+        with patch('cuntrol.server.deliver_paperclip_reply', side_effect=ReplyError('Timeout', True)) as deliver:
+            status, result, _ = self.request('/api/reply', request)
+            self.assertEqual((409, 'unknown'), (status, result['state']))
+            status, result, _ = self.request('/api/reply', request)
+            self.assertEqual((200, 'unknown'), (status, result['state']))
+            request['id'] = str(uuid.uuid4())
+            self.assertEqual(409, self.request('/api/reply', request)[0])
+            deliver.assert_called_once()
+
+    def test_partial_source_failure_only_blocks_its_own_replies(self):
+        self.login()
+        fresh = self.root / 'personal';fresh.mkdir()
+        record = card()
+        record.update(id='task:personal', visibility='private', team_safe=False)
+        (fresh / 'card.json').write_text(json.dumps(record))
+        self.app.config['sources'].append(dict(name='Personal', path=str(fresh), visibility='private'))
+        self.app.refresh()
+        self.file.write_text('{broken')
+        self.app.refresh()
+        stale_rev = self.app.store.get('task:example')[1]
+        healthy_rev = self.app.store.get('task:personal')[1]
+        self.assertEqual(409, self.request('/api/reply', dict(card='task:example', revision=stale_rev,
+                         text='Continue', id=str(uuid.uuid4())))[0])
+        status, body, _ = self.request('/api/reply', dict(card='task:personal', revision=healthy_rev,
+                                     text='Continue', id=str(uuid.uuid4())))
+        self.assertEqual(200, status)
+        self.assertTrue(body['ok'])
+        delivered = next(c for c in self.app.store.snapshot() if c['id'] == 'task:personal')
+        self.assertEqual('demo', delivered['replies'][0]['state'])
+
+    def test_unchanged_sources_are_reused_but_replacements_assets_and_deletions_refresh(self):
+        from cuntrol.sources import read_records
+        with patch('cuntrol.server.read_records', wraps=read_records) as read:
+            self.app.refresh()
+            read.assert_not_called()
+            record = json.loads(self.file.read_text())
+            record['outcome'] = 'Updated source result'
+            replacement = self.file.with_suffix('.tmp')
+            replacement.write_text(json.dumps(record));replacement.replace(self.file)
+            self.app.refresh()
+            self.assertEqual('Updated source result', self.app.store.snapshot()[0]['outcome'])
+            self.assertEqual(1, read.call_count)
+            assets = self.source / 'assets';assets.mkdir()
+            (assets / 'evidence.txt').write_text('new media metadata')
+            self.app.refresh()
+            self.assertEqual(2, read.call_count)
+            self.file.unlink();self.app.refresh()
+            self.assertEqual([], self.app.store.snapshot())
+            self.assertEqual(3, read.call_count)
+
+    def test_cached_sources_still_report_disappearance_and_recover(self):
+        moved = self.source.with_name('temporarily-moved')
+        self.source.rename(moved)
+        self.app.refresh()
+        self.assertIsNotNone(self.app.error)
+        self.assertEqual(1, len(self.app.store.snapshot()))
+        moved.rename(self.source)
+        self.app.refresh()
+        self.assertIsNone(self.app.error)
+
+    def test_snapshot_reply_capability_uses_actual_card_route_without_ipc(self):
+        from cuntrol.desktop import Desktop
+        self.app.config['demo'] = False
+        current = self.app.store.snapshot()[0]
+        thread = current['thread_id']
+        self.app.desktop = Desktop('/tmp/not-connected.sock', [])
+        with patch.object(self.app.desktop, 'connect', side_effect=AssertionError('no IPC probe')):
+            route = self.app.snapshot()['cards'][0]['reply_delivery']
+            self.assertFalse(route['available'])
+            self.assertIn('nicht eingerichtet', route['message'])
+            self.app.desktop.allowed.add(thread)
+            route = self.app.snapshot()['cards'][0]['reply_delivery']
+            self.assertEqual(dict(available=True, message=''), route)
+            self.assertFalse(self.app.reply_delivery(dict(id='task:unbound'))['available'])
+            self.assertTrue(self.app.reply_delivery(dict(id='paperclip-issue-existing'))['available'])
+        self.app.desktop = None
+        self.assertFalse(self.app.reply_delivery(current)['available'])
+        self.app.config['demo'] = True
+        self.assertTrue(self.app.reply_delivery(current)['available'])
+        self.assertFalse(self.app.reply_delivery(dict(id='paperclip-issue-existing'))['available'])
+
+    def test_telegram_bound_thread_can_receive_card_replies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            thread = str(uuid.uuid4())
+            app = App({'demo': True, 'sources': [], 'desktop': {'socket': '/tmp/test-desktop.sock',
+                       'allowed_threads': []}, 'telegram': {'enabled': True,
+                       'codex_thread_bridge': {'thread_id': thread}}}, Path(directory) / 'state')
+            try:
+                self.assertIn(thread, app.desktop.allowed)
+            finally:
+                app.closed.set()
+                app.instance_lock.close()
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
         self.source=self.root/'records';self.source.mkdir()
@@ -99,6 +255,28 @@ class HTTPTests(unittest.TestCase):
     def login(self):
         code,body,cookie=self.request('/api/session',{'token':self.app.token})
         self.assertEqual(200,code);self.cookie=cookie.split(';')[0]
+    def test_paperclip_card_cannot_enter_codex_reply_route(self):
+        self.login()
+        self.app.config['intake_thread'] = str(uuid.uuid4())
+        source = card()
+        source['id'] = 'paperclip-attention-issue_thread_interaction-real-id'
+        source['needs_owner'] = True
+        source['choices'] = []
+        self.file.write_text(json.dumps(source))
+        self.app.refresh()
+        current = self.app.store.snapshot()[0]
+        self.assertFalse(current.get('thread_id'))
+        request = {'card': current['id'], 'revision': current['revision'],
+                   'id': str(uuid.uuid4()), 'text': 'technical test'}
+        self.assertEqual(403, self.request('/api/reply', request,
+                          {'X-Cuntrol-CSRF': ''})[0])
+        status, result, _ = self.request('/api/reply', request)
+        self.assertEqual(409, status)
+        self.assertIn('Paperclip', result['error'])
+        self.assertEqual([], self.app.store.snapshot()[0]['replies'])
+        self.assertEqual(200, self.request('/api/seen',
+                         {'card': current['id'], 'revision': current['revision']})[0])
+
     def test_private_data_auth_csrf_host_and_source_fail_closed(self):
         self.assertEqual(401,self.request('/api/snapshot')[0])
         self.assertEqual(403,self.request('/api/session',{'token':self.app.token},{'Origin':'https://evil.invalid'})[0])
@@ -236,7 +414,7 @@ class HTTPTests(unittest.TestCase):
         record = card(actions=['instant']); record['thread_id'] = owner; self.file.write_text(json.dumps(record))
         self.app.refresh();self.login()
         c=self.app.store.snapshot()[0]
-        self.app.desktop=Mock();self.app.desktop.send.return_value='confirmed turn'
+        self.app.desktop=Mock(allowed={owner});self.app.desktop.send.return_value='confirmed turn'
         return dict(card=c['id'],revision=c['revision'],action='instant',id=str(uuid.uuid4()))
 
     def test_native_result_reaches_original_chat_after_source_changes_once(self):
@@ -312,6 +490,25 @@ class HTTPTests(unittest.TestCase):
         with patch('cuntrol.server.time.time',return_value=ticket['expires_at']+1):
             self.assertEqual(403,self.request(path,headers={'Host':'demo.example.ts.net'})[0])
         self.assertNotIn(self.app.token,json.dumps(ticket))
+
+    def test_custom_domain_pairing_keeps_proxy_host_binding(self):
+        self.app.remote_origin='https://demo.example.ts.net'
+        self.app.pairing_origin='https://cuntrol.example'
+        self.login()
+        code,ticket,_=self.request('/api/pair',{})
+        self.assertEqual(200,code)
+        self.assertTrue(ticket['url'].startswith('https://cuntrol.example/pair/'))
+        path=ticket['url'].removeprefix(self.app.pairing_origin)
+        # A public link does not add another trusted upstream Host.
+        self.assertEqual(403,self.request(path,headers={'Host':'cuntrol.example'})[0])
+        self.assertEqual(403,self.request(path)[0])
+        conn=HTTPConnection('127.0.0.1',self.port,timeout=3)
+        conn.request('GET',path,headers={'Host':'demo.example.ts.net'})
+        response=conn.getresponse();response.read()
+        self.assertEqual(303,response.status)
+        self.assertIn('; Secure',response.getheader('Set-Cookie'))
+        self.assertEqual('/',response.getheader('Location'));conn.close()
+        self.assertEqual(403,self.request(path,headers={'Host':'demo.example.ts.net'})[0])
 
     def test_visibility_mismatch_does_not_import_private_card(self):
         self.file.write_text(json.dumps({**card(),'visibility':'private'}));self.app.refresh()

@@ -102,6 +102,19 @@ class ReplyQueueTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.begin_reply('another', self.card['id'], self.revision, 'A real instruction')
 
+    def test_opposite_choice_cannot_overtake_uncertain_reply(self):
+        card = dict(self.card, needs_owner=True, choices=['Proceed', 'Stop'])
+        self.store.import_cards([card])
+        _, revision = self.store.get(card['id'])
+        self.store.begin_reply('web', card['id'], revision, 'Stop')
+        self.store.finish_reply('web', 'unknown', '')
+        with self.assertRaises(ValueError):
+            self.store.begin_reply('telegram', card['id'], revision, 'Proceed')
+        self.store.finish_reply('web', 'blocked', '')
+        self.assertTrue(self.store.begin_reply('telegram', card['id'], revision, 'Proceed')[1])
+        with self.assertRaises(ValueError):
+            self.store.begin_reply('web', card['id'], revision, 'Stop')
+
     def test_action_result_uses_same_safe_delayed_delivery_policy(self):
         events = self.app.action_events
         action = dict(id='unlock', kind='unlock_bitwarden', label='Unlock')
@@ -187,7 +200,7 @@ class ReplyQueueTests(unittest.TestCase):
                      [(self.card, self.revision, True)])
         events.finish('event', 'completed', 'Access confirmed')
         self.app.desktop.reset_mock()
-        self.app.error = 'Synthetic unreadable source'
+        self.app.global_source_error = 'Synthetic unreadable source'
         with patch('cuntrol.server.threading.Thread') as thread:
             self.app.wake_replies()
             self.app.wake_deliveries()

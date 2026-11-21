@@ -1,0 +1,28 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync(require('node:path').join(__dirname, '../cuntrol/web/telegram.js'), 'utf8');
+const id='11111111-1111-4111-8111-111111111111';
+const saved={id,revision:7,name:'Enchant',members:[],bot:{username:'@cuntrol_bot'},capabilities:{read_messages:true,reply_in_group:true},active_state:'unbound',active_capabilities:[],project_allowlist:['enchant.art']};
+const local={...saved,notes:'Keep my unsaved note'};
+let storage=JSON.stringify({selected:id,drafts:[[id,local]]}),timer;
+const notes={value:'Keep my unsaved note'},button={},status={innerHTML:''};
+const summary={innerHTML:'',querySelector:()=>button};
+const form={notes};
+const root={hidden:false,contains:node=>node===notes,querySelector:selector=>({'form':form,'.telegram-connection-summary':summary,'.telegram-policy-status':status}[selector]||null)};
+const runtime={enabled:true,owner_id:100,bot_username:'cuntrol_bot',host:'srv0',receiver_seen_at:Date.now()/1000,worker_seen_at:Date.now()/1000};
+const window={cuntrolI18n:{locale:()=> 'de'},addEventListener:()=>{},cuntrolApi:async()=>({groups:[{...saved,revision:8,active_state:'active',binding_state:'verified',active_capabilities:['read_messages','reply_in_group'],telegram_chat_id:-100,provider_verification:{title:'Enchant.art'}}],runtime})};
+vm.runInNewContext(source,{window,document:{activeElement:notes},sessionStorage:{getItem:()=>storage,setItem:(_,value)=>{storage=value;}},crypto:{randomUUID:()=>id},setInterval:fn=>{timer=fn;return 1;},Date,Map,JSON,console});
+window.telegramGroups.mount(root,[saved],runtime);
+assert.match(summary.innerHTML,/Entwurf verbinden/);
+assert.match(summary.innerHTML,/0 aktiv/);
+(async()=>{
+ await timer();
+ assert.match(summary.innerHTML,/Gruppe und Laufzeitprofil verifiziert/);
+ assert.match(summary.innerHTML,/2 aktiv/);
+ assert.match(status.innerHTML,/2 aktiv/);
+ assert.equal(notes.value,'Keep my unsaved note');
+ assert.equal(JSON.parse(storage).drafts[0][1].notes,'Keep my unsaved note');
+ console.log('Telegram focused dirty-form live refresh: OK');
+})().catch(error=>{console.error(error);process.exitCode=1;});

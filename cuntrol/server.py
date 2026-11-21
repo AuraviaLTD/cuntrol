@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import hmac
@@ -6,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import sqlite3
 import threading
 import time
@@ -20,8 +22,14 @@ from .access import deliver_action_results
 from .action_events import ActionEvents
 from .attachments import attachment_bytes
 from .sources import RecordFieldError, read_records
+from .source_state import SourceSnapshots, card_source
+from .intake_health import intake_health
+from .controller_health import controller_health
+from .paperclip_health import projection_health
 from .store import Store, receipt_turn
 from .codex_requests import NativeResponses
+from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
+from .paperclip_response import validate_response
 from .runtime import RuntimeObserver, scope_runtime
 from .thread_lifecycle import ThreadLifecycle
 from .telemetry import MachineTelemetry
@@ -30,10 +38,19 @@ from .usage import UsageSnapshot
 from .usage_control import UsageControl
 from .goal_state import GoalState
 from .telegram_groups import TelegramGroupStore
+from .telegram_runtime import public_status as telegram_runtime_status, connect_configured_group, configured_members
 from .deployments import DeploymentSnapshot
+from .lanes import LaneRegistry, LaneConfigError, project as project_lanes
+from .opencode_runner import LanePool
+from .lane_runner import LaneRunner
+from .orchestrator import Orchestrator
+from .proxy import LaneOrigins
+from .coding_gpu import CodingGPU
+from .coding_ide import CodingIDE
 
 WEB = Path(__file__).resolve().parent / 'web'
-FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'deployments.js', 'style.css', 'manifest.webmanifest', 'sw.js')
+FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'deployments.js', 'orchestrator.js', 'style.css', 'manifest.webmanifest', 'sw.js')
+LANE_HEALTH_SECONDS = 30
 
 
 def reply_progress(reply, runtime):
@@ -54,7 +71,7 @@ def reply_progress(reply, runtime):
 
 
 class App:
-    def __init__(self, config, state):
+    def __init__(self, config, state, port=18882):
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(state, 0o700)
         self.instance_lock = (state / 'server.lock').open('a')
@@ -70,10 +87,22 @@ class App:
                     or remote.username or remote.password or remote.path or remote.query or remote.fragment
                     or self.remote_origin != f'https://{remote.netloc}'):
                 raise ValueError('remote_origin muss eine genaue HTTPS-Tailscale-Adresse ohne Pfad sein.')
+        # A private custom-domain proxy can use the existing remote_origin
+        # upstream while publishing device links under its own HTTPS name.
+        # This setting only changes generated links, never trusted hosts.
+        self.pairing_origin = config.get('pairing_origin', '')
+        if self.pairing_origin:
+            pairing = urlsplit(self.pairing_origin)
+            if (not self.remote_origin or pairing.scheme != 'https' or not pairing.hostname
+                    or pairing.username or pairing.password or pairing.path or pairing.query or pairing.fragment
+                    or self.pairing_origin != f'https://{pairing.netloc}'
+                    or any(char.isspace() for char in self.pairing_origin)):
+                raise ValueError('pairing_origin benötigt remote_origin und eine genaue HTTPS-Adresse ohne Pfad.')
         self.state = state
         self.store = Store(state / 'cuntrol.sqlite3')
         os.chmod(state / 'cuntrol.sqlite3', 0o600)
-        self.telegram_groups = TelegramGroupStore(state / 'telegram-groups.sqlite3')
+        self.telegram_groups = TelegramGroupStore(state / 'telegram-groups.sqlite3',
+                                                  (config.get('telegram') or {}).get('owner_id'))
         token_file = state / 'access-token'
         if not token_file.exists():
             token_file.write_text(secrets.token_urlsafe(32))
@@ -85,6 +114,8 @@ class App:
         os.chmod(session_file, 0o600)
         self.session = session_file.read_text().strip()
         self.csrf = secrets.token_urlsafe(32)
+        self.coding_gpu = CodingGPU()
+        self.coding_ide = CodingIDE(self.coding_gpu, self.session)
         self.actions = LocalActions()
         self.action_events = ActionEvents(self.store)
         self.native_responses = NativeResponses(self.store)
@@ -95,6 +126,8 @@ class App:
         self.instance_id = uuid.uuid4().hex
         self.changes = threading.Condition()
         self.error = None
+        self.source_failures = {}
+        self.global_source_error = None
         self.attachments = {}
         self.lock = threading.Lock()
         self.closed = threading.Event()
@@ -111,10 +144,39 @@ class App:
         self.goal_state = GoalState(adapter.get('goals_db'), adapter.get('history_db'), adapter.get('state_db'),
                                     adapter.get('goal_package'), adapter.get('master_threads'), adapter.get('master_names'))
         self._owner_cards = self.store.snapshot()
-        self.desktop = Desktop(adapter['socket'], adapter.get('allowed_threads', []), adapter.get('open_unloaded', False)) if adapter.get('socket') else None
+        self.source_snapshots = SourceSnapshots(self.store.runtime_cards())
+        allowed_threads = set(adapter.get('allowed_threads', []))
+        telegram = config.get('telegram', {})
+        bridge = telegram.get('codex_thread_bridge') if telegram.get('enabled') else None
+        if isinstance(bridge, dict) and isinstance(bridge.get('thread_id'), str):
+            # A verified Telegram decision is also a Cuntrol card reply. The
+            # group bridge already permits this exact task, so both delivery
+            # paths must share its allowlist rather than silently blocking it.
+            allowed_threads.add(bridge['thread_id'])
+        self.desktop = Desktop(adapter['socket'], allowed_threads, adapter.get('open_unloaded', False)) if adapter.get('socket') else None
         if self.desktop:
             self.desktop.delivery_guard = self.require_owner
         self.runtime = RuntimeObserver(self.desktop, self.changed) if self.desktop else None
+        # Execution lanes make the cockpit platform-neutral: the deterministic
+        # router keeps working when one subscription is exhausted, because
+        # choosing a lane never needs the platform that just ran out.
+        self.lanes = LaneRegistry(config.get('orchestrator', {}))
+        self.lane_pool = LanePool(self.lanes) if self.lanes.enabled else None
+        self.lane_runner = (LaneRunner(self.lanes, self.lane_pool, self.desktop, self.runtime)
+                            if self.lanes.enabled else None)
+        self.orchestrator = Orchestrator(self.store, self.lane_runner) if self.lanes.enabled else None
+        # A lane origin is a sibling port, so the cockpit must be named
+        # explicitly as a permitted frame ancestor; its own 'self' is a
+        # different origin and would block the embedded view.
+        self.lane_origins = LaneOrigins(self.lane_pool, self.session,
+                                        (self.remote_origin, f'http://127.0.0.1:{port}',
+                                         f'http://localhost:{port}')) if self.lanes.enabled else None
+        self.lane_health = {}
+        self.lane_health_at = 0
+        self.lane_lock = threading.Lock()
+        if self.lane_origins:
+            for lane in self.lanes.opencode_lanes():
+                self.lane_origins.ensure(lane['id'])
         self.refresh()
         self.telemetry.tick()
         self.deployments.tick()
@@ -182,34 +244,115 @@ class App:
 
     def close(self):
         self.closed.set()
+        self.coding_ide.close()
         if self.runtime:
             self.runtime.close()
+        if self.lane_origins:
+            self.lane_origins.close()
+        if self.lane_pool:
+            self.lane_pool.close()
         with self.changes:
             self.changes.notify_all()
         self.store.close()
 
+    def lane_capacity(self):
+        """Current lanes with capacity, refreshed on the existing watch cycle."""
+        if not self.lanes.enabled:
+            return []
+        return project_lanes(self.lanes, self.usage.snapshot(), self.lane_health)
+
+    def poll_lanes(self):
+        """Observe lanes and apply at most one routing decision per pass.
+
+        This runs inside the existing watcher. It starts no scheduler and makes
+        no model call: a tick that finds nothing changed does nothing at all.
+        """
+        if not self.orchestrator or not self.lane_lock.acquire(blocking=False):
+            return
+        def work():
+            try:
+                now = time.monotonic()
+                if now - self.lane_health_at >= LANE_HEALTH_SECONDS:
+                    self.lane_health = self.lane_pool.health()
+                    self.lane_health_at = now
+                lanes = self.lane_capacity()
+                if self.orchestrator.observe(lanes) or self.orchestrator.tick(lanes):
+                    self.changed()
+            except Exception:
+                # A lane failure must never stop the cockpit's own refresh loop.
+                pass
+            finally:
+                self.lane_lock.release()
+        threading.Thread(target=work, daemon=True).start()
+
+    def source_signature(self, config=None):
+        """Notice file replacement/deletion without decoding unchanged records or media."""
+        config = self.config if config is None else config
+        signature = [json.dumps(config, sort_keys=True, default=str)]
+        for source in config.get('sources', []):
+            root = Path(source['path'])
+            if not root.is_dir():
+                raise OSError('Checkpoint source directory unavailable')
+            # scandir propagates access errors; glob can silently yield an
+            # empty directory and make an unreadable source look deleted.
+            with os.scandir(root) as entries:
+                paths = [Path(e.path) for e in entries if e.name.endswith('.json')]
+            assets = root / 'assets'
+            if assets.is_dir():
+                for directory, _, files in os.walk(assets, followlinks=False):
+                    paths.append(Path(directory))
+                    paths.extend(Path(directory) / name for name in files)
+            for path in sorted(paths):
+                info = path.lstat()
+                signature.append((str(path), info.st_dev, info.st_ino, info.st_mode,
+                                  info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+            info = root.stat()
+            signature.append((str(root), info.st_dev, info.st_ino, info.st_mode, info.st_mtime_ns, info.st_ctime_ns))
+        return signature
+
     def refresh(self):
         with self.lock:
-            changed = False
+            report = projection_health(self.config)
+            changed = getattr(self, 'paperclip_report', None) != report
+            self.paperclip_report = report
             try:
-                attachments = {}
-                cards = read_records(self.config, attachments)
-                changed = self.store.import_cards(cards)
-                self._owner_cards = cards
-                self.attachments = attachments
-                changed = self.error is not None or changed
-                self.error = None
+                cards, attachments, failures, inputs_changed = self.source_snapshots.refresh(
+                    self.config, read_records, self.source_signature)
+                if inputs_changed or self.global_source_error:
+                    changed = self.store.import_cards(cards) or changed
+                    self._owner_cards = cards
+                    self.attachments = attachments
+                warning = ('Nicht aktuelle Quellen: ' + '; '.join(f'{key[0]}: {message}' for key, message in failures.items())
+                           + '. Gesunde Quellen werden weiter aktualisiert.' if failures else None)
+                changed = self.error != warning or self.source_failures != failures or changed
+                self.source_failures = failures
+                self.global_source_error = None
+                self.error = warning
             except (OSError, ValueError, sqlite3.Error) as exc:
                 error = str(exc) if isinstance(exc, RecordFieldError) else 'Eine Datenquelle ist nicht lesbar. Der letzte bekannte Stand bleibt sichtbar.'
-                changed = self.error != error
+                changed = self.error != error or changed
                 self.error = error
+                self.global_source_error = error
             # Owner lifecycle still changes when an independent source is offline.
             lifecycle_changed = self.thread_lifecycle.refresh(self._owner_cards)
             goal_changed = self.goal_state.refresh(self._owner_cards)
             if lifecycle_changed or goal_changed or changed:
                 self.changed()
             if self.runtime:
-                self.runtime.set_cards(self.thread_lifecycle.project(self.store.snapshot()))
+                self.runtime.set_cards(self.thread_lifecycle.project(self.store.runtime_cards()))
+
+    def source_error_for(self, card):
+        if self.global_source_error:
+            return self.global_source_error
+        if isinstance(card, str):
+            card, _ = self.store.get(card)
+        if (getattr(self, 'paperclip_report', None) and card.get('visibility') == 'private'
+                and card.get('id', '').startswith('paperclip-')):
+            return self.paperclip_report['message']
+        return self.source_failures.get(card_source(card))
+
+    def stale_card_ids(self):
+        return {c['id'] for c in self._owner_cards if self.source_error_for(c)}
 
     def require_owner(self, thread_id):
         # Check metadata again at the last send boundary: an archived/deleted
@@ -235,6 +378,7 @@ class App:
             self.poll_actions()
             self.wake_deliveries()
             self.wake_replies()
+            self.poll_lanes()
             self.telemetry.tick()
             self.deployments.tick()
 
@@ -247,11 +391,14 @@ class App:
 
     def wake_deliveries(self):
         # Drain only durable results of explicit clicks, never generate periodic AI work.
-        if self.error or not self.action_events.pending() or not self.delivery_lock.acquire(blocking=False):
+        if self.global_source_error or not self.action_events.pending() or not self.delivery_lock.acquire(blocking=False):
             return
         def deliver():
             try:
-                if deliver_action_results(self.action_events, self.desktop):
+                with self.lock:
+                    stale = self.stale_card_ids()
+                if deliver_action_results(self.action_events, self.desktop,
+                                          lambda event: all(c['card_id'] not in stale for c in event['cards'])):
                     self.changed()
             finally:
                 self.delivery_lock.release()
@@ -266,6 +413,9 @@ class App:
 
     def deliver_reply(self, card, expected, text, reply_id):
         try:
+            with self.lock:
+                if self.source_error_for(card):
+                    raise DeliveryError('Diese Quelle ist nicht aktuell lesbar. Die Antwort wartet auf aktuelle Daten.', retryable=True)
             receipt = self.desktop.send(card.get('thread_id'), self.reply_prompt(card, expected, text), reply_id)
             self.store.finish_reply(reply_id, 'delivered', receipt)
         except DeliveryError as exc:
@@ -278,13 +428,14 @@ class App:
         self.changed()
 
     def wake_replies(self):
-        if self.error or not self.desktop or not self.reply_delivery_lock.acquire(blocking=False):
+        if self.global_source_error or not self.desktop or not self.reply_delivery_lock.acquire(blocking=False):
             return
         def deliver():
             try:
                 # One durable queued message per pass. Claim before touching the
                 # Desktop; a crash afterwards remains ambiguous, never replayed.
-                reply = self.store.claim_queued_reply()
+                with self.lock:
+                    reply = self.store.claim_queued_reply(self.stale_card_ids())
                 if not reply:
                     return
                 if reply.get('invalidated'):
@@ -312,6 +463,7 @@ class App:
                 if self.config.get('resume_after_unlock'):
                     targets.extend((c, c['revision'], False) for c in self.snapshot()['cards']
                         if not c['archived'] and c['id'] != card['id'] and c.get('status') != 'Done' and c.get('thread_id')
+                        and not c.get('source_error')
                         and any(a['kind'] == 'unlock_bitwarden' for a in public_actions(c, self.config)))
             event_id = self.action_events.begin(request_id, card, revision, action, targets, shared)
             try:
@@ -329,6 +481,18 @@ class App:
             self.changed()
         self.wake_deliveries()
         return dict(result, event_id=event_id)
+
+    def reply_delivery(self, card):
+        # Configuration capability only: disconnected authorized owners still
+        # accept durable queued input. Do not probe IPC or change permissions.
+        if card['id'].startswith('paperclip-'):
+            available = not self.config.get('demo')
+            message = 'Die Demo kann keine Antworten an Paperclip senden.'
+        else:
+            available = bool(self.config.get('demo') or
+                             (self.desktop and card.get('thread_id') in self.desktop.allowed))
+            message = 'Direkte Antworten sind für diese Karte noch nicht eingerichtet.'
+        return dict(available=available, message='' if available else message)
 
     def snapshot(self):
         # Capture the revision before reading content. If a writer commits while
@@ -348,19 +512,26 @@ class App:
             metadata['goal_error'] = self.goal_state.error
         cards = [c for c in cards if c['owner_state'] != 'removed']
         for card in cards:
+            with self.lock:
+                card['source_error'] = self.source_error_for(card)
+            card['reply_delivery'] = self.reply_delivery(card)
             card['archived_manually'] = card['archived']
             if card['owner_state'] == 'archived':
                 card['archived'] = True
                 card['archived_at'] = card['archived_at'] or card['owner_archived_at']
                 card['choices'] = []
             card.setdefault('urgency', 'normal')
-            card['actions'] = [] if card['owner_state'] == 'archived' else public_actions(card, self.config)
+            card['actions'] = [] if card['owner_state'] == 'archived' or card['source_error'] else public_actions(card, self.config)
+            if card['source_error']:
+                card['choices'] = []
             card['action_results'] = action_results.get(card['id'], [])
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
             if self.runtime and not card['archived'] and card.get('host_id', 'local') == 'local':
                 card['codex'] = scope_runtime(self.runtime.project([card])[0].get('codex'), feedback_turns.get(card['id'], set()))
                 if card['codex']:
                     for request in card['codex'].get('requests', []) + card['codex'].get('owner_requests', []):
+                        if card['source_error']:
+                            request['can_respond'] = False
                         response = native_responses.get((card.get('thread_id'), str(request['id']), request['revision']))
                         if response:
                             request['response'] = response
@@ -368,9 +539,29 @@ class App:
                                 request['can_respond'] = False
                     for reply in card['replies']:
                         reply['progress'] = reply_progress(reply, card['codex'])
-        return dict(cards=cards, telegram_groups=self.telegram_groups.snapshot(), local_action=self.actions.snapshot(), **metadata,
+        return dict(cards=cards, telegram_groups=self.telegram_groups.snapshot(),
+                    intake_health=intake_health(self.config),
+                    autonomy_health=controller_health(self.config),
+                    paperclip_projection_health=self.paperclip_report,
+                    telegram_deleted_drafts=self.telegram_groups.deleted_drafts(),
+                    telegram_runtime=telegram_runtime_status(self.state, self.config.get('telegram')),
+                    local_action=self.actions.snapshot(), **metadata,
                     title=self.config.get('title', 'Mein Arbeitsraum'), demo=self.config.get('demo', False),
-                    delivery_enabled=bool(self.desktop), pairing_enabled=bool(self.remote_origin), csrf=self.csrf)
+                    delivery_enabled=bool(self.desktop), pairing_enabled=bool(self.remote_origin),
+                    orchestrator_enabled=bool(self.orchestrator), csrf=self.csrf)
+
+    def orchestrator_snapshot(self):
+        lanes = self.lane_capacity()
+        if not self.orchestrator:
+            return dict(enabled=False, lanes=lanes, packages=[], leases=[], decisions=[], origins={})
+        result = self.orchestrator.snapshot(lanes)
+        # Show what the router would do next, so an automatic handover is
+        # visible before it happens instead of only in hindsight.
+        result.update(enabled=True, decisions=self.orchestrator.plan(lanes),
+                      origins=self.lane_origins.snapshot() if self.lane_origins else {},
+                      instances=self.lane_pool.instance_snapshot() if self.lane_pool else [],
+                      requests=self.lane_runner.pending_requests() if self.lane_runner else [])
+        return result
 
 
 def handler_for(app):
@@ -395,7 +586,12 @@ def handler_for(app):
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'no-referrer')
-            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+            # Only the lane origins this process owns may be framed. They are
+            # loopback ports guarded by the same session cookie, not third
+            # parties, and nothing else is added to the policy.
+            frames = ' '.join(app.lane_origins.snapshot().values()) if app.lane_origins else ''
+            self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+                             f"frame-src 'self'{' ' + frames if frames else ''}; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 
         def valid_host(self):
             hosts = {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}
@@ -478,7 +674,8 @@ def handler_for(app):
                 self.security_headers()
                 self.end_headers()
                 return
-            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/telegram.js': ('telegram.js', 'text/javascript'), '/deployments.js': ('deployments.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/telegram.js': ('telegram.js', 'text/javascript'), '/deployments.js': ('deployments.js', 'text/javascript'), '/orchestrator.js': ('orchestrator.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static.update({'/coding-gpu': ('coding-gpu.html', 'text/html'), '/coding-gpu-wait': ('coding-gpu-wait.html', 'text/html'), '/coding-gpu.js': ('coding-gpu.js', 'text/javascript'), '/coding-gpu.css': ('coding-gpu.css', 'text/css')})
             static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
             if route in static:
                 name, mime = static[route]
@@ -501,15 +698,24 @@ def handler_for(app):
             if route == '/api/usage/control':
                 return self.json(200, app.usage_control.snapshot())
             if route == '/api/telegram-groups':
-                return self.json(200, {'groups': app.telegram_groups.snapshot()})
+                return self.json(200, {'groups': app.telegram_groups.snapshot(),
+                                       'deleted_drafts': app.telegram_groups.deleted_drafts(),
+                                       'runtime': telegram_runtime_status(app.state, app.config.get('telegram'))})
+            if route == '/api/coding-gpu':
+                try:
+                    return self.json(200, {'status': app.coding_gpu.status(), 'chat': app.coding_gpu.chat_history(), 'csrf': app.csrf})
+                except ValueError as exc:
+                    return self.json(200, {'status': {'state': 'unavailable', 'ready': False, 'error': str(exc)}, 'csrf': app.csrf})
             if route == '/api/deployments':
                 return self.json(200, app.deployments.snapshot())
+            if route == '/api/orchestrator':
+                return self.json(200, app.orchestrator_snapshot())
             if route.startswith('/api/attachments/'):
                 app.refresh()
                 with app.lock:
                     asset = app.attachments.get(route.removeprefix('/api/attachments/'))
                     scope = parse_qs(urlsplit(self.path).query).get('scope')
-                    if app.error or not asset or scope != [asset['visibility']]:
+                    if app.global_source_error or not asset or scope != [asset['visibility']]:
                         return self.json(404, {'error': 'Dieser Bildanhang ist nicht verfügbar.'})
                     try:
                         card, _ = app.store.get(asset['card_id'])
@@ -602,6 +808,30 @@ def handler_for(app):
                     # This rejection happens before any mutation or dispatch. The
                     # client may refresh its snapshot and retry the same request.
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
+                if route.startswith('/api/coding-gpu/'):
+                    if app.config.get('demo'):
+                        raise ValueError('Die Demo kann keine GPU steuern.')
+                    action = route.removeprefix('/api/coding-gpu/')
+                    if action == 'quote':
+                        result = app.coding_gpu.quote(body.get('preset'), body.get('minutes', 60))
+                    elif action == 'start':
+                        result = app.coding_gpu.start(body.get('quote_id'), body.get('max_usd_hour'))
+                    elif action == 'extend':
+                        result = app.coding_gpu.extend(body.get('minutes'), body.get('max_usd_hour'),
+                                                      body.get('expected_deadline'), body.get('expected_pod_id'))
+                    elif action in ('stop', 'delete'):
+                        if action == 'delete' and body.get('confirm_delete') is not True:
+                            raise ValueError('Löschen muss ausdrücklich bestätigt werden.')
+                        result = app.coding_gpu.stop(delete=action == 'delete')
+                    elif action == 'ide':
+                        result = app.coding_ide.open(body.get('directory', ''))
+                    elif action == 'close-ide':
+                        result = app.coding_ide.close()
+                    elif action == 'chat':
+                        result = app.coding_gpu.chat(body.get('messages'))
+                    else:
+                        raise ValueError('Unbekannte Coding-GPU-Aktion.')
+                    return self.json(200, result)
                 if route == '/api/usage/control':
                     if app.config.get('demo'):
                         raise ValueError('Die Demo kann keine Konten oder Reset-Bestätigungen ändern.')
@@ -610,12 +840,61 @@ def handler_for(app):
                     group = app.telegram_groups.save(body.get('group'), body.get('expected_revision'))
                     app.changed()
                     return self.json(200, {'ok': True, 'group': group})
+                if route == '/api/telegram-groups/delete-draft':
+                    if app.config.get('demo'):
+                        raise ValueError('Die Demo kann keine Gruppenentwürfe löschen.')
+                    app.telegram_groups.delete_draft(body.get('id'), body.get('expected_revision'))
+                    app.changed()
+                    return self.json(200, {'ok': True})
+                if route == '/api/telegram-groups/restore-draft':
+                    if app.config.get('demo'):
+                        raise ValueError('Die Demo kann keine Gruppenentwürfe wiederherstellen.')
+                    group = app.telegram_groups.restore_draft(body.get('id'))
+                    app.changed()
+                    return self.json(200, {'ok': True, 'group': group})
+                if route == '/api/telegram-groups/connect':
+                    if app.config.get('demo'):
+                        raise ValueError('Die Demo kann keine Telegram-Gruppe verbinden.')
+                    group = connect_configured_group(app.telegram_groups, app.state, app.config.get('telegram'), body)
+                    app.changed()
+                    return self.json(200, {'ok': True, 'group': group,
+                                           'runtime': telegram_runtime_status(app.state, app.config.get('telegram'))})
+                if route == '/api/telegram-groups/members':
+                    if app.config.get('demo'):
+                        raise ValueError('Die Demo kann keine Telegram-Mitglieder laden.')
+                    return self.json(200, configured_members(app.telegram_groups, app.state,
+                                                             app.config.get('telegram'), body))
                 if route == '/api/deployments/control':
                     if app.config.get('demo'):
                         raise ValueError('Die Demo kann keine Pipeline abbrechen.')
                     result = app.deployments.cancel(body.get('repository_id'), body.get('pipeline_number'), body.get('confirmation'))
                     app.changed()
                     return self.json(200, result)
+                if route == '/api/orchestrator':
+                    if not app.orchestrator:
+                        raise ValueError('Für diesen Arbeitsraum sind keine Lanes eingerichtet.')
+                    if app.config.get('demo'):
+                        raise ValueError('Die Demo verteilt keine Arbeit an Lanes.')
+                    action = body.get('action')
+                    if action == 'submit':
+                        package = app.orchestrator.submit(body.get('id'), body.get('target'), body.get('title'),
+                                                          body.get('instruction'), body.get('capability', 'write'),
+                                                          body.get('source', 'cockpit'), body.get('project', ''))
+                        app.changed()
+                        app.poll_lanes()
+                        return self.json(200, {'ok': True, 'package': package['id']})
+                    if action == 'finish':
+                        app.orchestrator.finish(body.get('package'), body.get('state'), body.get('note', ''))
+                        app.changed()
+                        return self.json(200, {'ok': True})
+                    if action == 'reconcile':
+                        # Only the owner can resolve an ambiguous dispatch; the
+                        # router never guesses whether earlier work started.
+                        app.orchestrator.reconciled(body.get('package'), body.get('outcome'))
+                        app.changed()
+                        app.poll_lanes()
+                        return self.json(200, {'ok': True})
+                    raise ValueError('Diese Lane-Aktion ist nicht verfügbar.')
                 if route == '/api/pair':
                     if not app.remote_origin:
                         raise ValueError('Für diesen Arbeitsraum ist noch kein privater Fernzugang eingerichtet.')
@@ -631,14 +910,52 @@ def handler_for(app):
                         fd = os.open(file, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
                         with os.fdopen(fd,'w') as f:
                             json.dump(tickets,f)
-                    return self.json(200, {'url':app.remote_origin+'/pair/'+nonce,'expires_at':expires})
+                    return self.json(200, {'url':(app.pairing_origin or app.remote_origin)+'/pair/'+nonce,'expires_at':expires})
                 # Refresh before validating revisions so changed source files invalidate old actions.
                 app.refresh()
-                if app.error:
-                    return self.json(409, {'error': 'Die Quelle ist nicht aktuell lesbar. Bitte noch keine Antwort senden.'})
                 card_id, expected = body.get('card'), body.get('revision')
                 if not isinstance(card_id, str) or not isinstance(expected, str):
                     raise ValueError('Karte oder Stand fehlt.')
+                if app.source_error_for(card_id):
+                    return self.json(409, {'error': 'Diese Quelle ist nicht aktuell lesbar. Bitte noch keine Antwort senden.'})
+                if route == '/api/reply' and card_id.startswith('paperclip-'):
+                    if app.config.get('demo'):
+                        return self.json(409, {'error': 'Demo: keine Paperclip-Zustellung.'})
+                    card, revision = app.store.get(card_id)
+                    if revision != expected:
+                        raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+                    text = body.get('text', '')
+                    if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+                        raise ValueError('Bitte eine Antwort mit höchstens 8.000 Zeichen eingeben.')
+                    rid = str(uuid.UUID(body.get('id', '')))
+                    response = body.get('paperclip_response')
+                    try:
+                        validate_local_card(card)
+                        if response is not None:
+                            response = validate_response(card, response, text)
+                    except PaperclipReplyError as exc:
+                        return self.json(409, {'error': str(exc)})
+                    existing, fresh = app.store.begin_reply(rid, card_id, expected, text, request=response)
+                    if not fresh:
+                        return self.json(200, {'ok': existing['state'] == 'delivered', 'id': rid,
+                                               'state': existing['state']})
+                    try:
+                        receipt = deliver_paperclip_reply(card, rid, text, response=response)
+                    except PaperclipReplyError as exc:
+                        state = 'unknown' if exc.ambiguous else 'blocked'
+                        app.store.finish_reply(rid, state, str(exc))
+                        app.changed()
+                        return self.json(409, {'error': str(exc), 'id': rid, 'state': state})
+                    except Exception:
+                        app.store.finish_reply(rid, 'unknown', 'Paperclip-Zustellung unklar; aktuellen Stand prüfen.')
+                        app.changed()
+                        return self.json(409, {'error': 'Paperclip-Zustellung unklar; aktuellen Stand prüfen.',
+                                               'id': rid, 'state': 'unknown'})
+                    app.store.finish_reply(rid, 'delivered', receipt)
+                    app.changed()
+                    return self.json(200, {'ok': True, 'id': rid, 'state': 'delivered', 'receipt': receipt})
+                if route in ('/api/action', '/api/action-retry', '/api/codex-request') and card_id.startswith('paperclip-'):
+                    return self.json(409, {'error': 'Diese Entscheidung muss direkt in Paperclip beantwortet werden.'})
                 if route in ('/api/archive', '/api/reply', '/api/action', '/api/action-retry', '/api/codex-request'):
                     owner_card, _ = app.store.get(card_id)
                     app.require_owner(owner_card.get('thread_id'))
@@ -742,10 +1059,18 @@ def main():
         config['deployments'] = json.loads(deployments_file.read_text())
     for source in config['sources']:
         source['path'] = str((args.config.parent / source['path']).resolve())
-    app = App(config, args.state)
+    app = App(config, args.state, args.port)
     server = ThreadingHTTPServer(('127.0.0.1', args.port), handler_for(app))
     server.daemon_threads = True
     threading.Thread(target=app.watch, daemon=True).start()
+    # A lane server is a child process of this cockpit. Shut down on the usual
+    # service signals so a stop or restart does not leave orphaned lane servers
+    # holding a profile database.
+    def stop(*_):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    for signal_name in ('SIGTERM', 'SIGINT', 'SIGHUP'):
+        with contextlib.suppress(AttributeError, ValueError, OSError):
+            signal.signal(getattr(signal, signal_name), stop)
     print(f'Cuntrol listening on http://127.0.0.1:{args.port} (private access link required)', flush=True)
     try:
         server.serve_forever()

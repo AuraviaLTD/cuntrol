@@ -1,0 +1,184 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cuntrol import telegram_conversation as conv
+from cuntrol.telegram_broker import EnchantBroker, COMPANY, PROJECT, OWNER
+from tests.test_telegram_broker import OwnerTransport, ISSUE, database, SaasRuntimeTests
+
+
+class ConversationTransport(OwnerTransport):
+    def __call__(self, method, path, body=None):
+        if method == 'PATCH' and path == '/issues/' + ISSUE:
+            self.calls.append((method,path,body))
+            self.issues[ISSUE].update(body)
+            return self.issues[ISSUE]
+        if method == 'POST' and path.endswith('/comments'):
+            self.calls.append((method, path, body))
+            value = dict(id='comment-' + str(len(self.comments)), authorAgentId=None,
+                         createdAt='2026', **body)
+            self.comments.append(value)
+            if body.get('reopen') and self.issues[ISSUE]['status'] == 'done':
+                self.issues[ISSUE]['status'] = 'todo'
+            if self.ambiguous:
+                raise TimeoutError('comment accepted; result lost')
+            return value
+        return super().__call__(method, path, body)
+
+
+class ConversationTests(unittest.TestCase):
+    def setUp(self):
+        self.transport = ConversationTransport()
+        self.broker = EnchantBroker(self.transport)
+        self.action = dict(kind='conversation', session='tgs-' + 'a'*32, sender=200,
+                           message=1, request='Bitte prüfe den API-Fehler.', files=[])
+        self.first = 'tg-' + 'a'*32
+        self.second = 'tg-' + 'b'*32
+
+    def test_followup_resumes_same_owner_workspace_once(self):
+        first = conv.submit(self.broker, self.first, self.action)
+        second = conv.submit(self.broker, self.second, {**self.action, 'message':2, 'request':'Und jetzt beheben.'})
+        conv.submit(self.broker, self.second, {**self.action, 'message':2, 'request':'Und jetzt beheben.'})
+        self.assertEqual(first['id'], second['id'])
+        self.assertEqual(2, sum(m == 'POST' for m, *_ in self.transport.calls))
+        self.assertEqual(True, self.transport.comments[0]['resume'])
+        self.assertEqual(True, self.transport.comments[0]['reopen'])
+        self.assertIn('Store', first['description'])
+        self.assertEqual(OWNER, first['assigneeAgentId'])
+
+    def test_lost_comment_receipt_is_reconciled_not_reposted(self):
+        conv.submit(self.broker, self.first, self.action)
+        self.transport.ambiguous = True
+        with self.assertRaises(TimeoutError):
+            conv.submit(self.broker, self.second, self.action)
+        self.assertEqual(ISSUE, conv.find(self.broker, self.second, self.action)['id'])
+        self.assertEqual(1, len(self.transport.comments))
+
+    def test_only_exact_owner_safe_reply_is_forwarded(self):
+        conv.submit(self.broker, self.first, self.action)
+        def receipt(who=OWNER, **overrides):
+            return dict(id='1', createdAt='2026', authorAgentId=who, body=json.dumps(dict(
+                request_id=self.first,kind='conversation',state='completed',text='Tests passed.',files=[],**overrides)))
+        for author in ('outsider', None):
+            self.transport.comments = [receipt(author)]
+            self.assertEqual([], conv.inspect(self.broker, ISSUE, self.first, self.action)[1])
+        self.transport.comments = [receipt()]
+        self.assertEqual('verified', conv.inspect(self.broker, ISSUE, self.first, self.action)[0])
+        self.transport.comments[0]['body'] = self.transport.comments[0]['body'].replace('Tests passed.', 'password=secret')
+        self.assertEqual([], conv.inspect(self.broker, ISSUE, self.first, self.action)[1])
+
+    def test_media_limits_content_signature_and_output_confinement(self):
+        with self.assertRaises(ValueError):
+            conv.media_descriptor({'document': {'file_id':'a','file_size':1,'mime_type':'application/x-executable'}})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            api = type('API', (), {'download_file': lambda *_: b'\xff\xd8\xfftest'})()
+            descriptor = {'file_id':'a','size':7,'mime':'image/jpeg'}
+            file = Path(conv.save_media(api, descriptor, root, self.first))
+            self.assertEqual(0o600, file.stat().st_mode & 0o777)
+            with patch.object(conv,'MEDIA_ROOT',root):
+                with self.assertRaises(ValueError): conv.output_file(str(file), self.first)
+                out = root/self.first/'out'; out.mkdir()
+                (out/'a.jpg').symlink_to(file)
+                with self.assertRaises(ValueError): conv.output_file(str(out/'a.jpg'), self.first)
+                (out/'b.jpg').write_bytes(b'jpeg')
+                self.assertEqual(out/'b.jpg', conv.output_file(str(out/'b.jpg'), self.first))
+
+
+class ConversationRuntimeTests(SaasRuntimeTests):
+    def setUp(self):
+        super().setUp()
+        self.transport = ConversationTransport()
+        self.runtime.broker = EnchantBroker(self.transport)
+
+    def test_owner_reply_reaches_original_message_exactly_once(self):
+        self.saas()
+        self.runtime.receive(self.api, self.message(text='@cuntrol_bot prüfe den Fehler'))
+        self.runtime.worker_once(self.api)
+        with database(self.runtime) as db:
+            row = dict(db.execute('SELECT * FROM cuntrol_telegram_actions').fetchone())
+            db.execute('UPDATE cuntrol_telegram_actions SET checked=0')
+        self.transport.comments = [dict(id='reply1', authorAgentId=OWNER, createdAt='2026', body=json.dumps({
+            'request_id':row['id'],'kind':'conversation','state':'running','text':'Prüfung läuft.','files':[]}))]
+        self.runtime.poll_actions(self.api)
+        with database(self.runtime) as db: db.execute('UPDATE cuntrol_telegram_actions SET checked=0')
+        self.runtime.poll_actions(self.api)
+        while self.runtime.deliver_once(self.api): pass
+        self.assertEqual(1, sum(x['text']=='Prüfung läuft.' for x in self.api.sent))
+        self.assertEqual(row['message_id'], self.api.sent[-1]['reply_parameters']['message_id'])
+        self.assertEqual([], self.runs)
+
+    def test_same_text_in_new_turn_is_a_followup_not_a_lost_message(self):
+        self.saas()
+        for update in (2,3):
+            self.runtime.receive(self.api,self.message(update=update,text='@cuntrol_bot weiter'))
+            self.runtime.worker_once(self.api)
+        self.assertEqual(1,len(self.transport.issues))
+        self.assertEqual(1,len(self.transport.comments))
+
+    def test_conversation_burst_is_queued_and_abuse_limit_is_visible(self):
+        self.saas()
+        for update in range(2,63):
+            self.runtime.receive(self.api,self.message(update=update,text='@cuntrol_bot weitere Information'))
+        with database(self.runtime) as db:
+            self.assertEqual(60,db.execute('SELECT count(*) FROM cuntrol_telegram_jobs').fetchone()[0])
+            self.assertEqual(1,db.execute("SELECT count(*) FROM cuntrol_telegram_outbox WHERE id LIKE 'rate:%'").fetchone()[0])
+        self.assertTrue(self.runtime.deliver_once(self.api))
+        notice = self.api.sent[-1]['text']
+        self.assertIn('This message was not submitted.', notice)
+        self.assertIn('active tasks are unaffected', notice)
+
+    def test_photo_caption_is_queued_and_bare_reply_photo_has_context(self):
+        self.saas()
+        for update in (2,3):
+            message = self.message(update=update)['message']
+            message.pop('text')
+            message['photo'] = [{'file_id':'photo','file_size':7,'width':1,'height':1}]
+            if update == 2: message['caption'] = '@cuntrol_bot Was siehst du?'
+            else: message['reply_to_message'] = {'from':{'id':300,'is_bot':True}}
+            self.assertTrue(self.runtime.receive(self.api, {'update_id':update,'message':message}))
+        with database(self.runtime) as db:
+            self.assertEqual(2,db.execute('SELECT count(*) FROM cuntrol_telegram_jobs WHERE media IS NOT NULL').fetchone()[0])
+
+    def test_real_media_path_handoff_and_return_delivery(self):
+        self.saas()
+        media_root = self.state / 'telegram-media'
+        self.api.download_file = lambda *_: b'\xff\xd8\xfftest'
+        message = self.message()['message']
+        message.pop('text')
+        message.update(caption='@cuntrol_bot Prüfe das Bild.',
+                       photo=[{'file_id':'photo','file_size':7}])
+        with patch.object(conv,'MEDIA_ROOT',media_root):
+            self.runtime.receive(self.api, {'update_id':2,'message':message})
+            self.runtime.worker_once(self.api)
+            with database(self.runtime) as db:
+                row = dict(db.execute('SELECT * FROM cuntrol_telegram_actions').fetchone())
+                db.execute('UPDATE cuntrol_telegram_actions SET checked=0')
+            self.assertIn(str(media_root),self.transport.issues[ISSUE]['description'])
+            self.assertNotIn('files',json.loads(row['action']))
+            out = media_root / row['id'] / 'out';out.mkdir()
+            file = out / 'screenshot.png';file.write_bytes(b'png-test')
+            self.transport.comments = [dict(id='file-reply',authorAgentId=OWNER,createdAt='2026',body=json.dumps({
+                'request_id':row['id'],'kind':'conversation','state':'completed','text':'Bild geprüft.',
+                'files':[str(file)]}))]
+            self.runtime.poll_actions(self.api)
+            uploads=[]
+            def send(params,path):
+                uploads.append((params,path.read_bytes()))
+                return {'message_id':78,'chat':{'id':params['chat_id']},'from':{'id':300},
+                        'document':{'file_size':len(path.read_bytes())}}
+            self.api.send_file=send
+            while self.runtime.deliver_once(self.api): pass
+            self.assertEqual(1,len(uploads))
+            self.assertEqual((-100,b'png-test'),(uploads[0][0]['chat_id'],uploads[0][1]))
+            with database(self.runtime) as db:
+                self.assertEqual('sent',db.execute("SELECT state FROM cuntrol_telegram_outbox WHERE id LIKE 'file:%'").fetchone()[0])
+            self.assertTrue(self.runtime.settle_conversations())
+            self.assertEqual('done',self.transport.issues[ISSUE]['status'])
+            self.assertFalse(self.runtime.settle_conversations())
+            self.runtime.receive(self.api,self.message(update=3,text='@cuntrol_bot Und jetzt?'))
+            self.runtime.worker_once(self.api)
+            self.assertEqual('todo',self.transport.issues[ISSUE]['status'])
+            self.assertEqual(1,len(self.transport.issues))

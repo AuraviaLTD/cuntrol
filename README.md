@@ -74,11 +74,60 @@ remote system writer.
 }
 ```
 
-Only explicit task IDs can receive replies. A reply steers existing work. When
+Only explicit task IDs can receive replies. Each snapshot reports the configured
+reply route per card; missing routes are visible before selecting an answer and
+disable its send controls. This check does not probe Desktop connectivity:
+authorized owners can still receive durable queued input while disconnected.
+Native Paperclip delivery is independent of Desktop configuration.
+A reply steers existing work. When
 the owner explicitly reports that its active turn ended before submission, the
 adapter starts a turn in that same task with its existing settings. Temporary
 pre-dispatch connection failures enter a durable queue. Every ambiguous send stays unknown:
 inspect the task before resending. Receiving a reply never marks work completed.
+For native Paperclip questions, a source revision does not create a new question:
+queued, sending, or unknown delivery holds further answers for that interaction
+until its delivery is reconciled. Confirmed non-delivery permits a retry.
+
+## Orchestration across platforms
+
+One exhausted subscription should not stop the whole portfolio. The optional
+orchestrator routes work packages across **lanes**: the existing Codex Desktop
+owner and opencode profiles that each carry their own provider credentials.
+Configure them under `orchestrator.lanes`; see
+[the orchestrator notes](docs/orchestrator.md) for the full contract.
+
+The router is ordinary code inside the existing watch cycle. Choosing a lane,
+noticing a limit and keeping receipts never invoke a model, so routing still
+works precisely when one platform has run out — the failure that also stops an
+agent-hosted coordinator. It decides only *where* work can run; existing
+strategy and coordination owners still decide *what* is worth doing.
+
+Failover is automatic on observed evidence. A missing reading is `unknown`, not
+`exhausted`, and never migrates work away from a healthy owner. A package binds
+its target through a durable lease, so one checkout keeps exactly one writer
+across platforms. An unconfirmed send is never repeated or reassigned: it waits
+for you to say whether the earlier attempt started work. A package finishes only
+on evidence tied to its own dispatch — the exact Codex turn, or the answer to
+the exact opencode message.
+
+Lanes use what is already running. Cuntrol finds this owner's own opencode
+servers through their processes and listening loopback sockets, asks each one
+what it serves, and adopts a matching instance instead of starting a second
+server against the same profile database. An adopted instance is never stopped
+by Cuntrol, and an instance protected by the owner's own password is reported as
+locked rather than used. Every package names its target directory explicitly, so
+an adopted server started elsewhere still works in the right tree.
+
+The **Orchestrator** tab groups the same state two ways: by project — project,
+then the target that holds one writer, then its packages and their lanes — or by
+lane, with planned handovers drawn between them.
+
+Each opencode lane is embedded in the cockpit. Cuntrol starts the lane server on
+loopback with a generated password and serves it through an authenticated origin
+of its own, so the lane password never reaches the browser and opencode needs no
+open port. That origin is a sibling port, because opencode's interface resolves
+its router, `/api` calls and assets from the origin root and renders nothing
+under a path prefix. Add one Tailscale mapping per lane to use it on a phone.
 
 ## Privacy and release boundaries
 
@@ -144,6 +193,14 @@ existing key from `<state-directory>/access-token`. It is a Cuntrol
 key, not an OpenAI API key; never put it in source control or a chat. The authenticated
 session persists on that browser. Enable Tailscale DNS on the client if the hostname
 does not resolve; preserve intentional custom DNS settings on managed hosts.
+
+Optional `pairing_origin` sets the exact HTTPS origin used in device links when
+a private custom-domain proxy sits in front of Cuntrol (for example
+`https://cuntrol.example`, without a path or trailing slash). The proxy must
+validate browser Origin before forwarding Host/Origin as `remote_origin`, as
+device tickets remain bound to that upstream host. This setting does not add
+trusted hosts, change authentication, or expose Cuntrol publicly. Without it,
+links continue to use `remote_origin`.
 
 Authenticated snapshots renew the existing HttpOnly cookie for another 30 days,
 so regularly used devices stay signed in. Service restarts and signing in on a
@@ -418,6 +475,47 @@ existing steps, and scrolling or pinching preserves the camera across updates.
 
 ## Automatic updates and Codex task lifecycle
 
+Optional `paperclip_autonomy.health_path` reads the existing recovery controller's
+private `health.json`. Failed cycles and missing/unreadable status warn in the
+workspace; a stopped timer warns after 35 minutes (two missed 15-minute cycles
+plus execution/jitter allowance). `stale_seconds` may be 1200–86400.
+Successful cycles stay quiet. This reports the controller, not completion of
+agent tasks; running tasks are not restarted. Only fixed messages are exposed,
+never internal errors or wake receipts. The normal browser refresh updates this
+warning without needing any card revision or extra polling loop.
+
+Optional `gmail_intake.health_path` points to the existing intake service's
+private `health.json`. The authenticated snapshot exposes only counts and a
+fixed status message: queued mail, batches handed to triage, or dispatch needing
+review. A handoff never counts as completed triage. Missing, malformed, symlinked,
+oversized or older-than-two-minute health files show a warning; provider errors,
+message IDs, receipts, mailbox metadata and the file path are never returned.
+The browser's existing 15-second read refreshes this line even when no card
+revision changes. This monitor is read-only and starts no service, AI run,
+message, retry, or decision. It measures intake reporting, not Gmail account
+connectivity or correctness of the triage results.
+
+Optional `paperclip_projection.health_path` reads the existing Paperclip
+collector's private health file. A failed, unreadable, malformed or older-than-
+two-minute heartbeat marks only private `paperclip-` cards stale, hides their
+answer controls and excludes them from queued dispatch. Other cards in the same
+private source remain usable. The last snapshot stays visible without claiming
+current Paperclip execution. Recovery restores controls through the existing
+watcher; no new timer, agent run or automatic replay is introduced.
+
+Private source cards with `paperclip_issue_id` show the linked native task
+from the same private snapshot, with a direct in-app link. Running, idle,
+terminal, unknown and stale execution are distinguished. A terminal task does
+not complete its source card; its original outcome still needs reconciliation.
+Missing or differently scoped targets disclose no task details. This display
+does not submit work, change owner requirements or retry a task.
+
+When the intake supplies `oldest_active_at`, a batch without a confirmed
+checkpoint completion for one hour also warns, even if reporting is fresh.
+Optional `gmail_intake.stall_seconds` adjusts this interval (300–86400 seconds).
+This is elapsed handoff time, not proof that the worker stopped; no automatic
+retry or owner decision is created. Older intake versions remain compatible.
+
 Source changes are checked each second and published through an immediate SSE
 notification. The snapshot and event share an `instance_id` and integer `version`,
 so a server restart cannot reuse a browser's last revision. External changes to
@@ -445,3 +543,106 @@ reload automatically when no dialog, editor or send is active, preserving scope,
 filters, scroll and graph camera. Drafts remain in the browser session. A browser
 still running a version from before this mechanism needs one initial reload to
 install it; subsequent interface updates need no manual refresh.
+
+### Enchant Telegram repository identity
+
+The governed Telegram broker sends new PR and app-candidate requests to the
+canonical repository `AuraviaLTD/enchant.art` (GitHub repository ID `1244007284`).
+Read-only verification on 2026-09-25 confirmed that the former
+`AuraviaLTD/wallspell.io` API route resolves to that same repository ID.
+New owner receipts use the canonical URL. Existing owner-authored receipts may
+still name the exact historical URL; PR and workflow-run evidence accepts only
+these two exact repository paths on `https://github.com`, with no other owners,
+repositories, query strings or fragments. All existing source-SHA, owner-identity,
+policy and release checks continue to apply.
+
+
+### Enchant Telegram project conversation
+
+The Enchant SaaS profile accepts normal-language messages via `@cuntrol_bot`,
+`/ask@cuntrol_bot`, and direct replies. The registered members share one private
+Paperclip project conversation per policy revision; Enchant_Owner performs the
+work with existing project tools and secret discovery. No separate local model
+runs to orchestrate that handoff. Enchant deployments, app builds and existing
+store workflows are within the delegated project scope, subject to actual
+repository/release checks. Other projects and shared infrastructure are outside it.
+
+Photos/screenshots, PDF/text, video and audio up to 20 MB can be attached with an
+addressed caption or as a reply. Owner-authored structured progress, questions,
+answers and prepared output files return to the same chat through a deduplicated
+outbox. Raw tool logs and internal comments are not forwarded. Only explicitly
+addressed messages and submitted project artifacts persist in the owner workspace;
+local delivery text is cleared after sending. See `docs/architecture.md`.
+
+The verified Enchant group can request the live project ticket list with
+`@cuntrol_bot Welche Tickets sind offen?` or `/status@cuntrol_bot`. This read uses
+no model; detailed questions go to the existing owner with the live project
+context. Owner-enabled completion subscriptions run inside the existing worker,
+once per minute, and only cover completions after activation. Each completion
+is deduplicated by group revision, issue and completion timestamp. There is no
+historical replay or separate summarization model. Telegram conversation tasks
+already have their final reply and are excluded from the project digest.
+Prepared `enchant_task_summary` receipts provide result, verification and remaining
+work. Only the project owner or the ticket assignee can supply them. Without a
+valid receipt after three minutes, the bot reports only the confirmed ticket
+status and link, explicitly stating that the outcome summary is missing.
+
+### FanClave Telegram to Codex Desktop
+
+The `fanclave_codex_thread` profile connects one provider-verified private
+FanClave group to one existing local Codex Desktop task. Set
+`telegram.codex_thread_bridge` to its exact `group_id`, `thread_id`, local IPC
+`socket`, and matching `rollout_path` in the private Cuntrol configuration.
+Both registered numeric Telegram member IDs can send an addressed message or
+reply directly to the bot. No Paperclip agent, new Codex task, or separate model
+is started. The Desktop owner handles the work under its existing task settings.
+With Telegram group privacy enabled and the bot as an ordinary member, a plain
+message containing `@cuntrol_bot` is not delivered to the bot. Use a direct
+reply, `/ask@cuntrol_bot`, or the inline result until the bot can read group
+messages. Do not claim that a visible mention was received without an update.
+Telegram Desktop treats `@cuntrol_bot` at the start as an inline query. The bot
+now returns an **An FanClave-Codex senden** result which must be selected to
+post the message; replying directly to a bot message is simpler. Inline posts
+are accepted only from verified members in the pinned FanClave group.
+
+The worker records the confirmed Codex turn ID once. It reads only new events
+from that task's local rollout and sends a final answer to the group only when
+the answer begins with the request-specific reply marker. Unknown delivery is
+never retried automatically, and a response from an unrelated turn is never
+forwarded. Attachments use the existing size/type validation and are passed as
+local paths to the same task. A yellow host capacity status does not delay
+forwarding to this existing Desktop task; red or unknown status does. Messages
+sent during an active Codex turn are steered into it. When Codex confirms the
+same turn for a newer message, its final group reply is associated with that
+newer message, while the earlier request remains in the task context.
+
+Telegram's automatic delivery, waiting, failure, help, and ticket-status
+messages are in English. `cuntrol-telegram-stream.service` forwards new visible
+assistant progress and final messages from the bound Codex task directly to the
+verified group. It starts at the current rollout tail, never replays old history,
+and does not forward tool output, reasoning, or user messages. The job worker
+still sends replies to Telegram-origin requests; those marked final answers are
+excluded from the stream so they do not appear twice. The stream retains at
+most 100 provider-confirmed bot messages in its own and the worker's outbox by
+deleting older bot messages where Telegram still permits deletion (under 48
+hours). Human messages are never deleted by this cleanup.
+For each Telegram-origin request, the bot now uses one delivery notice:
+"Delivering" is edited to "Delivered" after the existing Codex task accepts
+the request, and the first matching Codex reply edits that same message again.
+Later replies are new messages. Visible `**bold**` and `__bold__` spans render
+as Telegram bold entities; final answers are bold throughout. An ambiguous
+Telegram edit is held rather than resent as a potentially duplicate message.
+
+`cuntrol-telegram-backlog.service` reposts the team-visible FanClave backlog
+when card content changes. It shows task state and explicitly labels deployment
+checkboxes unverified until task-level deployment readback exists. Done/failed
+items disappear from this list after 48 hours from their last card update.
+Active blockers and decisions have separate notices; decision buttons use the
+card's existing revision-checked Cuntrol reply route. Only one message is
+pinned, in priority order: decision, blocker, backlog. Pinning disables Telegram
+notifications; the receiver removes Telegram's resulting service notice for a
+verified bot-owned navigation pin. The old
+five-minute summarization timer and three-panel service stay disabled. The
+group binding must point to the current supergroup ID after a migration.
+
+Fristen unterstützen `due_at` für einen Zeitpunkt mit Zeitzone und `due_on` für ein reines Kalenderdatum. Datumsfristen zeigen ausdrücklich die fehlende Uhrzeit und gelten erst am folgenden lokalen Kalendertag als überschritten. Das alte Feld `due` wird bei gültigem Datum beziehungsweise Zeitpunkt nur übernommen, wenn kein kanonisches Fristfeld vorhanden ist; ungültiger alter Freitext bleibt ohne Fristwirkung. Die Anzeige übernimmt die gemeldete Frist, bestätigt aber weder ihre fortdauernde Gültigkeit noch die Erledigung.

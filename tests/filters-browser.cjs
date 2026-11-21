@@ -36,6 +36,7 @@ let browser;
     card('t:needs', 'TEAM NEEDS', {status: 'BLOCKER', needs_owner: true}),
     card('t:answered', 'TEAM ANSWERED NORMAL', {status: 'BLOCKER', needs_owner: true, replies: answer('answer-normal')}),
     card('t:due', 'TEAM DUE ANSWERED', {project: 'Beta', urgency: 'critical', due_at: new Date(now.getTime()-86400000).toISOString(), replies: answer('answer-critical')}),
+    card('t:internal-blocker', 'TEAM INTERNAL BLOCKER', {project: 'Beta', status: 'BLOCKER'}),
     card('t:working', 'TEAM WORKING', {status: 'In Progress'}),
     card('t:working-news', 'TEAM WORKING NEWS', {project: 'Beta', status: 'In Progress', unread: true}),
     card('t:waiting', 'TEAM WAITING', {status: 'Waiting'}),
@@ -53,7 +54,7 @@ let browser;
   ].map(c => ({...c, project: 'Personal', visibility: 'private'}));
   // A shared decision deduplicates within its visibility, never across private/team.
   team[0].attention_group = privateCards[0].attention_group = 'shared-synthetic-decision';
-  Object.assign(team[9], {needs_owner: true, attention_group: 'shared-synthetic-decision'});
+  Object.assign(team.find(c => c.id === 't:quiet'), {needs_owner: true, attention_group: 'shared-synthetic-decision'});
   const archived = [card('a:team', 'ARCHIVED TEAM', {archived: true, archived_at: now.getTime()/1000, status: 'BLOCKER', needs_owner: true, unread: true, urgency: 'critical', due_at: now.toISOString()}),
     card('a:private', 'ARCHIVED PRIVATE', {archived: true, archived_at: now.getTime()/1000, visibility: 'private', project: 'Personal archive', status: 'In Progress', unread: true})];
   const fixture = {cards: [...team, ...privateCards, ...archived], version: 940001, local_action: null, source_error: null,
@@ -63,19 +64,21 @@ let browser;
     if (request.method() === 'GET' && endpoint === '/api/snapshot') return route.fulfill({json: fixture});
     if (request.method() === 'GET' && endpoint === '/api/machines') return route.fulfill({json: {enabled: false, interval_seconds: 30, machines: []}});
     if (request.method() === 'GET' && endpoint === '/api/usage') return route.fulfill({json: {enabled: false, accounts: [], errors: []}});
+    if (request.method() === 'GET' && endpoint === '/api/usage/control') return route.fulfill({json: {enabled: false, state: 'disabled'}});
     if (request.method() === 'GET' && endpoint === '/api/events') return route.fulfill({contentType: 'text/event-stream', body: `retry: 60000\n\ndata: ${fixture.version}\n\n`});
     unexpected.push(request.method() + ' ' + endpoint);
     return route.fulfill({status: 409, json: {error: 'Unexpected mutation in isolated filter test'}});
   });
   await page.goto(base + '/?view=inbox');
   await page.locator('#workspace').waitFor({state: 'visible'});
+  await page.locator('[data-scope="team"]').click();
   const chip = value => page.locator(`#metrics button[data-status-filter="${value}"]`);
   const assertFilter = async (value, view='inbox', scope='team') => {
     await page.waitForFunction(value => document.querySelector(`#metrics button[data-status-filter="${value}"]`)?.getAttribute('aria-pressed') === 'true', value);
     assert.equal(await page.locator('#metrics button[aria-pressed="true"]').count(), 1, 'Exactly one status filter must be active');
     const params = new URL(page.url()).searchParams;
     assert.equal(params.get('view'), view, 'Selected view missing from URL');
-    assert.equal(params.get('scope'), scope === 'team' ? null : scope, 'Selected scope missing from URL');
+    assert.equal(params.get('scope'), scope === 'all' ? null : scope, 'Selected scope missing from URL');
     assert.equal(await page.locator(`[data-scope="${scope}"]`).getAttribute('aria-pressed'), 'true', 'Visible scope selection differs from its URL');
     if (value === 'all') assert.ok([null, 'all'].includes(params.get('filter')), 'Cleared filter remains in URL');
     else assert.equal(params.get('filter'), value, 'Selected status filter missing from URL');
@@ -89,7 +92,7 @@ let browser;
       const number = (await chip(filter).innerText()).match(/\d+/);
       assert.equal(number ? Number(number[0]) : null, expected, `${filter} counter is not based on the full scope/search/project subset`);
     }
-    for (const [scope, expected] of [['team', 2], ['private', 1], ['all', 3]]) {
+    for (const [scope, expected] of [['team', 1], ['private', 1], ['all', 2]]) {
       assert.equal(Number(await page.locator(`[data-scope="${scope}"] .scope-count`).innerText()), expected,
         'Scope attention badges must remain independent of status/search/project filters');
     }
@@ -98,10 +101,10 @@ let browser;
     if (['projects', 'answered', 'changes', 'archived'].includes(view) && !await page.locator('#more-nav').evaluate(el => el.open)) await page.locator('#more-nav summary').click();
     await page.locator(`[data-view="${view}"]`).click();
   };
-  const teamCounts = {attention: 2, working: 2, waiting: 2, unread: 4};
-  const teamMatches = {attention: ['t:needs', 't:due'], working: ['t:working', 't:working-news'],
+  const teamCounts = {attention: 1, working: 2, waiting: 2, unread: 4};
+  const teamMatches = {attention: ['t:needs'], working: ['t:working', 't:working-news'],
     waiting: ['t:waiting', 't:waiting-news'], unread: ['t:working-news', 't:waiting-news', 't:done-news', 't:todo-news']};
-  const normalInbox = [...teamMatches.attention, ...teamMatches.unread];
+  const normalInbox = teamMatches.attention;
   assert.equal(await page.locator('.scope-filter-bar .scope-bar').count(), 1, 'Scope switch is not in the combined bar');
   assert.equal(await page.locator('.scope-filter-bar #metrics').count(), 1, 'Status counters are not in the combined bar');
   assert.equal(await page.locator('.scope-filter-bar .toolbar #search').count(), 1, 'Search is not in the shared scope/status row');
@@ -148,7 +151,7 @@ let browser;
   await page.locator('[data-scope="team"]').click(); await assertFilter('waiting'); await assertCards(teamMatches.waiting);
   await assertCounts(teamCounts);
 
-  const combinedCounts = {attention: 3, working: 3, waiting: 3, unread: 5};
+  const combinedCounts = {attention: 2, working: 3, waiting: 3, unread: 5};
   const combinedWorking = [...teamMatches.working, 'p:working'];
   await page.locator('#scope-all').click(); await assertFilter('waiting', 'inbox', 'all');
   await assertCards([...teamMatches.waiting, 'p:waiting']); await assertCounts(combinedCounts);
@@ -160,7 +163,7 @@ let browser;
   await page.goForward(); await assertFilter('working', 'inbox', 'private'); await assertCards(['p:working']);
   await page.locator('#scope-all').click(); await chip('attention').click(); await assertFilter('attention', 'inbox', 'all');
   await assertCards([...teamMatches.attention, 'p:needs']); await assertCounts(combinedCounts);
-  assert.equal(Number(await page.locator('#nav-count').innerText()), 3, 'Combined attention count merged a private decision into a team decision');
+  assert.equal(Number(await page.locator('#nav-count').innerText()), 2, 'Combined attention count merged a private decision into a team decision');
   await chip('working').click(); await page.locator('#search').fill('WORKING');
   await assertCards(combinedWorking); await assertCounts({attention: 0, working: 3, waiting: 0, unread: 1});
   await page.locator('#project-filter').selectOption('Personal');
@@ -172,7 +175,7 @@ let browser;
   assert.deepEqual(await page.locator('.project-row').evaluateAll(rows => rows.map(row => row.dataset.project).sort()), ['Alpha', 'Beta', 'Personal'], 'Combined project list omits a scope or includes archive-only work');
   await navigate('archived'); await assertCards(archived.map(c => c.id));
   assert.equal(await page.locator('#metrics').isVisible(), false, 'Archive status chips should stay hidden in the combined scope');
-  assert.equal(new URL(page.url()).searchParams.get('scope'), 'all');
+  assert.equal(new URL(page.url()).searchParams.get('scope'), null);
   await page.reload(); await page.locator('#workspace').waitFor({state: 'visible'}); await assertCards(archived.map(c => c.id));
   assert.equal(new URL(page.url()).searchParams.get('view'), 'archived', 'Combined archive view was lost on reload');
   await page.locator('[data-scope="team"]').click(); await assertCards(['a:team']);
@@ -236,6 +239,12 @@ let browser;
     await page.setViewportSize({width, height: 900});
     for (const dark of [true, false]) {
       await page.evaluate(dark => document.body.classList.toggle('dark', dark), dark);
+      await page.waitForFunction(() => {
+        const button = document.querySelector('.scope-bar [data-scope="all"][aria-pressed="true"]');
+        if (!button) return false;
+        const style = getComputedStyle(button);
+        return style.backgroundColor !== 'transparent' && style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none';
+      });
       const layout = await page.evaluate(() => {
         const rect = selector => {const r = document.querySelector(selector).getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,bottom:r.bottom};};
         const scope = getComputedStyle(document.querySelector('[data-scope="all"]'));
@@ -243,7 +252,7 @@ let browser;
         return {scope:rect('.scope-bar'),metrics:rect('#metrics'),search:rect('.toolbar .search'),toolbar:rect('.scope-filter-bar .toolbar'),bar:rect('.scope-filter-bar'),scopeBg:scope.backgroundColor,scopeImage:scope.backgroundImage,statusBg:status.backgroundColor,statusImage:status.backgroundImage,overflow:document.documentElement.scrollWidth>innerWidth+1};
       });
       assert.equal(layout.overflow, false, `${width}px ${dark?'dark':'light'} shared controls overflow the page`);
-      assert.ok(layout.scopeBg !== 'transparent' && layout.scopeBg !== 'rgba(0, 0, 0, 0)' || layout.scopeImage !== 'none', 'Selected scope has no visible fill');
+      assert.ok(layout.scopeBg !== 'transparent' && layout.scopeBg !== 'rgba(0, 0, 0, 0)' || layout.scopeImage !== 'none', `Selected scope has no visible fill: ${JSON.stringify(layout)}`);
       assert.ok(layout.scopeBg !== layout.statusBg || layout.scopeImage !== layout.statusImage, 'Scope selection looks identical to the neutral status filter');
       if (width > 375) {
         assert.ok(layout.search.top < layout.scope.bottom && layout.search.bottom > layout.scope.top, `Search wraps below scope at ${width}px`);
@@ -255,8 +264,8 @@ let browser;
     }
   }
   // Completed source choices must never survive as actionable buttons. Passive
-  // inbox updates fade for one day, then leave the inbox while staying in the
-  // complete task views.
+  // updates are separate from the default decision inbox. Under the unread
+  // filter they fade for one day, then leave it while staying in task views.
   await page.setViewportSize({width: 1440, height: 1040});
   fixture.cards.push(
     card('t:passive-aging', 'PASSIVE AGING', {status: 'Done', unread: true, verified_at: new Date(now.getTime()-12*60*60*1000).toISOString()}),
@@ -266,6 +275,8 @@ let browser;
   );
   fixture.version++;
   await page.locator('[data-scope="team"]').click(); await navigate('inbox'); await chip('all').click(); await page.evaluate(() => refresh());
+  assert.equal(await page.locator('[data-card-id="t:passive-aging"]').count(), 0, 'The decision inbox includes passive news');
+  await chip('unread').click();
   const aging = page.locator('[data-card-id="t:passive-aging"]');
   await aging.waitFor();
   const agingOpacity = Number(await aging.evaluate(el => getComputedStyle(el).opacity));
@@ -275,12 +286,16 @@ let browser;
   await page.locator('[data-card-id="t:stale-choices"] .open').click();
   assert.equal(await page.locator('#choices button').count(), 0, 'Closed decision exposes stale choices in its detail view');
   await page.locator('#detail').press('Escape');
+  await chip('all').click();
   const decisionChoices = page.locator('[data-card-id="t:one-sided"] .card-choice');
-  assert.deepEqual(await decisionChoices.evaluateAll(buttons => buttons.map(button => button.dataset.choice)), ['Fortfahren.', 'Noch nicht fortfahren.'], 'One-sided negative decision has no affirmative path');
+  assert.deepEqual(await decisionChoices.evaluateAll(buttons => buttons.map(button => button.dataset.choice)), ['Noch nicht fortfahren.'], 'The overview must only offer published choices');
+  await page.locator('[data-card-id="t:one-sided"] .open').click();
+  assert.deepEqual(await page.locator('#choices button').evaluateAll(buttons => buttons.map(button => button.dataset.choice)), ['Noch nicht fortfahren.'], 'The detail must only offer published choices');
+  await page.locator('#detail').press('Escape');
   await navigate('kanban');
   assert.equal(await page.locator('[data-card-id="t:passive-expired"]').count(), 1, 'Expired passive card disappeared from All tasks');
-  Object.assign(team[3], {next:'Execute the exact next step', waiting_on:'Provider reply for this exact task', goal_primary:true,goal:{id:'goal-running',objective:'Reach the verified customer outcome',status:'active',created_at:now.getTime()/1000-600,updated_at:now.getTime()/1000,work_state:'running',actual_start_at:now.getTime()/1000-300,current_turn:{id:'turn-live',status:'inProgress',started_at:now.getTime()/1000-300},last_result:{text:'Previous verified result',turn_id:'turn-done',completed_at:now.getTime()/1000-400},next_action:'Run the concrete accepted check.'}});
-  Object.assign(team[5], {kind:'Project',status:'In Progress',goal_primary:true,goal:{id:'goal-unstarted',objective:'A newly assigned goal',status:'active',created_at:now.getTime()/1000,updated_at:now.getTime()/1000,work_state:'not_started',actual_start_at:null,current_turn:null,last_result:null,next_action:'Start the first bounded task.'}});
+  Object.assign(team.find(c => c.id === 't:working'), {next:'Execute the exact next step', waiting_on:'Provider reply for this exact task', goal_primary:true,goal:{id:'goal-running',objective:'Reach the verified customer outcome',status:'active',created_at:now.getTime()/1000-600,updated_at:now.getTime()/1000,work_state:'running',actual_start_at:now.getTime()/1000-300,current_turn:{id:'turn-live',status:'inProgress',started_at:now.getTime()/1000-300},last_result:{text:'Previous verified result',turn_id:'turn-done',completed_at:now.getTime()/1000-400},next_action:'Run the concrete accepted check.'}});
+  Object.assign(team.find(c => c.id === 't:waiting'), {kind:'Project',status:'In Progress',goal_primary:true,goal:{id:'goal-unstarted',objective:'A newly assigned goal',status:'active',created_at:now.getTime()/1000,updated_at:now.getTime()/1000,work_state:'not_started',actual_start_at:null,current_turn:null,last_result:null,next_action:'Start the first bounded task.'}});
   fixture.version++; await page.evaluate(() => refresh());
   assert.equal(await page.locator('[data-card-id="t:waiting"].working').count(), 0, 'A newly activated project goal inherited a false working animation');
   assert.ok((await page.locator('[data-card-id="t:waiting"] .badge').innerText()).includes('Start noch nicht belegt'));

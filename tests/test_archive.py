@@ -108,6 +108,7 @@ class ArchiveHTTPTests(unittest.TestCase):
         self.file.write_text(json.dumps(card()))
         self.app = App({'sources': [{'path': str(source), 'visibility': 'team'}]}, self.root / 'state')
         self.app.desktop = Mock()
+        self.app.desktop.allowed = {'synthetic-owner'}
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.app))
         self.server.daemon_threads = True
         self.origin = f'http://127.0.0.1:{self.server.server_port}'

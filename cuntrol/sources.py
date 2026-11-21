@@ -3,15 +3,16 @@ import json
 import hashlib
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 from .attachments import normalize_attachments
 
 FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waiting_on',
-          'needs_owner', 'thread_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'parent_id', 'choices', 'actions', 'attachments',
-          'urgency', 'due_at', 'source_url', 'details', 'mail_preview', 'mail_from', 'mail_to', 'mail_subject', 'mail_status')
-STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done'}
+          'needs_owner', 'thread_id', 'paperclip_issue_id', 'paperclip_owner_agent_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'parent_id', 'choices', 'actions', 'attachments',
+          'urgency', 'due_at', 'due_on', 'source_url', 'details', 'mail_preview', 'mail_from', 'mail_to', 'mail_subject', 'mail_status',
+          'paperclip_confirmation', 'paperclip_questions', 'paperclip_execution')
+STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done', 'Failed'}
 URGENCIES = {'normal', 'urgent', 'critical'}
 MAIL_STATUSES = {'draft', 'approved', 'sending', 'sent', 'failed', 'unknown'}
 DUE_PATTERN = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$')
@@ -37,6 +38,18 @@ def normalize_plain_text(value, field, limit, multiline=False):
     allowed = '\n\t' if multiline else ''
     if not 0 < len(value) <= limit or any(ord(char) < 32 and char not in allowed for char in value):
         raise RecordFieldError(f'Das Feld {field} muss zwischen 1 und {limit:,} Zeichen lang sein.'.replace(',', '.'))
+    return value
+
+
+def normalize_due_on(value):
+    try:
+        if not isinstance(value, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', value):
+            raise ValueError()
+        day = date.fromisoformat(value)
+        if not 1970 <= day.year < 2100:
+            raise ValueError()
+    except ValueError as exc:
+        raise RecordFieldError('Die Frist due_on muss ein gültiges Datum zwischen 1970 und 2100 sein.') from exc
     return value
 
 
@@ -77,6 +90,20 @@ def read_records(config, attachments=None):
             if 'urgency' in card and (not isinstance(card['urgency'], str) or card['urgency'] not in URGENCIES):
                 raise RecordFieldError('Die Dringlichkeit urgency muss normal, urgent oder critical sein.')
             # Omitted urgency stays absent in storage, preserving existing revisions/read state.
+            # Read bounded legacy dates without inventing a time or overriding canonical fields.
+            if card.get('due_at') is None and card.get('due_on') is None and raw.get('due') is not None:
+                legacy = raw['due']
+                try:
+                    if isinstance(legacy, str) and len(legacy) == 10:
+                        card['due_on'] = normalize_due_on(legacy)
+                    else:
+                        card['due_at'] = normalize_due_at(legacy)
+                except RecordFieldError:
+                    pass  # Previously ignored legacy text is not an authoritative deadline.
+            if card.get('due_on') is not None:
+                card['due_on'] = normalize_due_on(card['due_on'])
+            else:
+                card.pop('due_on', None)
             if card.get('due_at') is not None:
                 card['due_at'] = normalize_due_at(card['due_at'])
             else:
@@ -91,6 +118,40 @@ def read_records(config, attachments=None):
                 # Existing object-shaped technical evidence remains private and
                 # intentionally does not become arbitrary UI JSON.
                 card.pop('details', None)
+            if 'paperclip_execution' in card:
+                if card.get('visibility') != 'private' or not card.get('id', '').startswith('paperclip-issue-') or card['paperclip_execution'] not in ('running', 'queued', 'idle', 'unknown'):
+                    raise RecordFieldError('Der Paperclip-Ausführungsstatus ist ungültig.')
+            if 'paperclip_confirmation' in card or 'paperclip_questions' in card:
+                if visibility != 'private' or not card['id'].startswith('paperclip-attention-issue_thread_interaction-'):
+                    raise RecordFieldError('Paperclip-Antwortfelder sind nur auf privaten Entscheidungskarten erlaubt.')
+                confirmation = card.get('paperclip_confirmation')
+                questions = card.get('paperclip_questions')
+                if confirmation is not None:
+                    if not isinstance(confirmation, dict) or questions is not None:
+                        raise RecordFieldError('Die Paperclip-Bestätigung ist ungültig.')
+                    card['paperclip_confirmation'] = {key: normalize_plain_text(confirmation.get(key), key, 4000 if key == 'prompt' else 500, True)
+                        for key in ('prompt', 'accept', 'reject')}
+                    card['paperclip_confirmation']['reject_requires_reason'] = confirmation.get('reject_requires_reason') is True
+                if questions is not None:
+                    if not isinstance(questions, list) or not 0 < len(questions) <= 8:
+                        raise RecordFieldError('Die Paperclip-Fragen sind ungültig.')
+                    clean = []
+                    for question in questions:
+                        if not isinstance(question, dict) or not isinstance(question.get('options'), list) or len(question['options']) > 8:
+                            raise RecordFieldError('Eine Paperclip-Frage ist ungültig.')
+                        options = []
+                        for option in question['options']:
+                            if not isinstance(option, dict):
+                                raise RecordFieldError('Eine Paperclip-Option ist ungültig.')
+                            options.append({'label': normalize_plain_text(option.get('label'), 'label', 300),
+                                            'free_text': option.get('free_text') is True})
+                        clean.append({'prompt': normalize_plain_text(question.get('prompt'), 'prompt', 2000, True),
+                                      'required': question.get('required') is True,
+                                      'help_text': normalize_plain_text(question['help_text'], 'help_text', 1200, True) if question.get('help_text') else '',
+                                      'allow_other': question.get('allow_other') is True,
+                                      'selection_mode': question.get('selection_mode') if question.get('selection_mode') in ('single', 'multiple') else 'single',
+                                      'options': options})
+                    card['paperclip_questions'] = clean
             if card.get('mail_preview') is not None:
                 if card.get('kind') != 'Mail':
                     raise RecordFieldError('Die Mailvorschau mail_preview ist nur für Karten vom Typ Mail erlaubt.')
@@ -131,11 +192,17 @@ def read_records(config, attachments=None):
             card['project'] = config.get('project_names', {}).get(card.get('project'), card.get('project'))
             card['source'] = source.get('name', 'Checkpoints')
             card['host_id'] = config.get('host_id', 'local')
-            try:
-                uuid.UUID(card.get('thread_id', ''))
-            except (ValueError, TypeError, AttributeError):
-                if config.get('intake_thread'):
-                    card['thread_id'] = config['intake_thread']
+            if card['id'].startswith('paperclip-') or card.get('paperclip_issue_id'):
+                # Paperclip-owned follow-up work must never route replies to
+                # the retired Codex intake, even when a historical thread is
+                # still present in the source record.
+                card.pop('thread_id', None)
+            else:
+                try:
+                    uuid.UUID(card.get('thread_id', ''))
+                except (ValueError, TypeError, AttributeError):
+                    if config.get('intake_thread'):
+                        card['thread_id'] = config['intake_thread']
             if not isinstance(card.get('choices', []), list):
                 card['choices'] = []
             card['choices'] = [c for c in card.get('choices', []) if isinstance(c, str) and 0 < len(c) <= 160][:8]

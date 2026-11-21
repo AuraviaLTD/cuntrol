@@ -86,11 +86,19 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(1,len(adapter.calls))
 
     def test_verified_idle_starts_and_active_steers(self):
-        for state,method in [('idle','thread-follower-start-turn'),('active','thread-follower-steer-turn')]:
+        for state,method in [('idle','thread-follower-start-turn'),('active','thread-follower-steer-turn'),
+                             ('systemError','thread-follower-start-turn')]:
             with self.subTest(state=state):
                 adapter=FakeDesktop([{'resultType':'success','result':{'result':{'turnId':'accepted-turn'}}}],state)
                 self.assertIn('accepted-turn',adapter.send('a','hello','stable-id'))
                 self.assertEqual([method],[c[0] for c in adapter.calls])
+
+    def test_long_thread_can_try_steer_without_large_snapshot(self):
+        adapter=FakeDesktop([{'resultType':'error','error':'Cannot steer conversation a without an active turn id'},
+            {'resultType':'success','result':{'result':{'turnId':'accepted'}}}],state='idle')
+        self.assertIn('accepted',adapter.send('a','hello','stable-id',prefer_steer=True))
+        self.assertEqual(['thread-follower-steer-turn','thread-follower-start-turn'],
+                         [call[0] for call in adapter.calls])
 
     def test_real_wire_snapshot_routes_idle_without_steering_stale_history(self):
         adapter=Desktop('unused',['a']);wire=Wire([snapshot()])
@@ -102,6 +110,30 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual([True,False],[e['params']['following'] for e in wire.sent])
         self.assertTrue(all(e['targetClientIds']==['owner'] for e in wire.sent))
         self.assertEqual(18,wire.timeout)
+
+    def test_owner_system_error_starts_new_input_once_without_replaying_failed_turn(self):
+        adapter=Desktop('unused',['a']);wire=Wire([snapshot('systemError')])
+        with patch.object(adapter,'connect',return_value=wire),patch.object(adapter,'discover',return_value=('client','owner')), \
+                patch.object(adapter,'request',return_value={'resultType':'success','result':{'result':{'turnId':'new-turn'}}}) as request:
+            self.assertIn('new-turn',adapter.send('a','hello','stable-id'))
+        request.assert_called_once()
+        self.assertEqual('thread-follower-start-turn',request.call_args.args[1])
+        params=request.call_args.args[2]['turnStart']
+        self.assertEqual('stable-id',params['request']['clientUserMessageId'])
+        self.assertEqual('hello',params['request']['input'][0]['text'])
+        self.assertEqual({'inheritThreadSettings':True},params['context'])
+        self.assertEqual([True,False],[event['params']['following'] for event in wire.sent])
+
+    def test_failed_start_after_system_error_is_ambiguous_and_never_retried(self):
+        adapter=Desktop('unused',['a']);wire=Wire([snapshot('systemError')])
+        with patch.object(adapter,'connect',return_value=wire),patch.object(adapter,'discover',return_value=('client','owner')), \
+                patch.object(adapter,'request',return_value={'resultType':'error','error':'backend unavailable'}) as request:
+            with self.assertRaises(DeliveryError) as error:
+                adapter.send('a','hello','stable-id')
+        self.assertTrue(error.exception.ambiguous)
+        self.assertFalse(error.exception.retryable)
+        request.assert_called_once()
+        self.assertEqual('thread-follower-start-turn',request.call_args.args[1])
 
     def test_snapshot_ignores_other_owners_threads_hosts_versions_and_patches(self):
         wrong=[]
@@ -214,6 +246,30 @@ class DesktopTests(unittest.TestCase):
         with patch.object(adapter,'request',side_effect=[{'result':{'clientId':'client'}},{'resultType':'error','error':'timeout'}]),patch.object(adapter,'open_thread') as opened:
             with self.assertRaises(DeliveryError):adapter.discover('a',None)
             opened.assert_not_called()
+
+    def test_headless_worker_opens_task_in_user_desktop_session(self):
+        thread = '01a0de83-3809-79e1-8d27-1f9029f77275'
+        adapter = Desktop('unused', [thread], open_unloaded=True)
+        with patch.dict('os.environ', {}, clear=True), patch('cuntrol.desktop.subprocess.run') as run, \
+                patch('cuntrol.desktop.Path.stat'):
+            adapter.open_thread(thread)
+        command = run.call_args.args[0]
+        self.assertEqual(['systemd-run', '--user'], command[:2])
+        self.assertEqual(['xdg-open', 'codex://threads/' + thread + '?hostId=local'], command[-2:])
+
+    def test_repeated_loads_are_throttled_but_new_desktop_socket_can_open(self):
+        from types import SimpleNamespace
+        thread = '01a0de83-3809-79e1-8d27-1f9029f77275'
+        adapter = Desktop('unused', [thread], open_unloaded=True)
+        first = SimpleNamespace(st_ino=1, st_mtime_ns=100)
+        restarted = SimpleNamespace(st_ino=2, st_mtime_ns=200)
+        with patch('cuntrol.desktop.Path.stat', side_effect=[first, first, restarted]), \
+                patch('cuntrol.desktop.time.monotonic', side_effect=[10, 11, 12]), \
+                patch('cuntrol.desktop.subprocess.run') as run:
+            adapter.open_thread(thread)
+            adapter.open_thread(thread)
+            adapter.open_thread(thread)
+        self.assertEqual(2, run.call_count)
 
     def test_uncertain_error_never_starts_another_turn(self):
         for state in ('active','idle'):

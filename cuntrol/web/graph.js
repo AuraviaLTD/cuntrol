@@ -5,6 +5,12 @@ let restoringDialogFocus=false;
 // snapshots: source revisions, receipts, owners and visibility remain untouched.
 const projectName=value=>String(value??'').normalize('NFKC').trim().replace(/\s+/g,' ');
 const projectKey=value=>projectName(value).toLowerCase();
+function graphVisibleCard(card){
+ // Paperclip's human attention records are authoritative; an agent blocker or
+ // an unanswered task is not by itself a question for a person.
+ const paperclip=card.id?.startsWith('paperclip-')||card.paperclip_issue_id;
+ return !paperclip||(card.needs_owner===true&&card.status!=='Done');
+}
 function canonicalProjectCards(cards){
  const publicCards=cards.filter(c=>c.visibility!=='private'),publicKeys=new Set(publicCards.map(c=>projectKey(c.project)));
  function aliasesFor(masters,knownMasters){
@@ -173,7 +179,7 @@ function mountGraph(container,cards,onOpen,onProject,cameraKey='default'){
   lines.forEach((line,i)=>{const span=element('tspan',{x:labelX,dy:i?14:0},text);span.textContent=line;});
   const textBox=text.getBBox();
   const labelHit=element('rect',{x:textBox.x-4,y:textBox.y-3,width:textBox.width+8,height:textBox.height+6,rx:4,class:'graph-label-hit'},n.el);n.el.insertBefore(labelHit,text);
-  const status=n.card?(n.card.goal_primary?(uiText(goalWorkKeys[n.card.goal.work_state])||n.card.goal.work_state):({'BLOCKER':'Blockiert','Waiting':'Wartet','In Progress':'In Arbeit','Done':'Erledigt','To-Do':'Als Nächstes'}[n.card.status]||'')):'';
+  const status=n.card?(n.card.goal_primary?(uiText(goalWorkKeys[n.card.goal.work_state])||n.card.goal.work_state):({'BLOCKER':'Blockiert','Waiting':'Wartet','In Progress':'In Arbeit','Done':'Erledigt','Failed':'Fehlgeschlagen','To-Do':'Als Nächstes'}[n.card.status]||'')):'';
   const runtimeText=runtimeLabel(n.card),description=n.label+' · '+symbolLabels[symbol]+(status?' · Projektstand: '+status:'')+(runtimeText?' · '+runtimeText:'')+(n.card&&isDueCritical(n.card)?' · Heute kritisch':n.card?.urgency==='critical'?' · Kritisch':n.card?.urgency==='urgent'?' · Dringend':'');
   const title=element('title',{},n.el);title.textContent=description+(n.card?.waiting_on?' — '+n.card.waiting_on:'');
   n.el.setAttribute('aria-label',description);

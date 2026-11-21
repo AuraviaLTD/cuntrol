@@ -1,0 +1,10 @@
+[Unit]
+Description=Check FanClave Codex progress every five minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+Unit=cuntrol-telegram-status.service
+
+[Install]
+WantedBy=timers.target

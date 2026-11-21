@@ -30,7 +30,7 @@ def action_prompt(event):
             + json.dumps(result, ensure_ascii=False))
 
 
-def deliver_action_results(events, desktop):
+def deliver_action_results(events, desktop, eligible=None):
     def send(event):
         if not events.claim(event['event_id'], event['thread']):
             return 'skipped'
@@ -50,5 +50,5 @@ def deliver_action_results(events, desktop):
         events.delivered(event['event_id'], event['thread'], state, receipt)
         return state
     with ThreadPoolExecutor(max_workers=4) as pool:
-        states = list(pool.map(send, events.pending()))
+        states = list(pool.map(send, (event for event in events.pending() if eligible is None or eligible(event))))
     return sum(state != 'skipped' for state in states)

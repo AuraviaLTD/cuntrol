@@ -1,0 +1,18 @@
+[Unit]
+Description=Check Enchant Telegram route and recover stopped services
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=90s
+WorkingDirectory=/home/veit/git/cuntrol
+ExecStart=/home/veit/git/cuntrol/.venv/bin/python3 -m cuntrol.telegram_guard --config /home/veit/.config/cuntrol/config.json --state /home/veit/.local/state/cuntrol --records /home/veit/git/portfolio-ops/private/cuntrol/records --capacity /home/veit/.local/state/codex-capacity/status.json
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/veit/.local/state/cuntrol /home/veit/git/portfolio-ops/private/cuntrol/records
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=128M
+TasksMax=16

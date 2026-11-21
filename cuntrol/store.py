@@ -32,7 +32,10 @@ class Store:
               CREATE TABLE IF NOT EXISTS seen(viewer TEXT, card TEXT, revision TEXT, seq INTEGER, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS archived(viewer TEXT, card TEXT, at REAL, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, body TEXT, state TEXT, receipt TEXT, at REAL);
+              CREATE TABLE IF NOT EXISTS reply_requests(id TEXT PRIMARY KEY, body TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS reply_queue(id TEXT PRIMARY KEY, thread TEXT, attempts INTEGER, next_at REAL);
+              CREATE INDEX IF NOT EXISTS changes_card_seq ON changes(card,seq DESC);
+              CREATE INDEX IF NOT EXISTS replies_card_at ON replies(card,at DESC);
             ''')
             # A crash after dispatch is ambiguous. Never resend automatically.
             db.execute("UPDATE replies SET state='unknown',receipt=? WHERE state='sending'", ('Verbindung unterbrochen. Vor erneutem Senden die Aufgabe prüfen.',))
@@ -94,6 +97,13 @@ class Store:
                     changed = True
         return changed
 
+    def runtime_cards(self, viewer='owner'):
+        """Runtime subscriptions need ownership and archives, not reply/history rendering."""
+        with self.db() as db:
+            rows = db.execute('''SELECT c.body,a.at AS archived_at FROM cards c
+                LEFT JOIN archived a ON a.card=c.id AND a.viewer=?''', (viewer,)).fetchall()
+        return [{**json.loads(row['body']), 'archived': row['archived_at'] is not None} for row in rows]
+
     def snapshot(self, viewer='owner'):
         with self.db() as db:
             rows = db.execute('''SELECT c.*,s.revision AS seen_revision,s.seq AS seen_seq,a.at AS archived_at FROM cards c
@@ -107,7 +117,13 @@ class Store:
                 changes = db.execute('SELECT body,at FROM changes WHERE card=? AND seq>? ORDER BY seq DESC LIMIT 8',
                                      (card['id'], row['seen_seq'] or 0)).fetchall()
                 card['changes'] = [dict(summary=json.loads(c['body']).get('outcome', ''), at=c['at']) for c in changes]
-                card['replies'] = [dict(r) for r in db.execute('SELECT id,revision,body,state,receipt,at FROM replies WHERE card=? ORDER BY at DESC LIMIT 5', (card['id'],))]
+                card['replies'] = [dict(r) for r in db.execute('''SELECT r.id,r.revision,r.body,r.state,r.receipt,r.at,q.body AS paperclip_response
+                    FROM replies r LEFT JOIN reply_requests q ON q.id=r.id
+                    WHERE r.card=? ORDER BY r.at DESC LIMIT 5''', (card['id'],))]
+                for reply in card['replies']:
+                    request = reply.pop('paperclip_response')
+                    if request:
+                        reply['paperclip_response'] = json.loads(request)
                 cards.append(card)
             return cards
 
@@ -178,27 +194,42 @@ class Store:
             else:
                 db.execute('DELETE FROM archived WHERE viewer=? AND card=?', (viewer, card_id))
 
-    def begin_reply(self, reply_id, card_id, expected, text):
+    def begin_reply(self, reply_id, card_id, expected, text, request=None):
+        encoded = json.dumps(request, sort_keys=True, ensure_ascii=False, allow_nan=False) if request is not None else None
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            current = db.execute('SELECT revision,body FROM cards WHERE id=?', (card_id,)).fetchone()
+            card = json.loads(current['body']) if current and current['revision'] == expected else {}
+            exclusive = request is not None or (card.get('needs_owner') is True and bool(card.get('choices')))
             existing = db.execute('SELECT * FROM replies WHERE id=?', (reply_id,)).fetchone()
             if existing:
-                if (existing['card'], existing['revision'], existing['body']) != (card_id, expected, text):
+                saved = db.execute('SELECT body FROM reply_requests WHERE id=?', (reply_id,)).fetchone()
+                if ((existing['card'], existing['revision'], existing['body']) != (card_id, expected, text)
+                        or (saved['body'] if saved else None) != encoded):
                     raise ValueError('Diese Antwort-ID wurde schon für einen anderen Inhalt verwendet.')
-                if existing['state'] == 'blocked':
-                    current = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
-                    if not current or current['revision'] != expected:
-                        raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
-                    db.execute("UPDATE replies SET state='sending',receipt='',at=? WHERE id=?", (time.time(), reply_id))
-                    return dict(existing), True
-                return dict(existing), False
-            duplicate = db.execute("SELECT id FROM replies WHERE card=? AND revision=? AND body=? AND state IN ('sending','queued','unknown','delivered')", (card_id, expected, text)).fetchone()
+                if existing['state'] != 'blocked':
+                    return dict(existing), False
+            # The interaction UUID identifies one native question across source
+            # revisions. Updated context must not authorize another dispatch
+            # while its earlier answer may still arrive.
+            if card_id.startswith('paperclip-attention-issue_thread_interaction-'):
+                unresolved = db.execute("""SELECT id FROM replies WHERE card=?
+                    AND state IN ('sending','queued','unknown') LIMIT 1""", (card_id,)).fetchone()
+                if unresolved:
+                    raise ValueError('Für diese Paperclip-Rückfrage ist eine frühere Zustellung noch ungeklärt. Bitte zuerst den aktuellen Stand in Paperclip prüfen.')
+            duplicate = db.execute("""SELECT id FROM replies WHERE card=? AND revision=?
+                AND (? OR body=?) AND state IN ('sending','queued','unknown','delivered')""",
+                (card_id, expected, exclusive, text)).fetchone()
             if duplicate:
                 raise ValueError('Diese Antwort wurde bereits gesendet oder die Zustellung ist noch unklar. Bitte zuerst die Aufgabe prüfen.')
-            card = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
-            if not card or card['revision'] != expected:
+            if not current or current['revision'] != expected:
                 raise ValueError('Die Karte hat sich geändert. Bitte vor dem Antworten neu prüfen.')
+            if existing:
+                db.execute("UPDATE replies SET state='sending',receipt='',at=? WHERE id=?", (time.time(), reply_id))
+                return dict(existing), True
             db.execute('INSERT INTO replies VALUES(?,?,?,?,?,?,?)', (reply_id, card_id, expected, text, 'sending', '', time.time()))
+            if encoded is not None:
+                db.execute('INSERT INTO reply_requests VALUES(?,?)', (reply_id, encoded))
             return None, True
 
     def finish_reply(self, reply_id, state, receipt):
@@ -220,11 +251,14 @@ class Store:
             db.execute("UPDATE replies SET state='queued',receipt=? WHERE id=?",
                        (message + ' Cuntrol stellt die gespeicherte Antwort automatisch zu, sobald die Verbindung wieder verfügbar ist.', reply_id))
 
-    def claim_queued_reply(self):
+    def claim_queued_reply(self, exclude_cards=()):
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
+            excluded = tuple(exclude_cards)
+            available = ' AND r.card NOT IN (' + ','.join('?' for _ in excluded) + ')' if excluded else ''
             row = db.execute("SELECT r.*,q.thread FROM replies r JOIN reply_queue q ON q.id=r.id "
-                             "WHERE r.state='queued' AND q.next_at<=? ORDER BY r.at LIMIT 1", (time.time(),)).fetchone()
+                             "WHERE r.state='queued' AND q.next_at<=?" + available + " ORDER BY r.at LIMIT 1",
+                             (time.time(), *excluded)).fetchone()
             if not row:
                 return None
             current = db.execute('SELECT * FROM cards WHERE id=?', (row['card'],)).fetchone()

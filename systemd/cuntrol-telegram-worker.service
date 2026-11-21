@@ -1,0 +1,33 @@
+[Unit]
+Description=Cuntrol governed Telegram group worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Install as a system unit. Ubuntu's AppArmor user-namespace restriction prevents
+# a user-manager filesystem namespace from starting the nested Codex sandbox.
+# The system manager sets up protection; all worker/model code still runs as veit.
+User=veit
+Group=veit
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+Type=simple
+WorkingDirectory=/home/veit/git/cuntrol
+ExecStart=/home/veit/git/cuntrol/.venv/bin/python3 -m cuntrol.telegram_runtime --config /home/veit/.config/cuntrol/config.json --state /home/veit/.local/state/cuntrol worker
+Restart=on-failure
+RestartSec=15
+RestartPreventExitStatus=78
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/veit/.local/state/cuntrol /home/veit/Developer/CodexWorktrees/enchant-naima-telegram
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+MemoryMax=2G
+TasksMax=256
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

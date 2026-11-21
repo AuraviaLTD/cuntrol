@@ -75,6 +75,17 @@ def host_sample():
                 disk=disk_data)
 
 
+def woodpecker_agent_state(agent, observed_at=None):
+    """Woodpecker omits a status field; heartbeat age is the actual signal."""
+    if not agent:
+        return None
+    last = agent.get('last_contact')
+    age = time.time() - last if isinstance(last, (int, float)) else None
+    return dict(name=agent.get('name'), state=('online' if age is not None and -30 <= age < 120
+                                               else 'offline' if age is not None else 'unknown'),
+                last_contact=last)
+
+
 class DeploymentSnapshot:
     def __init__(self, config, opener=urlopen, clock=time.monotonic):
         self.config = config or {}
@@ -146,6 +157,8 @@ class DeploymentSnapshot:
             try:
                 agents = self._request('/api/agents')
                 agents = agents if isinstance(agents, list) else []
+                agents = [{**agent, 'status': agent.get('status') or woodpecker_agent_state(agent)['state']}
+                          for agent in agents if isinstance(agent, dict)]
             except (HTTPError, URLError, ValueError):
                 agents = []
             mappings = {item.get('repository'): item for item in self.config.get('environments', []) if isinstance(item, dict)}
@@ -161,8 +174,11 @@ class DeploymentSnapshot:
                     candidates = [row for row in rows if row.get('branch') == branch]
                     latest = candidates[0] if candidates else None
                     receipt = self._receipt(env)
+                    agent_name = env.get('agent_name')
+                    observed_agent = next((item for item in agents if item.get('name') == agent_name), None) if agent_name else None
                     deployment = dict(name=env.get('name', branch or 'Unbekannt'), branch=branch, url=env.get('url'),
-                                      agent=systemd_state(env.get('agent')), rollback=dict(available=False,
+                                      agent=woodpecker_agent_state(observed_agent) if agent_name else systemd_state(env.get('agent')),
+                                      rollback=dict(available=False,
                                       reason='Kein schema-kompatibler Rollback-Runner ist eingerichtet.'))
                     if latest:
                         deployment['pipeline'] = dict(number=latest.get('number'), status=latest.get('status'), commit=latest.get('commit'),
@@ -185,7 +201,7 @@ class DeploymentSnapshot:
                                      link=self._pipeline_link(repo_id, row.get('number')), github=self._github_link(repo,row.get('commit')))
                                      for row in rows[:5]]))
             result = dict(enabled=True, state='ok', observed_at=now_iso(), projects=projects, queue=queue,
-                          build_host=host_sample(), agents=agents, error=None)
+                          build_host={**host_sample(), 'source': 'cuntrol_host'}, agents=agents, error=None)
         except (HTTPError, URLError, OSError, ValueError, json.JSONDecodeError) as exc:
             result = dict(enabled=True, state='unavailable', observed_at=now_iso(), projects=[], queue=[],
                           build_host=host_sample(), agents=[], error='Woodpecker ist gerade nicht erreichbar.')

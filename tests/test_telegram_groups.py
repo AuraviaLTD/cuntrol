@@ -54,6 +54,19 @@ class TelegramGroupStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'inzwischen geändert'):
             self.store.save(changed, 1)
 
+    def test_only_unbound_draft_can_be_deleted(self):
+        saved = self.store.save(policy())
+        with self.assertRaisesRegex(ValueError, 'inzwischen geändert'):
+            self.store.delete_draft(saved['id'], 0)
+        self.store.delete_draft(saved['id'], saved['revision'])
+        self.assertEqual([], self.store.snapshot())
+        self.assertEqual(saved['id'], self.store.deleted_drafts()[0]['id'])
+        with self.assertRaisesRegex(ValueError, 'inzwischen geändert'):
+            self.store.delete_draft(saved['id'], saved['revision'])
+        restored = self.store.restore_draft(saved['id'])
+        self.assertEqual(saved['id'], restored['id'])
+        self.assertEqual([], self.store.deleted_drafts())
+
     def test_wildcards_and_implicit_boolean_values_are_rejected(self):
         with self.assertRaisesRegex(ValueError, r'\* ist nicht erlaubt'):
             self.store.save(policy(project_allowlist=['*']))
@@ -66,10 +79,10 @@ class TelegramGroupStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unbekannte Felder'):
             self.store.save(policy(capabilities={'arbitrary_command': True}))
         bad_members = [{'name': 'Max', 'role': 'member', 'telegram_username': '@x', 'telegram_user_id': 'abc'}]
-        with self.assertRaisesRegex(ValueError, 'Telegram-Benutzernamen'):
+        with self.assertRaisesRegex(ValueError, 'Telegram-Benutzername'):
             self.store.save(policy(members=bad_members))
         without_owner = [{'name': 'Max', 'role': 'member', 'telegram_username': '', 'telegram_user_id': ''}]
-        with self.assertRaisesRegex(ValueError, 'genau eine verantwortliche Person'):
+        with self.assertRaisesRegex(ValueError, 'mindestens eine verantwortliche Person'):
             self.store.save(policy(members=without_owner))
 
 

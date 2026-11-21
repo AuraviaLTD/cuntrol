@@ -6,12 +6,13 @@ from pathlib import Path
 
 
 class PackageTests(unittest.TestCase):
-    def test_distribution_exposes_only_the_canonical_package_and_command(self):
+    def test_distribution_exposes_the_canonical_package_and_explicit_commands(self):
         root = Path(__file__).resolve().parents[1]
         config = tomllib.loads((root / 'pyproject.toml').read_text())
         self.assertEqual('cuntrol', config['project']['name'])
         self.assertEqual(['cuntrol'], config['tool']['setuptools']['packages'])
-        self.assertEqual({'cuntrol': 'cuntrol.server:main'}, config['project']['scripts'])
+        self.assertEqual({'cuntrol': 'cuntrol.server:main',
+                          'coding-gpu': 'cuntrol.coding_gpu:main'}, config['project']['scripts'])
         self.assertEqual({'cuntrol'}, set(config['tool']['setuptools']['package-data']))
 
     def test_module_entry_points_start(self):
