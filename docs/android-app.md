@@ -11,11 +11,21 @@ readable and answerable without a connection. It lives in `android/`.
   are limited to about 2 MB). Every answer, archive, hide and
   "Auf srv0 öffnen" goes into the outbox first and leaves once there is a network,
   whether the app is open or not (WorkManager).
-- **Notifications:** one per new owner question. A tap opens exactly that card. The
-  only action is "Öffnen": nothing can be decided from the shade or lock screen,
-  and the lock screen shows no content. Answered elsewhere, the notification goes.
-- **Storage:** cache, outbox, session and tunnel credentials are encrypted with
-  AES-256-GCM under a key in the Android Keystore. No cloud backup, no analytics.
+- **Notifications:** one conversation per new owner question with the question, every
+  option (★ marks the recommended one) and up to eight card pictures. Answer from the
+  shade: up to three options as buttons, more as quick-reply chips, a written answer
+  where the card takes one (a bare number in the reply field picks that option). An
+  option first turns the notification into "Senden?" with Senden / Zurück; written
+  text goes out directly. Sending needs an unlocked phone; the lock screen shows no
+  content. The answer goes through the outbox (exactly once) and only while the card
+  still has the state the notification showed; otherwise nothing is sent and the
+  notification says why. Claude questions offer "Auf srv0 öffnen". Each question is a
+  conversation with a shortcut and can float as a bubble showing the card. Answered
+  elsewhere, the notification goes; if an answer from the phone fails or conflicts,
+  the question rings again and the "Ausgang: Probleme" channel alerts.
+- **Storage:** cache, outbox, session, tunnel credentials and card pictures are
+  encrypted with AES-256-GCM under a key in the Android Keystore. The shade reads a
+  picture through a non-exported provider that decrypts it per read. No cloud backup, no analytics.
   Dependencies: AndroidX, Compose, OkHttp, and Firebase Messaging (Google Play
   services) for push; see "Push" for what Google sees.
 - **German UI** in Cuntrol's palette: light, and "Violett" in dark mode.

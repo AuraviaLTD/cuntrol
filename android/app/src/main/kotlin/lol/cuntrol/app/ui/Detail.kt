@@ -1,5 +1,7 @@
 package lol.cuntrol.app.ui
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -19,15 +21,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import lol.cuntrol.app.Images
 import lol.cuntrol.app.Repo
 import lol.cuntrol.core.Attention
 import lol.cuntrol.core.CockpitCard
@@ -41,6 +50,24 @@ import lol.cuntrol.core.objects
 import lol.cuntrol.core.str
 import lol.cuntrol.core.strings
 import lol.cuntrol.core.text
+
+/** A card picture: from the phone if it is there, otherwise fetched once (and kept encrypted). */
+@Composable
+private fun CardImage(url: String, caption: String, title: String) {
+    val context = LocalContext.current
+    val state by produceState<Pair<Boolean, Bitmap?>>(false to null, url) {
+        value = true to withContext(Dispatchers.IO) { if (url.startsWith("/api/attachments/")) runCatching { Images.load(context, url) }.getOrNull() else null }
+    }
+    val (done, bitmap) = state
+    if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+    when {
+        bitmap != null -> Image(bitmap.asImageBitmap(), contentDescription = caption.ifEmpty { title },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.FillWidth)
+        done -> Muted("Bild gerade nicht erreichbar. Es kommt beim nächsten Abgleich.")
+        else -> Muted("Bild wird geladen …")
+    }
+    if (caption.isNotEmpty()) Muted(caption, Modifier.padding(top = 2.dp))
+}
 
 @Composable
 private fun Field(label: String, value: String?, maxLines: Int = Int.MAX_VALUE) {
@@ -89,7 +116,7 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
                 c.json.str("mail_subject")?.let { "Betreff: $it" }, c.json.str("mail_status")?.let { "Status: $it" }).joinToString("\n"))
         }
         Field("Nachricht", c.json.str("mail_preview"))
-        // Structured results: metrics and tables as text; pictures are only in the cockpit.
+        // Structured results: metrics and tables as text, pictures from the phone's encrypted store.
         for (att in c.json.arr("attachments").objects()) {
             val title = att.text("title")
             when (att.text("type")) {
@@ -103,7 +130,8 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
                         cols.zip(r).joinToString(" · ") { (k, v) -> "$k: $v" }
                     } }
                 })
-                else -> Field(title.ifEmpty { "Anhang" }, "Bild oder Video: nur im Cockpit sichtbar." + (att.str("caption")?.let { "\n$it" } ?: ""))
+                "image" -> CardImage(att.text("url"), att.str("caption") ?: att.text("alt"), title)
+                else -> Field(title.ifEmpty { "Anhang" }, "Video: nur im Cockpit sichtbar." + (att.str("caption")?.let { "\n$it" } ?: ""))
             }
             att.arr("sources").objects().forEach { s ->
                 s.str("url")?.let { url -> LinkButton(s.text("label").ifEmpty { url }) { runCatching { uri.openUri(url) } } }
