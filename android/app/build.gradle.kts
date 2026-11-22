@@ -55,6 +55,12 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF") } }
     lint { abortOnError = false }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { it.systemProperty("roborazzi.test.record", "true") }
+        }
+    }
 }
 
 kotlin { jvmToolchain(17) }
@@ -72,4 +78,13 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // UnifiedPush: push without Google services. Decrypts RFC 8291 itself (Tink).
     implementation("org.unifiedpush.android:connector:3.3.6")
+
+    // Screens rendered on the JVM (Robolectric native graphics) with fictional demo data.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.50.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.50.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

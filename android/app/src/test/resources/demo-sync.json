@@ -1,0 +1,259 @@
+{
+ "outbox": true,
+ "csrf": "demo",
+ "cockpit": {
+  "cards": [
+   {
+    "id": "task:demo-color",
+    "title": "Verpackungsfarbe wählen",
+    "project": "Demo Studio",
+    "kind": "Execution",
+    "status": "BLOCKER",
+    "outcome": "Beide Muster haben den Drucktest bestanden.",
+    "next": "Farbe für das Produktionsmuster wählen.",
+    "needs_owner": true,
+    "thread_id": "demo-thread",
+    "verified_at": "2026-11-22T01:00:00Z",
+    "visibility": "team",
+    "choices": [
+     "Salbei nehmen",
+     "Warmweiß nehmen",
+     "Noch nicht entscheiden"
+    ],
+    "urgency": "urgent",
+    "source": "Demo",
+    "host_id": "local",
+    "revision": "76d5fdcb679bc8243f47aee447b92ae5ba40e8754748c8bbf0dfb958a0054600",
+    "unread": true,
+    "archived": false,
+    "archived_at": null,
+    "changes": [
+     {
+      "summary": "Beide Muster haben den Drucktest bestanden.",
+      "at": 1795314767.4205332
+     }
+    ],
+    "replies": [],
+    "owner_state": "unknown",
+    "owner_archived_at": null,
+    "owner_state_stale": false,
+    "source_error": null,
+    "reply_delivery": {
+     "available": true,
+     "message": ""
+    },
+    "archived_manually": false,
+    "actions": [],
+    "action_results": [],
+    "attention_group": null
+   },
+   {
+    "id": "task:demo-copy",
+    "title": "Text für die Startseite freigeben",
+    "project": "Demo Web",
+    "kind": "Execution",
+    "status": "Waiting",
+    "outcome": "Der neue Text liegt als Entwurf vor.",
+    "next": "Freigeben oder Änderungen nennen.",
+    "needs_owner": true,
+    "thread_id": "demo-thread-2",
+    "verified_at": "2026-11-21T18:00:00Z",
+    "visibility": "team",
+    "source": "Demo",
+    "host_id": "local",
+    "choices": [],
+    "revision": "b3a4f46fc8c13651c4b58cb7530d00af7a741a72f2e74cac09af307a7dca0688",
+    "unread": true,
+    "archived": false,
+    "archived_at": null,
+    "changes": [
+     {
+      "summary": "Der neue Text liegt als Entwurf vor.",
+      "at": 1795314767.4208663
+     }
+    ],
+    "replies": [],
+    "owner_state": "unknown",
+    "owner_archived_at": null,
+    "owner_state_stale": false,
+    "source_error": null,
+    "reply_delivery": {
+     "available": true,
+     "message": ""
+    },
+    "archived_manually": false,
+    "urgency": "normal",
+    "actions": [],
+    "action_results": [],
+    "attention_group": null
+   },
+   {
+    "id": "task:demo-done",
+    "title": "Rechnung verschickt",
+    "project": "Demo Studio",
+    "kind": "Execution",
+    "status": "Done",
+    "outcome": "Erledigt.",
+    "next": "",
+    "verified_at": "2026-11-20T10:00:00Z",
+    "visibility": "team",
+    "source": "Demo",
+    "host_id": "local",
+    "choices": [],
+    "revision": "feee6f42579423f8562b560690088b0a3de978717aad30bb627d46c648476b06",
+    "unread": true,
+    "archived": false,
+    "archived_at": null,
+    "changes": [
+     {
+      "summary": "Erledigt.",
+      "at": 1795314767.4209063
+     }
+    ],
+    "replies": [],
+    "owner_state": "unknown",
+    "owner_archived_at": null,
+    "owner_state_stale": false,
+    "source_error": null,
+    "reply_delivery": {
+     "available": true,
+     "message": ""
+    },
+    "archived_manually": false,
+    "urgency": "normal",
+    "actions": [],
+    "action_results": [],
+    "attention_group": null
+   }
+  ],
+  "telegram_groups": [],
+  "intake_health": null,
+  "autonomy_health": null,
+  "paperclip_projection_health": null,
+  "telegram_deleted_drafts": [],
+  "telegram_runtime": {
+   "enabled": false,
+   "bot_username": "",
+   "receiver_seen_at": null,
+   "worker_seen_at": null,
+   "host": "srv0"
+  },
+  "local_action": null,
+  "instance_id": "0cd68e23395d4387878498879961118d",
+  "version": 4,
+  "frontend_version": "08afdf98aa0c82d090a76a09528b92a4925b752cf15731ca12ec5ff44a1aca0b",
+  "source_error": null,
+  "thread_error": null,
+  "goal_error": null,
+  "title": "Demo-Arbeitsraum",
+  "demo": true,
+  "delivery_enabled": false,
+  "pairing_enabled": false,
+  "orchestrator_enabled": false,
+  "csrf": "demo"
+ },
+ "inbox": {
+  "csrf": "demo",
+  "now": 1795316043,
+  "feeder": null,
+  "cards": [
+   {
+    "id": "claude:local_00000000-0000-0000-0000-0000000000aa",
+    "title": "Demo: Website-Relaunch",
+    "project": "demo-web",
+    "kind": "Project",
+    "status": "Waiting",
+    "needs_owner": true,
+    "outcome": "Die neue Startseite ist gebaut; zwei Fragen warten.",
+    "type": "claude-chat",
+    "chat": "local_00000000-0000-0000-0000-0000000000aa",
+    "chat_title": "Demo: Website-Relaunch",
+    "last_activity": "2026-11-22T01:10:00Z",
+    "dismissed": false,
+    "instance_key": "620016db6364da5b1172b522669b2d040203274f086dae7d5803ad15ddb1b314"
+   },
+   {
+    "id": "claude:local_00000000-0000-0000-0000-0000000000aa:toolu_demo1",
+    "title": "Soll ich die Vorschau veröffentlichen?",
+    "project": "demo-web",
+    "kind": "Execution",
+    "status": "Waiting",
+    "needs_owner": true,
+    "parent_id": "claude:local_00000000-0000-0000-0000-0000000000aa",
+    "type": "claude",
+    "chat": "local_00000000-0000-0000-0000-0000000000aa",
+    "chat_title": "Demo: Website-Relaunch",
+    "options": [
+     "Ja, veröffentlichen",
+     "Erst zeigen"
+    ],
+    "asked_at": "2026-11-22T01:05:00Z",
+    "dismissed": false,
+    "instance_key": "1eb31792c80dac5713cafa34b1c29b2781bce96be4828088a776661a49a2c400"
+   },
+   {
+    "id": "phantasia:901:q1",
+    "title": "Kundin möchte 20 % Rabatt auf eine beschädigte Lieferung. Wie antworten?",
+    "project": "NEBULITE Support",
+    "kind": "Execution",
+    "status": "Waiting",
+    "needs_owner": true,
+    "urgency": "urgent",
+    "type": "phantasia",
+    "options": [
+     "20 % Rabatt gewähren",
+     "Ersatz schicken, kein Rabatt",
+     "Rückfrage nach Fotos"
+    ],
+    "recommended": 0,
+    "customer": "Testkundin 901",
+    "question": "Kundin möchte 20 % Rabatt auf eine beschädigte Lieferung. Wie antworten?",
+    "case": 901,
+    "asked_at": "2026-11-22T00:30:00Z",
+    "dismissed": false,
+    "instance_key": "1e80e7713d0194dc67f15c71ae12fdad6ca450b4cf203926549c785c6fc8ef69",
+    "case_url": "https://support.invalid/conversations/901",
+    "page_url": "https://decide.invalid/hook?c=901&t=tok-901-a"
+   },
+   {
+    "id": "phantasia:902:q2",
+    "title": "Kunde fragt nach Lieferung bis Freitag. Express anbieten?",
+    "project": "NEBULITE Support",
+    "kind": "Execution",
+    "status": "Waiting",
+    "needs_owner": true,
+    "urgency": "normal",
+    "type": "phantasia",
+    "options": [
+     "Express kostenlos anbieten",
+     "Express gegen Aufpreis",
+     "Normale Lieferung bestätigen"
+    ],
+    "recommended": 0,
+    "customer": "Testkundin 902",
+    "question": "Kunde fragt nach Lieferung bis Freitag. Express anbieten?",
+    "case": 902,
+    "asked_at": "2026-11-22T00:30:00Z",
+    "dismissed": false,
+    "instance_key": "06262d8fad9034e6f29c04921c0b7425c04f5a270f499cf556264b42bf95d6b8",
+    "case_url": "https://support.invalid/conversations/902",
+    "page_url": "https://decide.invalid/hook?c=902&t=tok-902-a"
+   }
+  ],
+  "push": {
+   "available": true,
+   "key": "BEHraa6xyciG-_fSCXakT6oTkhEB8uR6hfidoJCbXE8OvNyL9y_MGom2GjRv08jnJAfN6A0NNDo9OFuGSkivQ1o",
+   "subscriptions": 0
+  }
+ },
+ "ops": [],
+ "push": {
+  "available": true,
+  "key": null,
+  "hosts": [
+   "ntfy.sh",
+   "updates.push.services.mozilla.com"
+  ]
+ },
+ "etag": "c1f68736138246907312366d65488e46"
+}
