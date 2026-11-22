@@ -383,6 +383,7 @@ class Firebase:
         self.loaded = None
         self.access = None  # (token, expires at)
         self.last_error = ''
+        self.last_fcm = False  # the last error came from FCM itself (an FcmError detail), not from the request format
 
     def _load(self):
         paths = [self.folder / name for name in self.FILES]
@@ -453,13 +454,15 @@ class Firebase:
             return 'failed'
         message = {'fid': device, 'data': data,
                    # Data only: Android must never show a notification by itself, so a tap opens the card.
-                   'android': {'priority': 'HIGH' if high else 'NORMAL', 'ttl': '21600s', 'collapse_key': 'cuntrol'}}
+                   # Two keys: a later "closed" must never replace a "new" still waiting for the phone.
+                   'android': {'priority': 'HIGH' if high else 'NORMAL', 'ttl': '21600s',
+                               'collapse_key': 'cuntrol-new' if high else 'cuntrol-closed'}}
         body = json.dumps({'message': message, 'validate_only': validate_only}).encode()
         for attempt in (1, 2):
             try:
                 access = self._access_token(loaded)
             except urllib.error.HTTPError as exc:
-                self.last_error = f'token HTTP {exc.code} {_fcm_error(exc)}'.strip()
+                self.last_error = f'token HTTP {exc.code} {_fcm_error(exc)[0]}'.strip()
                 return 'failed'
             except (urllib.error.URLError, OSError, TimeoutError, ValueError, KeyError) as exc:
                 self.last_error = f'token {type(exc).__name__}'
@@ -470,14 +473,15 @@ class Firebase:
                 with urllib.request.urlopen(request, timeout=15):
                     return 'sent'
             except urllib.error.HTTPError as exc:
-                error = _fcm_error(exc)
-                self.last_error = f'FCM HTTP {exc.code} {error}'.strip()
+                error, fcm, text = _fcm_error(exc)
+                self.last_error = f'FCM HTTP {exc.code} {error}: {text}'.strip(': ')
+                self.last_fcm = fcm
                 if exc.code == 401 and attempt == 1:
                     self.access = None
                     continue
                 if exc.code == 404 or error in ('UNREGISTERED', 'SENDER_ID_MISMATCH'):
                     return 'gone'
-                return 'invalid' if error == 'INVALID_ARGUMENT' else 'failed'
+                return 'invalid' if error == 'INVALID_ARGUMENT' and fcm else 'failed'
             except (urllib.error.URLError, OSError, TimeoutError) as exc:
                 self.last_error = f'FCM {type(exc).__name__}'
                 return 'failed'
@@ -489,10 +493,10 @@ class Firebase:
             return f'Firebase-Dateien in {self.folder} fehlen oder sind unbrauchbar.'
         # A made-up FID with validate_only: Google checks the key first, then refuses the target.
         result = self.send('cuntrol-check-' + 'x' * 20, {'type': 'check'}, False, validate_only=True)
-        # 400 INVALID_ARGUMENT or 404: the key was accepted and only the target was refused.
+        # FCM's own INVALID_ARGUMENT or a 404: the key and the message format were accepted, only the target was not.
         if result == 'invalid' or self.last_error.startswith('FCM HTTP 404'):
-            return 'FCM-Zugang funktioniert.'
-        return f'FCM hat den Schlüssel nicht angenommen: {self.last_error}'
+            return f'FCM-Zugang funktioniert. (Google: {self.last_error})'
+        return f'FCM hat die Nachricht nicht angenommen: {self.last_error}'
 
 
 def _b64u(data):
@@ -500,19 +504,25 @@ def _b64u(data):
 
 
 def _fcm_error(exc):
-    """The error code in a Google API error body (FCM: details[].errorCode; OAuth: a plain string)."""
+    """(code, from FCM itself, Google's message) from a Google API error body.
+
+    FCM puts its own code into details[] as an FcmError; a request Google could not
+    even parse (an unknown field, say) has the same status but no FcmError. OAuth
+    errors are a plain string.
+    """
     try:
         error = json.loads(exc.read()).get('error') or {}
     except (ValueError, OSError, AttributeError):
-        return ''
+        return '', False, ''
     finally:
         exc.close()
     if not isinstance(error, dict):
-        return str(error)[:60]
+        return str(error)[:60], False, ''
+    text = str(error.get('message', ''))[:200]
     for detail in error.get('details') or []:
-        if isinstance(detail, dict) and detail.get('errorCode'):
-            return detail['errorCode']
-    return error.get('status', '')
+        if isinstance(detail, dict) and str(detail.get('@type', '')).endswith('google.firebase.fcm.v1.FcmError'):
+            return str(detail.get('errorCode', '')), True, text
+    return str(error.get('status', '')), False, text
 
 
 class AppPush:
@@ -608,7 +618,10 @@ class AppPush:
         if not fresh and not closed:
             return None
         payload = {'type': 'sync', 'new': str(len(fresh)), 'open': str(len(current))}  # FCM data values are strings
-        gone = [t for t in devices if self.sender(t, payload, bool(fresh)) == 'gone']
+        results = {t: self.sender(t, payload, bool(fresh)) for t in devices}
+        for result in set(results.values()) - {'sent', 'gone'}:
+            print(f'app push: {result} ({self.firebase.last_error})', flush=True)  # no question content in here
+        gone = [t for t, result in results.items() if result == 'gone']
         if gone:
             with self.lock:
                 self.data['devices'] = [d for d in self.data['devices'] if d['token'] not in gone]

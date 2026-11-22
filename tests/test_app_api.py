@@ -258,7 +258,7 @@ class AppApiTests(unittest.TestCase):
             'token_uri': 'https://evil.example/token'}))  # never used: the token URL is fixed
         return key.public_key()
 
-    def fake_google(self, fcm_status=200, fcm_error=None):
+    def fake_google(self, fcm_status=200, fcm_error=None, detail='type.googleapis.com/google.firebase.fcm.v1.FcmError'):
         import io
         calls = []
 
@@ -281,8 +281,8 @@ class AppApiTests(unittest.TestCase):
                 return Response(json.dumps({'access_token': 'ya29.test', 'expires_in': 3599}).encode())
             self.assertEqual(request.full_url, 'https://fcm.googleapis.com/v1/projects/cuntrol-test/messages:send')
             if fcm_status != 200:
-                body = json.dumps({'error': {'code': fcm_status, 'status': 'X', 'details': [
-                    {'@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', 'errorCode': fcm_error}]}}).encode()
+                body = json.dumps({'error': {'code': fcm_status, 'status': fcm_error, 'message': 'from Google', 'details': [
+                    {'@type': detail, 'errorCode': fcm_error}]}}).encode()
                 raise urllib.error.HTTPError(request.full_url, fcm_status, 'err', {}, io.BytesIO(body))
             return Response(b'{"name": "projects/cuntrol-test/messages/1"}')
         return calls, urlopen
@@ -354,9 +354,18 @@ class AppApiTests(unittest.TestCase):
         self.assertNotIn('token', message)
         self.assertNotIn('notification', message)
         self.assertEqual(message['data'], {'type': 'sync', 'new': '1', 'open': '4'})
-        self.assertEqual(message['android'], {'priority': 'HIGH', 'ttl': '21600s', 'collapse_key': 'cuntrol'})
+        self.assertEqual(message['android'], {'priority': 'HIGH', 'ttl': '21600s', 'collapse_key': 'cuntrol-new'})
         self.assertFalse(sends[0]['validate_only'])
         self.assertEqual([c.headers['Authorization'] for c in calls if 'fcm.googleapis' in c.full_url], ['Bearer ya29.test'] * 2)
+        # Closed elsewhere: normal priority under its own collapse key, so it cannot replace a waiting "new".
+        self.api.push.register('cCCCCCCCCCCCCCCCCCCCCC')
+        calls, urlopen = self.fake_google()
+        (self.root / 'records' / 'new.json').unlink()
+        self.app.refresh()
+        with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
+            self.assertEqual(self.api.push.tick()['new'], '0')
+        closed = [json.loads(c.data)['message'] for c in calls if 'fcm.googleapis' in c.full_url]
+        self.assertEqual([m['android'] for m in closed], [{'priority': 'NORMAL', 'ttl': '21600s', 'collapse_key': 'cuntrol-closed'}])
 
     def test_fcm_check_without_a_phone(self):
         if not CRYPTO:
@@ -366,11 +375,15 @@ class AppApiTests(unittest.TestCase):
         self.firebase_files()
         calls, urlopen = self.fake_google(400, 'INVALID_ARGUMENT')
         with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
-            self.assertEqual(self.api.push.firebase.check(), 'FCM-Zugang funktioniert.')
+            self.assertTrue(self.api.push.firebase.check().startswith('FCM-Zugang funktioniert.'))
         self.assertTrue(json.loads(calls[-1].data)['validate_only'])
+        # The same status for a request Google could not parse (say, an unknown field) is no success.
+        calls, urlopen = self.fake_google(400, 'INVALID_ARGUMENT', detail='type.googleapis.com/google.rpc.BadRequest')
+        with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
+            self.assertIn('nicht angenommen', self.api.push.firebase.check())
         calls, urlopen = self.fake_google(404, 'UNREGISTERED')
         with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
-            self.assertEqual(self.api.push.firebase.check(), 'FCM-Zugang funktioniert.')
+            self.assertTrue(self.api.push.firebase.check().startswith('FCM-Zugang funktioniert.'))
         calls, urlopen = self.fake_google(403, 'PERMISSION_DENIED')  # a key without the FCM role
         with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
             self.assertIn('403', self.api.push.firebase.check())
