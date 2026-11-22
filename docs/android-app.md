@@ -157,16 +157,23 @@ stays tailnet-only. Routing `cuntrol.lol` itself through the tunnel would break
 
 Consequence of moving the nameservers to Cloudflare (needed for any tunnel
 hostname in this zone): Caddy can no longer write `cuntrol.lol`'s DNS-01 record
-at Porkbun. Instead, `_acme-challenge.cuntrol.lol` is a DNS-only CNAME at Cloudflare
-to `_acme-challenge.cuntrol-acme.auravia.ltd`, and both `cuntrol.lol` sites in the
-Caddyfile set `dns_challenge_override_domain` to that name. Caddy keeps its Porkbun
-module and keys; no Cloudflare credential on srv0. The TXT record at
-`cuntrol-acme.auravia.ltd` only exists so the `*.auravia.ltd` parking wildcard
-does not answer for names below it.
+at Porkbun, so it cannot renew `cuntrol.lol` and `cuntrol.lol:9443` that way. The
+certificate from before the switch is valid until 20 Feb 2027; Caddy starts
+renewing around 21 Jan 2027.
+
+**Open:** Caddy needs the `caddy-dns/cloudflare` module and a Cloudflare API token
+limited to DNS edit on `cuntrol.lol` (in Bitwarden Secrets, loaded by
+`paperclip-proxy/run.sh`), with `dns cloudflare` for the two `cuntrol.lol` sites.
+A CNAME delegation of `_acme-challenge.cuntrol.lol` to a Porkbun name does **not**
+work: Cloudflare validates its own edge certificate for `app.cuntrol.lol`
+(Universal SSL, `cuntrol.lol` + `*.cuntrol.lol`) with TXT records at that same
+name, and a CNAME there blocks it (tried on 22 Nov; the edge handshake failed until
+the CNAME was removed). TXT records written through the Cloudflare API coexist with
+Cloudflare's own.
 
 1. **Cloudflare:** add the site `cuntrol.lol` (Free plan) with manual DNS entry:
-   `A cuntrol.lol → 100.77.163.26` **DNS only** and the `_acme-challenge` CNAME
-   above. Do not import Porkbun's `*.cuntrol.lol` parking wildcard. At Porkbun, set
+   `A cuntrol.lol → 100.77.163.26` **DNS only**, nothing at `_acme-challenge`. Do
+   not import Porkbun's `*.cuntrol.lol` parking wildcard. At Porkbun, set
    the two Cloudflare nameservers. Nothing new is reachable: the address is the
    tailnet's, and `app.cuntrol.lol` does not exist yet.
 2. **Access first** (needs Zero Trust Free on the account and an active zone):
@@ -184,7 +191,9 @@ does not answer for names below it.
    id. Its only ingress is `http_status:404`. Route and start it:
    `cloudflared tunnel route dns cuntrol app.cuntrol.lol`, then
    `systemctl --user enable --now cuntrol-tunnel.service`.
-4. **Prove Access:** `curl -sI https://app.cuntrol.lol/` must end at the Access
+4. **Prove Access:** (a TLS handshake failure here means Cloudflare's edge
+   certificate is not issued yet; it took about two minutes after activation)
+   `curl -sI https://app.cuntrol.lol/` must end at the Access
    login (302 to `*.cloudflareaccess.com`). With
    `-H "CF-Access-Client-Id: …" -H "CF-Access-Client-Secret: …"` it must reach the
    tunnel's 404. Only then go on.
