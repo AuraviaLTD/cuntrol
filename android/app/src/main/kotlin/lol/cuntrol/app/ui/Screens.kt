@@ -79,7 +79,7 @@ fun SetupScreen(initialUrl: String, initialId: String, error: String?, busy: Boo
                 singleLine = true, visualTransformation = if (credential.startsWith("http")) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation())
             OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Adresse") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            Muted("Beim Gerätelink wird die Adresse aus dem Link genommen.", Modifier.padding(top = 2.dp))
+            Muted("Die App nutzt diese Adresse; vom Gerätelink zählt nur der Teil ab /pair/. Leer lassen heißt: Adresse aus dem Link.", Modifier.padding(top = 2.dp))
         }
         Surface {
             Text("Tunnel (Cloudflare Access)", style = MaterialTheme.typography.titleMedium, color = p.ink)
