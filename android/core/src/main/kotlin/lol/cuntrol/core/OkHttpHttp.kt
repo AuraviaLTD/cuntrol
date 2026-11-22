@@ -1,10 +1,5 @@
-package lol.cuntrol.app
+package lol.cuntrol.core
 
-import lol.cuntrol.core.Http
-import lol.cuntrol.core.HttpNotSent
-import lol.cuntrol.core.HttpRequest
-import lol.cuntrol.core.HttpResponse
-import lol.cuntrol.core.HttpUnclear
 import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
