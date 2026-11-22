@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=lol.cuntrol.Desktop
+Exec=/usr/bin/systemctl --user start cuntrol-desktop.service
+SystemdService=cuntrol-desktop.service

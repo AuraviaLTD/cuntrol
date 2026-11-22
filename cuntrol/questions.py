@@ -1,0 +1,561 @@
+"""Open owner questions for desktop notifiers, read through the app interface.
+
+Platform-neutral and standard library only, so a frontend can run under the
+system Python (the GNOME one needs PyGObject, which the venv lacks). It gives:
+
+* `Client`: login with the cockpit's access key, `GET /app/api/sync` with an ETag,
+  and the op ledger (`POST /app/api/op`, `GET /app/api/op?id=`). Answers go through
+  the ledger exactly like the Android app's: each op id acts at most once, and never
+  onto a card or question instance that changed since the owner saw it.
+* `questions_of`: every open owner question in one sync, by the Android app's rules
+  (android/core/.../Questions.kt and Attention.kt, which port the cockpit's
+  "Für mich" from web/app.js). Keep the three in step.
+* `plan`: what to show and what to withdraw after a sync. A first run starts quiet.
+* `answer_op`, `open_op`, `dismiss_op`: the ops a notifier sends.
+
+Delivery words follow Cuntrol's rule: a request that never left may be sent again
+with the same op id; one that may have arrived is only *asked about*, never resent
+blindly; an unclear delivery stays unclear.
+"""
+import gzip
+import hashlib
+import http.client
+import json
+import re
+import socket
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+
+DEFAULT_URL = 'http://127.0.0.1:18882'
+DEFAULT_TOKEN = Path.home() / '.local/state/cuntrol/access-token'
+
+SUPPORT, CLAUDE, COCKPIT = 'support', 'claude', 'cockpit'
+
+
+class Unreachable(Exception):
+    """The request never reached Cuntrol: nothing happened, the same op may go again."""
+
+
+class Unclear(Exception):
+    """The request may have reached Cuntrol: ask the ledger before doing anything else."""
+
+
+class LoginFailed(Exception):
+    """The access key is missing or Cuntrol refused it."""
+
+
+# ---------------------------------------------------------------- client
+
+class Client:
+    def __init__(self, url=DEFAULT_URL, token_file=DEFAULT_TOKEN, timeout=20):
+        parts = urlsplit(url)
+        if parts.scheme not in ('http', 'https') or not parts.netloc or parts.path not in ('', '/'):
+            raise ValueError('Die Cuntrol-Adresse muss eine genaue http(s)-Adresse ohne Pfad sein.')
+        self.url = f'{parts.scheme}://{parts.netloc}'
+        self.token_file = Path(token_file).expanduser()
+        self.timeout = timeout
+        self.cookie = None
+        self.csrf = None
+        self.etag = None
+        self.data = None
+
+    def _open(self, method, path, body=None, headers=None):
+        """(status, headers, bytes). Unreachable if nothing left; Unclear for a POST that may have arrived."""
+        h = {'Origin': self.url, 'Accept-Encoding': 'gzip', 'User-Agent': 'cuntrol-desktop/1'}
+        if self.cookie:
+            h['Cookie'] = self.cookie
+        if body is not None:
+            h['Content-Type'] = 'application/json'
+        h.update(headers or {})
+        data = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
+        request = urllib.request.Request(self.url + path, data=data, method=method, headers=h)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read()
+                if response.headers.get('Content-Encoding') == 'gzip':
+                    raw = gzip.decompress(raw)
+                return response.status, response.headers, raw
+        except urllib.error.HTTPError as exc:
+            try:
+                raw = exc.read()
+            finally:
+                exc.close()
+            return exc.code, exc.headers, raw
+        except urllib.error.URLError as exc:
+            # Refused, no route, unknown name: the request never reached Cuntrol.
+            if isinstance(exc.reason, (ConnectionRefusedError, socket.gaierror, FileNotFoundError)) or method == 'GET':
+                raise Unreachable(str(exc.reason)) from exc
+            raise Unclear(str(exc.reason)) from exc
+        except (TimeoutError, socket.timeout, http.client.HTTPException, ConnectionError, OSError) as exc:
+            if method == 'GET':
+                raise Unreachable(type(exc).__name__) from exc
+            raise Unclear(type(exc).__name__) from exc
+
+    @staticmethod
+    def _json(raw):
+        try:
+            return json.loads(raw or b'{}')
+        except ValueError:
+            return {}
+
+    def login(self):
+        try:
+            token = self.token_file.read_text().strip()
+        except OSError as exc:
+            raise LoginFailed(f'Der Zugangsschlüssel {self.token_file} ist nicht lesbar.') from exc
+        self.cookie = None
+        # /api/session only checks the key and sets a cookie: safe to repeat.
+        try:
+            status, headers, raw = self._open('POST', '/api/session', {'token': token})
+        except Unclear as exc:
+            raise Unreachable(str(exc)) from exc
+        if status != 200:
+            raise LoginFailed(self._json(raw).get('error') or f'Anmeldung abgelehnt (HTTP {status}).')
+        for value in headers.get_all('Set-Cookie') or []:
+            pair = value.split(';', 1)[0].strip()
+            if pair.startswith('cuntrol='):
+                self.cookie = pair
+        if not self.cookie:
+            raise LoginFailed('Cuntrol hat keine Sitzung gesetzt.')
+
+    def _get(self, path, headers=None):
+        if not self.cookie:
+            self.login()
+        status, h, raw = self._open('GET', path, headers=headers)
+        if status == 401:
+            self.login()
+            status, h, raw = self._open('GET', path, headers=headers)
+        return status, h, raw
+
+    def sync(self):
+        """(data, changed). Unchanged state costs one 304."""
+        status, headers, raw = self._get('/app/api/sync', {'If-None-Match': self.etag} if self.etag and self.data else None)
+        if status == 304 and self.data is not None:
+            return self.data, False
+        if status != 200:
+            raise Unreachable(f'Sync: HTTP {status}')
+        data = self._json(raw)
+        if not isinstance(data.get('cockpit'), dict):
+            raise Unreachable('Sync: unerwartete Antwort')
+        self.data, self.etag = data, headers.get('ETag')
+        self.csrf = data.get('csrf') or data['cockpit'].get('csrf')
+        return data, True
+
+    def counts(self):
+        """Open inbox questions by kind (`/inbox/api/count`): a cheap check between full syncs."""
+        status, _, raw = self._get('/inbox/api/count')
+        if status == 404:
+            return None  # this cockpit serves no inbox
+        if status != 200:
+            raise Unreachable(f'Zähler: HTTP {status}')
+        return self._json(raw)
+
+    def events(self, stop):
+        """Yield once per cockpit revision (`/api/events`, server-sent events) until `stop` is set.
+
+        The cockpit sends its current revision on connect, then one event per change of
+        its cards and a heartbeat every 15 seconds. Inbox records are not part of it.
+        """
+        if not self.cookie:
+            self.login()
+        request = urllib.request.Request(self.url + '/api/events', headers={
+            'Cookie': self.cookie, 'Origin': self.url, 'Accept': 'text/event-stream', 'User-Agent': 'cuntrol-desktop/1'})
+        try:
+            response = urllib.request.urlopen(request, timeout=60)
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if exc.code == 401:
+                self.cookie = None
+            raise Unreachable(f'Ereignisse: HTTP {exc.code}') from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raise Unreachable(str(exc)) from exc
+        with response:
+            while not stop.is_set():
+                try:
+                    line = response.readline()
+                except (OSError, http.client.HTTPException) as exc:
+                    raise Unreachable(type(exc).__name__) from exc
+                if not line:
+                    raise Unreachable('Ereignisse: Verbindung beendet')
+                if line.startswith(b'data:'):
+                    yield
+
+    def refresh_csrf(self):
+        status, _, raw = self._get('/app/api/session')
+        if status != 200:
+            raise Unreachable(f'Sitzung: HTTP {status}')
+        self.csrf = self._json(raw).get('csrf')
+
+    def submit(self, op):
+        """The ledger's answer: state done, conflict, failed, retry or unknown.
+
+        403/401 mean the cockpit refused before its ledger: nothing happened, so the
+        same op goes once more with a fresh login or CSRF token.
+        """
+        if not self.cookie:
+            self.login()
+        if not self.csrf:
+            self.refresh_csrf()
+        for attempt in (1, 2):
+            status, _, raw = self._open('POST', '/app/api/op', op, {'X-Cuntrol-CSRF': self.csrf or ''})
+            body = self._json(raw)
+            if status == 200:
+                return body
+            if attempt == 1 and status == 401:
+                self.login()
+                self.refresh_csrf()
+                continue
+            if attempt == 1 and status == 403 and body.get('code') == 'csrf_expired':
+                self.refresh_csrf()
+                continue
+            # Refused by the cockpit itself (Host, Origin, size): never reached the ledger.
+            return {'op_id': op['op_id'], 'state': 'failed', 'result': 'refused',
+                    'message': body.get('error') or f'Cuntrol hat abgelehnt (HTTP {status}). Nichts gesendet.'}
+        return {'op_id': op['op_id'], 'state': 'failed', 'result': 'refused', 'message': 'Anmeldung fehlgeschlagen. Nichts gesendet.'}
+
+    def status(self, op_id):
+        status, _, raw = self._get('/app/api/op?id=' + quote(op_id))
+        if status != 200:
+            raise Unreachable(f'Ledger: HTTP {status}')
+        return self._json(raw)
+
+    def deliver(self, op):
+        """Submit once; after an unclear send only ask the ledger, and resend only an op it never saw."""
+        try:
+            return self.submit(op)
+        except Unclear:
+            pass
+        try:
+            seen = self.status(op['op_id'])
+        except (Unreachable, LoginFailed):
+            return {'op_id': op['op_id'], 'state': 'unknown', 'result': 'unknown',
+                    'message': 'Die Verbindung brach ab. Unklar, ob die Antwort angekommen ist. Bitte im Cockpit prüfen.'}
+        if seen.get('state') == 'unseen':
+            return self.submit(op)  # the ledger never saw this op id: nothing happened
+        if seen.get('state') == 'sending':
+            seen = dict(seen, state='unknown', message='Cuntrol stellt die Antwort gerade zu. Bitte gleich im Cockpit prüfen.')
+        return seen
+
+
+# ---------------------------------------------------------------- rules
+
+NEGATIVE = re.compile(
+    r'^(nein\b|no\b|noch nicht\b|not now\b|nicht\b|ablehnen\b|decline\b|abbrechen\b|cancel\b|stoppen\b|stop\b)|'
+    r'\b(?:brauche|benötige|nutze|möchte|will|need|use|want)\b.{0,48}\b(?:nicht|not)\b', re.I)
+POSITIVE = re.compile(
+    r'^(ja\b|yes\b|ok(?:ay)?\b|bestätig|confirm|freigeben|approve|genehmigen|sende|send\b|weiter|proceed|bezahlen|pay\b)|'
+    r'^ich\s+(?:brauche|benötige|nutze|möchte|will)\b|^i\s+(?:need|use|want)\b', re.I)
+
+
+def choice_tone(choice):
+    text = choice.strip()
+    if NEGATIVE.search(text):
+        return 'negative'
+    return 'positive' if POSITIVE.search(text) else 'neutral'
+
+
+def ordered_choices(choices):
+    rank = {'positive': 0, 'neutral': 1, 'negative': 2}
+    return sorted(choices, key=lambda c: rank[choice_tone(c)])
+
+
+def _strings(value):
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def _text(card, key):
+    value = card.get(key)
+    return value if isinstance(value, str) else ''
+
+
+class Attention:
+    """The cockpit's "Für mich" rules (Attention.kt, from web/app.js)."""
+
+    def __init__(self, cards, demo=False, today=None):
+        self.all = cards
+        self.demo = demo
+        self.today = today or date.today()
+        self.active_groups = {(c.get('attention_group'), c.get('visibility')) for c in cards
+                              if isinstance(c.get('attention_group'), str) and self._state(c) == 'active'}
+
+    @staticmethod
+    def paperclip(c):
+        return str(c.get('id', '')).startswith('paperclip-')
+
+    def _runtime(self, c):
+        r = c.get('codex')
+        return r if isinstance(r, dict) and not self.paperclip(c) else None
+
+    def _state(self, c):
+        r = self._runtime(c)
+        if r is None:
+            return None
+        return 'stale' if r.get('stale') is True else (r.get('state') if isinstance(r.get('state'), str) else 'unknown')
+
+    def has_active_work(self, c):
+        r, state = self._runtime(c), self._state(c)
+        if r is not None and state == 'active' and r.get('active_for_card') is not False:
+            return True
+        group = c.get('attention_group')
+        if not isinstance(group, str):
+            return False
+        # Another card of the same group and visibility at work (c itself is caught by state).
+        return state == 'active' or (group, c.get('visibility')) in self.active_groups
+
+    def has_runtime_request(self, c):
+        r = self._runtime(c)
+        if r is None or r.get('stale') is True or r.get('state') not in ('waiting_input', 'waiting_approval'):
+            return False
+        requests = [q for q in r.get('requests') or [] if isinstance(q, dict) and q.get('request_scope') != 'owner']
+        return any(((q.get('response') or {}).get('state')) not in ('accepted', 'delivered', 'completed') for q in requests)
+
+    def is_attention(self, c):
+        if self.paperclip(c):
+            return str(c['id']).startswith('paperclip-attention-') and c.get('needs_owner') is True and c.get('status') != 'Done'
+        return not self.has_active_work(c) and (c.get('needs_owner') is True or self.has_runtime_request(c))
+
+    @staticmethod
+    def is_open(c):
+        return c.get('status') != 'Done'
+
+    @staticmethod
+    def owner_unavailable(c):
+        return c.get('owner_state') in ('archived', 'removed')
+
+    @staticmethod
+    def paperclip_form(c):
+        return 'paperclip_questions' in c or 'paperclip_confirmation' in c
+
+    @staticmethod
+    def replies(c):
+        return [r for r in c.get('replies') or [] if isinstance(r, dict)]
+
+    def current_reply(self, c):
+        if str(c.get('id', '')).startswith('paperclip-attention-issue_thread_interaction-'):
+            for r in self.replies(c):
+                if r.get('state') in ('sending', 'queued', 'unknown'):
+                    return r
+        return next((r for r in self.replies(c) if r.get('revision') == c.get('revision')), None)
+
+    def is_answered(self, c):
+        state = (self.current_reply(c) or {}).get('state')
+        return state == 'delivered' or (self.demo and state == 'demo')
+
+    def answer_is_pending(self, c):
+        return (self.current_reply(c) or {}).get('state') in ('sending', 'queued')
+
+    def answer_was_submitted(self, c):
+        state = (self.current_reply(c) or {}).get('state')
+        return state in ('sending', 'queued', 'unknown', 'delivered') or (self.demo and state == 'demo')
+
+    def is_due_critical(self, c):
+        if not self.is_open(c) or c.get('urgency') != 'critical':
+            return False
+        try:
+            if isinstance(c.get('due_at'), str):
+                due = datetime.fromisoformat(c['due_at'].replace('Z', '+00:00')).astimezone().date()
+            elif isinstance(c.get('due_on'), str):
+                due = date.fromisoformat(c['due_on'])
+            else:
+                return False
+        except ValueError:
+            return False
+        return not due > self.today
+
+    def urgency_rank(self, c):
+        if self.is_due_critical(c):
+            return 3
+        if self.is_open(c) and c.get('urgency') == 'critical':
+            return 2
+        return 1 if self.is_open(c) and c.get('urgency') == 'urgent' else 0
+
+    def card_choices(self, c):
+        if (self.paperclip(c) or not self.is_open(c) or self.owner_unavailable(c) or self.has_runtime_request(c)
+                or self.answer_was_submitted(c)):
+            return []
+        if not isinstance(c.get('thread_id'), str) and not self.demo:
+            return []
+        return ordered_choices(_strings(c.get('choices'))) if c.get('needs_owner') is True else []
+
+    def can_reply(self, c):
+        """The Android detail view's rule for the answer field."""
+        return ((c.get('reply_delivery') or {}).get('available') is True and not self.owner_unavailable(c)
+                and self.is_open(c) and not self.has_runtime_request(c) and not self.paperclip_form(c))
+
+    def attention_cards(self, cards, locally_answered=()):
+        items = sorted((c for c in cards if (self.is_open(c) or self.has_runtime_request(c)) and self.is_attention(c)),
+                       key=self.urgency_rank, reverse=True)  # stable, like sortedByDescending
+        tasks = [t for t in items if t.get('kind') != 'Project']
+        keys, out = set(), []
+        for c in items:
+            if ((self.is_answered(c) or self.answer_is_pending(c) or c.get('id') in locally_answered)
+                    and not self.is_due_critical(c) and not self.has_runtime_request(c)):
+                continue
+            if c.get('kind') == 'Project' and any(
+                    (t.get('visibility') == 'private') == (c.get('visibility') == 'private')
+                    and ((t.get('thread_id') == c.get('thread_id') and t.get('project') == c.get('project'))
+                         or (c.get('attention_group') is not None and t.get('attention_group') == c.get('attention_group')))
+                    and (not self.is_due_critical(c) or self.is_due_critical(t)) for t in tasks):
+                continue
+            key = ('private:' if c.get('visibility') == 'private' else 'team:') + (
+                'codex:' + c['thread_id'] if self.has_runtime_request(c) and isinstance(c.get('thread_id'), str)
+                else str(c.get('attention_group') or c.get('id')))
+            if key in keys:
+                continue
+            keys.add(key)
+            out.append(c)
+        return out
+
+
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def inbox_open(card):
+    """The web inbox's rule: open, not hidden, and no answer recorded for this instance."""
+    return (card.get('needs_owner') is True and card.get('dismissed') is not True and card.get('kind') != 'Project'
+            and (card.get('sent') or {}).get('result') not in ('saved', 'unknown', 'closed', 'sending'))
+
+
+def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
+    """Every open owner question in one sync, as dicts a frontend renders.
+
+    `answered_here`: (card id, expected) pairs this notifier answered and the sync
+    does not show yet; they stay out, like answers waiting in the phone's outbox.
+    """
+    base = base.rstrip('/')
+    answered_here = set(answered_here)
+    out = []
+    for c in ((data.get('inbox') or {}).get('cards') or []):
+        if not isinstance(c, dict) or not isinstance(c.get('id'), str) or not inbox_open(c):
+            continue
+        kind, instance = c.get('type'), c.get('instance_key') or f"{c['id']}|{c.get('asked_at', '')}"
+        if kind in ('claude-chat', 'sms_wait') or (c['id'], instance) in answered_here:
+            continue
+        case = c.get('case') if isinstance(c.get('case'), int) else '?'
+        customer = f" · {c['customer']}" if _text(c, 'customer') else ''
+        q = {'key': 'i:' + sha(instance), 'area': 'inbox', 'id': c['id'], 'expected': instance, 'known': [],
+             'url': f"{base}/inbox/#{quote(c['id'], safe='')}", 'options': [], 'recommended': None,
+             'urgent': False, 'answer': None, 'open_chat': False, 'dismiss': False}
+        if kind == 'phantasia':
+            q.update(channel=SUPPORT, title=f'NEBULITE Support · C{case}{customer}',
+                     text=_text(c, 'question') or _text(c, 'title'), options=_strings(c.get('options')),
+                     recommended=c.get('recommended') if isinstance(c.get('recommended'), int) else None,
+                     urgent=c.get('urgency') in ('urgent', 'critical'), answer='support')
+        elif kind == 'alarm':
+            q.update(channel=SUPPORT, title='NEBULITE Support · Störung', urgent=True, dismiss=True,
+                     text=_text(c, 'title') + (('\n' + _text(c, 'outcome')) if _text(c, 'outcome') else ''))
+        elif kind == 'todo':
+            q.update(channel=SUPPORT, title=f'To-do · C{case}{customer}', text=_text(c, 'title'), dismiss=True)
+        elif kind == 'claude':
+            q.update(channel=CLAUDE, title='Claude · ' + (_text(c, 'chat_title') or _text(c, 'project')),
+                     text=_text(c, 'title'), options=_strings(c.get('options')), open_chat=True)
+        else:
+            continue  # anything new: shown in the inbox, never rung
+        out.append(q)
+    cockpit = data.get('cockpit') or {}
+    cards = [c for c in cockpit.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)]
+    attention = Attention(cards, demo=cockpit.get('demo') is True, today=today)
+    answered_cards = {card for card, _ in answered_here}
+    for c in attention.attention_cards([c for c in cards if c.get('archived') is not True], answered_cards):
+        choices = attention.card_choices(c)
+        private = c.get('visibility') == 'private'
+        reply = attention.can_reply(c)
+        out.append({
+            # A reworded question (title, next step or choices) is a new question; a new outcome text is not.
+            'key': 'c:' + sha('\0'.join([c['id'], _text(c, 'title'), _text(c, 'next'), '\1'.join(_strings(c.get('choices')))])),
+            'area': 'cockpit', 'id': c['id'], 'expected': _text(c, 'revision'),
+            'known': [r['id'] for r in attention.replies(c) if isinstance(r.get('id'), str)],
+            'channel': COCKPIT, 'title': (_text(c, 'project') or 'Cuntrol') + (' · privat' if private else ''),
+            'text': _text(c, 'title') + (('\n' + _text(c, 'next')) if _text(c, 'next') else ''),
+            'options': choices if reply else [], 'recommended': None, 'urgent': attention.urgency_rank(c) > 0,
+            'answer': 'reply' if reply else None, 'open_chat': False, 'dismiss': False,
+            'url': f'{base}/?view=inbox' + ('&scope=private' if private else ''),
+        })
+    return out
+
+
+def plan(previous, questions, first_run, now=None):
+    """(post, withdraw, notified): new questions to show, keys no longer open, and the new memory.
+
+    A first run starts quiet, like a newly subscribed browser. A question missing for a
+    while (one feeder run) is remembered for two days and does not ring again.
+    """
+    now = int(now if now is not None else time.time())
+    current = {q['key']: q for q in questions}
+    post = [] if first_run else [q for q in questions if q['key'] not in previous]
+    withdraw = {k for k in previous if k not in current}
+    notified = {k: at for k, at in previous.items() if k in current or now - at < 2 * 86400}
+    for k in current:
+        notified[k] = now
+    return post, withdraw, notified
+
+
+# ---------------------------------------------------------------- ops
+
+def _op(kind, q, **extra):
+    return dict(op_id=str(uuid.uuid4()), kind=kind, card=q['id'], expected=q['expected'], known_replies=list(q['known']), **extra)
+
+
+def answer_op(q, option=None, text=None):
+    """The op for one answer: an option index or free text, never both."""
+    if q.get('answer') not in ('support', 'reply'):
+        raise ValueError('Diese Frage wird nicht hier beantwortet.')
+    text = text.strip() if isinstance(text, str) else ''
+    if option is not None:
+        if not isinstance(option, int) or isinstance(option, bool) or not 0 <= option < len(q['options']):
+            raise ValueError('Diese Option gibt es nicht.')
+        if q['answer'] == 'support':
+            return _op('inbox_answer', q, option=option)
+        return _op('reply', q, text=q['options'][option])  # the cockpit answers a choice with its label
+    limit, words = (2000, '2.000') if q['answer'] == 'support' else (8000, '8.000')
+    if not 0 < len(text) <= limit:
+        raise ValueError(f'Bitte eine Option wählen oder eine Antwort mit höchstens {words} Zeichen schreiben.')
+    return _op('inbox_answer' if q['answer'] == 'support' else 'reply', q, text=text)
+
+
+def open_op(q):
+    if not q.get('open_chat'):
+        raise ValueError('Zu dieser Frage gehört kein Claude-Chat.')
+    return _op('inbox_open', q)
+
+
+def dismiss_op(q):
+    if not q.get('dismiss'):
+        raise ValueError('Diese Frage lässt sich hier nicht ausblenden.')
+    return _op('inbox_dismiss', q, flag=False)
+
+
+def answer_label(q, option=None, text=None):
+    if option is not None:
+        return f'{option + 1}) {q["options"][option]}' if q.get('answer') == 'support' else q['options'][option]
+    return (text or '').strip()
+
+
+def main(argv=None):
+    """`python3 -m cuntrol.questions --check`: log in, sync and count open questions (no content)."""
+    import argparse
+    from collections import Counter
+    parser = argparse.ArgumentParser(prog='python3 -m cuntrol.questions')
+    parser.add_argument('--check', action='store_true', required=True)
+    parser.add_argument('--url', default=DEFAULT_URL)
+    parser.add_argument('--token-file', default=str(DEFAULT_TOKEN))
+    args = parser.parse_args(argv)
+    client = Client(args.url, args.token_file)
+    started = time.time()
+    data, _ = client.sync()
+    qs = questions_of(data, client.url)
+    counts = Counter(q['channel'] for q in qs)
+    answerable = sum(1 for q in qs if q['answer'])
+    print(f'Cuntrol erreichbar ({time.time() - started:.2f} s). Offene Fragen: {len(qs)} '
+          f'(Support {counts[SUPPORT]}, Claude {counts[CLAUDE]}, Für mich {counts[COCKPIT]}); '
+          f'{answerable} direkt beantwortbar.')
+
+
+if __name__ == '__main__':
+    main()
