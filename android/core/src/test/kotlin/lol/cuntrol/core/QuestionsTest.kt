@@ -83,6 +83,14 @@ class QuestionsTest {
         assertEquals(Target(Target.INBOX, "phantasia:7:q1"), next.post.single().target)
     }
 
+    @Test fun `alerts and to-dos ring, sms waits never do`() {
+        fun card(type: String, needsOwner: Boolean = true) = InboxCard(JSONObject().put("id", "x:$type").put("type", type)
+            .put("title", "T $type").put("kind", "Execution").put("needs_owner", needsOwner).put("case", 3).put("asked_at", "2026-11-22T00:00:00Z"))
+        val q = questionsOf(sync(emptyList(), listOf(card("alarm"), card("todo"), card("sms_wait"), card("sms_wait", needsOwner = false))), emptyList())
+        assertEquals(listOf("NEBULITE Support · Störung", "To-do · C3"), q.map { it.title })
+        assertTrue(q.all { it.channel == Channel.SUPPORT })
+    }
+
     @Test fun `notification targets survive encoding`() {
         val t = Target(Target.INBOX, "claude:local_1:toolu_2")
         assertEquals(t, Target.decode(t.encode()))

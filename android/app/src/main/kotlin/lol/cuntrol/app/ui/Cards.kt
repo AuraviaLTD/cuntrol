@@ -241,3 +241,40 @@ fun ChatGroup(parent: InboxCard?, list: List<InboxCard>, ops: List<Op>, online: 
         list.sortedByDescending { parseTime(it.askedAt) ?: 0 }.forEach { ClaudeCardItem(it, ops, online, it.id == focus, toast) }
     }
 }
+
+/** Phantasia's other cards: a support outage, a to-do by hand, an order waiting for SMS. Hide is the only action. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SupportInfoCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boolean, toast: (String) -> Unit) {
+    val p = palette
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val open = if (c.isSmsWait) c.status != "Done" else c.isOpen
+    Surface(accentLeft = if (c.isAlarm && open) p.err else if (c.urgency == "urgent" || c.urgency == "critical") p.urgent else null,
+        modifier = if (focused) Modifier.border(3.dp, p.inboxAccent, RoundedCornerShape(14.dp)) else Modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (c.isAlarm) "Störung" else "C${c.case ?: "?"}", fontWeight = FontWeight.Bold, color = if (c.isAlarm) p.err else p.ink)
+            Text(if (c.isAlarm) " · seit ${agoIso(c.askedAt)}" else " · ${c.customer} · ${agoIso(c.askedAt)}", color = p.muted,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            c.todoKind?.let { Badge(it, "inbox") }
+        }
+        Text(c.title, color = p.ink, modifier = Modifier.padding(top = 6.dp))
+        when {
+            c.isAlarm -> Muted(if (open) c.outcome else "Behoben ${agoIso(c.answeredAt)}.", Modifier.padding(top = 4.dp))
+            c.isTodo -> {
+                c.answer?.let { Text("Entschieden: $it", color = p.ok, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+                if (!open && c.answeredAt != null) Text("Erledigt ${agoIso(c.answeredAt)}.", color = p.ok, style = MaterialTheme.typography.bodySmall)
+            }
+            c.isSmsWait -> {
+                if (c.outcome.isNotBlank() && c.outcome != c.title) Muted("An SMS gemeldet: ${c.outcome}", Modifier.padding(top = 4.dp))
+                Muted(if (open) "Wartet auf die Bestätigung von SMS." else "Von SMS bestätigt ${agoIso(c.answeredAt)}.", Modifier.padding(top = 4.dp))
+            }
+        }
+        ops.filter { it.cardId == c.id && it.state != OpState.DONE }.forEach { OpLine(it) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
+            c.caseUrl?.let { url -> LinkButton("Fall in Chatwoot") { runCatching { uri.openUri(url) } } }
+            QuietButton(if (c.dismissed) "Wieder anzeigen" else "Ausblenden") {
+                queue(toast, online, if (c.dismissed) "Wird wieder angezeigt." else "Ausgeblendet.") { Repo.dismiss(c, c.dismissed) }
+            }
+        }
+    }
+}

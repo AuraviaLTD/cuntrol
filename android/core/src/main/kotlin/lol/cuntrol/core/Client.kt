@@ -206,7 +206,8 @@ class CuntrolClient(
                 if (refreshCsrf()) submit(op, csrfRetried = true) else Outcome.NotSent("Die Verbindung wird aktualisiert.")
             r.code == 403 -> Outcome.NotSent(body?.str("error") ?: "Cuntrol hat die Herkunft abgelehnt (HTTP 403).")
             r.code == 404 -> Outcome.NotSent("Cuntrol nimmt noch keine Antworten aus der App an. Sie warten im Ausgang.")
-            r.code == 413 || r.code == 400 -> Outcome.Server("failed", "invalid", body?.str("error") ?: "Ungültige Anfrage.")
+            // The ledger answers its own decisions with 200. A 4xx here was refused before it.
+            r.code == 413 || r.code == 400 || r.code == 409 -> Outcome.Server("failed", "invalid", body?.str("error") ?: "Ungültige Anfrage.")
             else -> Outcome.Unclear("Cuntrol hat nicht bestätigt (HTTP ${r.code}).")
         }
     }

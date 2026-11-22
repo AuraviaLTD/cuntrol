@@ -148,7 +148,7 @@ fun MainScreen(
     val a = remember(data) { Attention(data.cards, data.demo) }
     val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
     val forMe = remember(data, ops) { a.attentionCards(data.cards.filter { !it.archived }, local) }
-    val openInbox = data.inboxCards.count { it.isOpen && !it.isChat && !answeredHere(it, ops) }
+    val openInbox = data.inboxCards.count { it.isOpen && !it.isChat && !it.isSmsWait && !answeredHere(it, ops) }
     val outboxCount = ops.count { it.state.active || it.state == OpState.CONFLICT || it.state == OpState.UNCLEAR || it.state == OpState.FAILED }
     val online = status.online == true
     Scaffold(
@@ -194,13 +194,17 @@ fun ForMeTab(cards: List<CockpitCard>, a: Attention, ops: List<Op>, online: Bool
 fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toast: (String) -> Unit) {
     val p = palette
     var view by rememberSaveable { mutableStateOf("open") }
-    fun open(c: InboxCard) = c.isOpen && !answeredHere(c, ops)
-    fun inView(c: InboxCard) = c.kind != "Project" && when (view) {
+    fun open(c: InboxCard) = if (c.isSmsWait) c.status != "Done" else c.isOpen && !answeredHere(c, ops)
+    fun inView(c: InboxCard) = (c.kind != "Project" || c.isSmsWait) && when (view) {
         "hidden" -> c.dismissed
         "done" -> !c.dismissed && !open(c)
-        else -> open(c)
+        else -> !c.dismissed && open(c)
     }
-    val support = data.inboxCards.filter { it.isSupport && inView(it) }.sortedBy { parseTime(it.askedAt) ?: 0 }
+    val byAge = compareBy<InboxCard> { parseTime(it.askedAt) ?: 0 }
+    val alarms = data.inboxCards.filter { it.isAlarm && inView(it) }.sortedWith(byAge)
+    val support = data.inboxCards.filter { it.isSupport && inView(it) }.sortedWith(byAge)
+    val todos = data.inboxCards.filter { it.isTodo && inView(it) }.sortedWith(byAge)
+    val sms = data.inboxCards.filter { it.isSmsWait && inView(it) }.sortedWith(byAge)
     val claude = data.inboxCards.filter { it.isClaude && inView(it) }
     val parents = data.inboxCards.filter { it.isChat }.associateBy { it.chat }
     val chats = claude.groupBy { it.chat }.entries.sortedByDescending { e -> e.value.maxOf { parseTime(it.askedAt) ?: 0 } }
@@ -210,6 +214,11 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
         if (focus == null) return@LaunchedEffect
         val target = data.inboxCard(focus) ?: return@LaunchedEffect
         view = if (target.dismissed) "hidden" else if (open(target)) "open" else "done"
+        // Rows: header item, then the sections in the order below.
+        val order = listOf(alarms, support, todos, sms).flatMap { list -> if (list.isEmpty()) emptyList() else listOf<InboxCard?>(null) + list } +
+            (if (chats.isEmpty()) emptyList() else listOf<InboxCard?>(null) + chats.map { it.value.first() })
+        val row = order.indexOfFirst { it?.id == target.id || (target.isClaude && it?.chat == target.chat) }
+        if (row >= 0) state.scrollToItem(row + 1)
     }
     LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
         item {
@@ -222,11 +231,18 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
             if (data.feederErrors.isNotEmpty()) Text("Achtung: " + data.feederErrors.joinToString(" · "), color = p.warn,
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
         }
+        if (alarms.isNotEmpty()) item { SectionLabel("Störungen im Support", alarms.size) }
+        items(alarms, key = { "a:" + it.id }) { SupportInfoCardItem(it, ops, online, it.id == focus, toast) }
         if (support.isNotEmpty()) item { SectionLabel("NEBULITE Support", support.size) }
         items(support, key = { "s:" + it.id }) { SupportCardItem(it, ops, online, it.id == focus, toast) }
+        if (todos.isNotEmpty()) item { SectionLabel("Zu erledigen", todos.size) }
+        items(todos, key = { "t:" + it.id }) { SupportInfoCardItem(it, ops, online, it.id == focus, toast) }
+        if (sms.isNotEmpty()) item { SectionLabel("Wartet auf SMS", sms.size) }
+        items(sms, key = { "w:" + it.id }) { SupportInfoCardItem(it, ops, online, it.id == focus, toast) }
         if (chats.isNotEmpty()) item { SectionLabel("Claude-Chats", claude.size) }
         items(chats, key = { "c:" + it.key }) { (chat, list) -> ChatGroup(parents[chat], list, ops, online, focus, toast) }
-        if (support.isEmpty() && chats.isEmpty()) item { Empty(if (view == "open") "Nichts offen. 🎉" else "Hier ist nichts.") }
+        if (alarms.isEmpty() && support.isEmpty() && todos.isEmpty() && sms.isEmpty() && chats.isEmpty())
+            item { Empty(if (view == "open") "Nichts offen. 🎉" else "Hier ist nichts.") }
     }
 }
 

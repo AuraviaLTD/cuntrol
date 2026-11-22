@@ -46,16 +46,21 @@ fun questionsOf(data: SyncData, outbox: List<Op>, attention: Attention = Attenti
     val answeredInstances = answeredHere.map { it.cardId to it.expected }.toSet()
     val out = ArrayList<Question>()
     for (c in data.inboxCards) {
-        if (!c.isOpen || c.isChat || (c.id to c.instanceKey) in answeredInstances) continue
-        out += if (c.isSupport) Question(
-            key = "i:" + sha(c.instanceKey), target = Target(Target.INBOX, c.id), channel = Channel.SUPPORT,
-            title = "NEBULITE Support · C${c.case ?: "?"}" + (if (c.customer.isNotEmpty()) " · ${c.customer}" else ""),
-            text = c.question.ifEmpty { c.title }, options = c.options, recommended = c.recommended,
-            urgent = c.urgency == "urgent" || c.urgency == "critical",
-        ) else Question(
-            key = "i:" + sha(c.instanceKey), target = Target(Target.INBOX, c.id), channel = Channel.CLAUDE,
-            title = "Claude · " + c.chatTitle.ifEmpty { c.project }, text = c.title, options = c.options,
-        )
+        if (!c.isOpen || c.isChat || c.isSmsWait || (c.id to c.instanceKey) in answeredInstances) continue
+        val key = "i:" + sha(c.instanceKey)
+        val target = Target(Target.INBOX, c.id)
+        out += when {
+            c.isSupport -> Question(
+                key, target, Channel.SUPPORT,
+                title = "NEBULITE Support · C${c.case ?: "?"}" + (if (c.customer.isNotEmpty()) " · ${c.customer}" else ""),
+                text = c.question.ifEmpty { c.title }, options = c.options, recommended = c.recommended,
+                urgent = c.urgency == "urgent" || c.urgency == "critical",
+            )
+            c.isAlarm -> Question(key, target, Channel.SUPPORT, "NEBULITE Support · Störung", c.title + (if (c.outcome.isNotEmpty()) "\n" + c.outcome else ""), urgent = true)
+            c.isTodo -> Question(key, target, Channel.SUPPORT, "To-do · C${c.case ?: "?"}" + (if (c.customer.isNotEmpty()) " · ${c.customer}" else ""), c.title)
+            c.isClaude -> Question(key, target, Channel.CLAUDE, "Claude · " + c.chatTitle.ifEmpty { c.project }, c.title, options = c.options)
+            else -> continue // SMS waits and anything new: shown in the app, never rung
+        }
     }
     val answeredCards = answeredHere.filter { it.kind == OpKind.REPLY }.map { it.cardId }.toSet()
     for (c in attention.attentionCards(data.cards.filter { !it.archived }, answeredCards)) {

@@ -87,6 +87,8 @@ class InboxCard(val json: JSONObject) {
     val previousAnswer: String? = json.str("previous_answer")
     val caseUrl: String? = json.str("case_url")
     val pageUrl: String? = json.str("page_url")
+    /** Kind of a Phantasia to-do (for example a refund to make by hand). */
+    val todoKind: String? = json.str("todo_kind")
     val sent: Sent? = json.obj("sent")?.let { Sent(it.text("result"), it.text("answer"), it.text("message"), it.str("op")) }
 
     /**
@@ -100,6 +102,12 @@ class InboxCard(val json: JSONObject) {
     val isSupport: Boolean get() = type == "phantasia"
     val isClaude: Boolean get() = type == "claude"
     val isChat: Boolean get() = type == "claude-chat"
+    /** A support outage reported by Phantasia. */
+    val isAlarm: Boolean get() = type == "alarm"
+    /** Something Veit has to do by hand for a support case. */
+    val isTodo: Boolean get() = type == "todo"
+    /** Information only: an order waiting for SMS confirmation. Never counted, never notified. */
+    val isSmsWait: Boolean get() = type == "sms_wait"
 
     /** Same rule as the web inbox: open, not hidden, and no answer recorded for this instance. */
     val isOpen: Boolean

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from cuntrol import webpush
-from cuntrol.app_api import AppApi, instance_key
+from cuntrol.app_api import AppApi
 from cuntrol.server import App
 
 
@@ -73,7 +73,7 @@ class AppApiTests(unittest.TestCase):
         return record
 
     def key(self, card_id):
-        return instance_key(self.app.inbox.raw_cards()[card_id])
+        return self.app.inbox.instance_key(self.app.inbox.raw_cards()[card_id])
 
     def replies(self):
         with self.app.store.db() as db:
@@ -233,3 +233,69 @@ class AppApiTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class AppApiHttpTests(unittest.TestCase):
+    """The cockpit routes /app/api/ after its own Host, Origin, login and CSRF checks."""
+
+    def setUp(self):
+        import threading
+        from http.server import ThreadingHTTPServer
+        from cuntrol.server import handler_for
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        (root / 'records').mkdir()
+        (root / 'records' / 'card.json').write_text(json.dumps(dict(
+            id='task:http', title='HTTP decision', project='Test', status='BLOCKER', outcome='o', next='n',
+            thread_id='owner', visibility='team', team_safe=True, needs_owner=True)))
+        self.app = App({'demo': True, 'sources': [{'path': str(root / 'records'), 'visibility': 'team'}]}, root / 'state')
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.app))
+        self.server.daemon_threads = True
+        self.port = self.server.server_port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.app.closed.set()
+        self.server.shutdown()
+        self.server.server_close()
+        self.app.close()
+        self.app.instance_lock.close()
+        self.tmp.cleanup()
+
+    def request(self, method, path, body=None, headers=None, cookie=True):
+        from http.client import HTTPConnection
+        h = {'Origin': f'http://127.0.0.1:{self.port}', 'Content-Type': 'application/json'}
+        if cookie:
+            h['Cookie'] = f'cuntrol={self.app.session}'
+        h.update(headers or {})
+        conn = HTTPConnection('127.0.0.1', self.port, timeout=5)
+        conn.request(method, path, json.dumps(body) if body is not None else None, h)
+        r = conn.getresponse()
+        data, result = r.read(), (r.status, dict(r.getheaders()))
+        conn.close()
+        return result[0], result[1], data
+
+    def test_sync_needs_login_and_answers_not_modified(self):
+        import gzip
+        self.assertEqual(self.request('GET', '/app/api/sync', cookie=False)[0], 401)
+        status, headers, data = self.request('GET', '/app/api/sync', headers={'Accept-Encoding': 'gzip'})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers['Content-Encoding'], 'gzip')
+        body = json.loads(gzip.decompress(data))
+        self.assertEqual(body['csrf'], self.app.csrf)
+        self.assertEqual([c['id'] for c in body['cockpit']['cards']], ['task:http'])
+        self.assertEqual(self.request('GET', '/app/api/sync', headers={'If-None-Match': headers['ETag']})[0], 304)
+
+    def test_op_needs_csrf_and_runs_once(self):
+        _, revision = self.app.store.get('task:http')
+        body = op('reply', 'task:http', revision, text='Ja', known_replies=[])
+        self.assertEqual(self.request('POST', '/app/api/op', body)[0], 403)
+        self.assertEqual(self.request('POST', '/app/api/op', body, headers={'Origin': 'https://evil.example',
+                                                                            'X-Cuntrol-CSRF': self.app.csrf})[0], 403)
+        status, _, data = self.request('POST', '/app/api/op', body, headers={'X-Cuntrol-CSRF': self.app.csrf})
+        self.assertEqual((status, json.loads(data)['state']), (200, 'done'))
+        status, _, data = self.request('GET', '/app/api/op?id=' + body['op_id'])
+        self.assertEqual(json.loads(data)['state'], 'done')
+        status, _, data = self.request('POST', '/app/api/op', {'op_id': 'nope'}, headers={'X-Cuntrol-CSRF': self.app.csrf})
+        self.assertEqual((status, json.loads(data)['state']), (200, 'failed'))
+        self.assertEqual(self.request('GET', '/app/api/unknown')[0], 404)

@@ -29,6 +29,7 @@ from .paperclip_health import projection_health
 from .store import Store, receipt_turn
 from .codex_requests import NativeResponses
 from .inbox import Inbox, STATIC as INBOX_STATIC
+from .app_api import AppApi
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
 from .paperclip_response import validate_response
 from .runtime import RuntimeObserver, scope_runtime
@@ -184,6 +185,8 @@ class App:
         self.refresh()
         self.telemetry.tick()
         self.deployments.tick()
+        # The Android app's sync, op ledger and push (cuntrol/app_api.py).
+        self.app_api = AppApi(self, start=False)
 
     def changed(self):
         """Publish a new revision and wake connected browsers immediately."""
@@ -704,6 +707,8 @@ def handler_for(app):
                 return self.json(200, {'ok': True})
             if not self.authorized():
                 return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
+            if route.startswith('/app/api/') and app.app_api.get(self, route):
+                return
             if app.inbox and route == '/inbox/api/state':
                 return self.json(200, app.inbox.snapshot(csrf=app.csrf))
             if app.inbox and route == '/inbox/api/count':
@@ -825,6 +830,11 @@ def handler_for(app):
                     # This rejection happens before any mutation or dispatch. The
                     # client may refresh its snapshot and retry the same request.
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
+                if route.startswith('/app/api/'):
+                    try:
+                        return self.json(200, app.app_api.post(route, body))
+                    except LookupError:
+                        return self.json(404, {'error': 'Nicht gefunden.'})
                 if app.inbox and route.startswith('/inbox/api/'):
                     try:
                         return self.json(200, app.inbox.api_post(route, body))
@@ -1087,6 +1097,7 @@ def main():
     threading.Thread(target=app.watch, daemon=True).start()
     if app.inbox:
         threading.Thread(target=app.inbox.push_loop, daemon=True).start()
+    threading.Thread(target=app.app_api.push.loop, daemon=True).start()
     # A lane server is a child process of this cockpit. Shut down on the usual
     # service signals so a stop or restart does not leave orphaned lane servers
     # holding a profile database.

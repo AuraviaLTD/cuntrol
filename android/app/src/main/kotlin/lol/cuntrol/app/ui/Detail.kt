@@ -167,9 +167,10 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
 fun InboxDetail(c: InboxCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding().imePadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)) {
-        Back(onBack, if (c?.isSupport == true) "NEBULITE Support" else "Claude-Chat")
+        Back(onBack, if (c?.isClaude == true) "Claude-Chat" else "NEBULITE Support")
         when {
             c == null -> Empty("Diese Frage gibt es nicht mehr.", "Sie wurde inzwischen beantwortet oder entfernt.")
+            c.isAlarm || c.isTodo || c.isSmsWait -> SupportInfoCardItem(c, ops, online, focused = false, toast = toast)
             c.isSupport -> {
                 SupportCardItem(c, ops, online, focused = false, toast = toast)
                 Muted("Kunde: ${c.customer} · ${c.project}", Modifier.padding(top = 4.dp))

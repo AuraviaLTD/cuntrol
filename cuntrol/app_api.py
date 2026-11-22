@@ -5,8 +5,8 @@ connection. This module gives it three things:
 
 * `GET /app/api/sync`: cockpit snapshot and inbox in one gzip response with an
   ETag, so an unchanged state costs one round trip. Inbox cards carry
-  `instance_key`, a hash of `Inbox.instance()`: the phone keys an offline answer
-  to the question instance it saw, never to the reused question id.
+  `instance_key` (`Inbox.instance_key()`): the phone keys an offline answer to the
+  question instance it saw, never to the reused question id.
 * An op ledger (`POST /app/api/op`, `GET /app/api/op?id=`). The phone creates an op
   id when the owner taps. The ledger stores it before acting and executes each op
   id at most once, so the phone may ask again after a lost response without any
@@ -23,7 +23,6 @@ handlers run, exactly as for its own routes.
 """
 import gzip
 import hashlib
-import inspect
 import json
 import os
 import sqlite3
@@ -38,7 +37,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import webpush
 from .desktop import DeliveryError
-from .inbox import Inbox
+from .inbox import InstanceChanged
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
 
 KINDS = ('reply', 'archive', 'seen', 'inbox_answer', 'inbox_open', 'inbox_dismiss')
@@ -46,11 +45,6 @@ KINDS = ('reply', 'archive', 'seen', 'inbox_answer', 'inbox_open', 'inbox_dismis
 # make this host call an arbitrary URL. Self-hosted ntfy goes into app.push_hosts.
 DEFAULT_PUSH_HOSTS = ('ntfy.sh', 'updates.push.services.mozilla.com')
 KEEP_OPS_DAYS = 30
-
-
-def instance_key(record):
-    """Hash of `Inbox.instance()` (id plus Phantasia token). The token never leaves srv0."""
-    return hashlib.sha256(Inbox.instance(record).encode()).hexdigest()[:32]
 
 
 class Conflict(Exception):
@@ -140,7 +134,10 @@ class AppApi:
     def post(self, route, body):
         """Answer a POST under /app/api/. Raises LookupError for an unknown route."""
         if route == '/app/api/op':
-            return self.submit(body)
+            try:
+                return self.submit(body)
+            except ValueError as exc:  # refused before the ledger: nothing happened, and resending will not help
+                return {'op_id': str(body.get('op_id', ''))[:64], 'state': 'failed', 'result': 'invalid', 'message': str(exc)}
         if route == '/app/api/push/register':
             return self.push.register(body.get('endpoint'), body.get('keys'))
         if route == '/app/api/push/unregister':
@@ -153,10 +150,7 @@ class AppApi:
         cockpit = self.app.snapshot()
         inbox = None
         if self.app.inbox:
-            inbox = self.app.inbox.snapshot(csrf=self.app.csrf)
-            keys = {rid: instance_key(r) for rid, r in self.app.inbox.raw_cards().items()}
-            for card in inbox['cards']:
-                card['instance_key'] = keys.get(card['id'], '')
+            inbox = self.app.inbox.snapshot(csrf=self.app.csrf)  # cards carry instance_key
         with self.db() as db:
             ops = [dict(r) for r in db.execute('SELECT id,kind,card,state,result,message,at,done_at FROM ops '
                                                'ORDER BY at DESC LIMIT 200')]
@@ -313,20 +307,27 @@ class AppApi:
         record = inbox.raw_cards().get(card_id)
         if not record:
             raise Conflict('gone', 'Diese Frage gibt es nicht mehr. Nichts gesendet.')
-        if instance_key(record) != expected and kind != 'inbox_open':
+        if inbox.instance_key(record) != expected and kind != 'inbox_open':
             raise Conflict('changed', 'Inzwischen wurde neu gefragt. Deine Antwort galt der früheren Frage und wurde nicht gesendet.')
         sent = inbox.sent_for(record) or {}
         if kind == 'inbox_dismiss':
             undo = body.get('flag') is True
-            self._call(inbox.dismiss, card_id, undo, instance=expected)
+            try:
+                inbox.dismiss(card_id, undo, instance=expected)
+            except InstanceChanged as exc:
+                raise Conflict('changed', str(exc))
             return 'done', 'shown' if undo else 'hidden', 'Wieder angezeigt.' if undo else 'Ausgeblendet.'
         if not record.get('needs_owner') or sent.get('result') in ('sending', 'saved', 'unknown', 'closed'):
             raise Conflict('answered', 'Diese Frage wurde inzwischen beantwortet oder geschlossen. Nichts gesendet.')
         if kind == 'inbox_open':
             result = inbox.open_chat(card_id)
             return ('done', 'opened', result['message']) if result.get('ok') else ('failed', 'not_opened', result['message'])
-        # A ValueError here means the inbox refused before calling Phantasia: nothing was sent.
-        result = self._call(inbox.answer, card_id, body.get('option'), body.get('text'), instance=expected, op=op_id)
+        try:
+            # The inbox checks the instance again inside its lock, right before calling Phantasia.
+            result = inbox.answer(card_id, body.get('option'), body.get('text'), instance=expected, op=op_id)
+        except InstanceChanged as exc:
+            raise Conflict('changed', str(exc))
+        # Any other ValueError: the inbox refused before calling Phantasia, nothing was sent.
         word = result.get('result')
         if word == 'saved':
             return 'done', 'saved', result['message']
@@ -335,12 +336,6 @@ class AppApi:
         if word == 'failed':
             return 'failed', 'failed', result['message']
         return 'unknown', 'unknown', result['message']
-
-    @staticmethod
-    def _call(method, *args, **checks):
-        """Pass the instance check into the inbox where it already accepts one (checked under its lock)."""
-        accepted = inspect.signature(method).parameters
-        return method(*args, **{k: v for k, v in checks.items() if k in accepted})
 
 
 class AppPush:
@@ -411,10 +406,9 @@ class AppPush:
         if inbox:
             for rid, record in inbox.raw_cards().items():
                 if inbox.is_open(record):
-                    info = record['inbox']
-                    title = (f"NEBULITE Support · C{info.get('case')}" if info.get('type') == 'phantasia'
-                             else f"Claude · {info.get('chat_title', '')}")
-                    out['i:' + instance_key(record)] = {'target': 'inbox:' + rid, 'title': title[:80], 'body': record.get('title', '')[:160]}
+                    message = inbox.message(record)  # the same titles as the browser push
+                    out['i:' + inbox.instance_key(record)] = {'target': 'inbox:' + rid, 'title': message['title'][:80],
+                                                              'body': message['body'][:160]}
         for card in self.app.store.snapshot():
             if (card.get('needs_owner') is not True or card.get('status') == 'Done' or card.get('archived')
                     or any(r['revision'] == card['revision'] and r['state'] in ('delivered', 'sending', 'queued', 'demo')
