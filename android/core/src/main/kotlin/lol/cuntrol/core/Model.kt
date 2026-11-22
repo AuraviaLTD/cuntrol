@@ -130,9 +130,15 @@ class SyncData(val json: JSONObject) {
     val inboxCards: List<InboxCard> = (inbox?.arr("cards")?.objects() ?: emptyList()).map(::InboxCard)
     /** True when the server speaks the app protocol (`/app/api/`) and can take answers. */
     val outboxSupported: Boolean = json.bool("outbox") == true
-    /** VAPID key Cuntrol signs app pushes with; null when push is not available on srv0. */
-    val pushKey: String? = json.obj("push")?.str("key")
-    val pushHosts: List<String> = json.obj("push")?.arr("hosts")?.strings() ?: emptyList()
+    /** Push through Google FCM is set up on srv0 (its Firebase files are in place). */
+    val pushAvailable: Boolean = json.obj("push")?.bool("available") == true
+
+    /** The Firebase project for this app's package. Cuntrol hands it over, so the APK carries none. */
+    fun firebase(packageName: String): FirebaseConfig? {
+        val f = json.obj("push")?.obj("firebase") ?: return null
+        val app = f.obj("apps")?.obj(packageName) ?: return null
+        return FirebaseConfig(f.text("project_id"), f.text("sender_id"), app.text("app_id"), app.text("api_key")).takeIf { it.complete }
+    }
     val title: String = cockpit.str("title") ?: "Cuntrol"
     val feederErrors: List<String> = inbox?.obj("feeder")?.arr("errors")?.strings() ?: emptyList()
 
@@ -143,5 +149,21 @@ class SyncData(val json: JSONObject) {
 
     companion object {
         fun empty(): SyncData = SyncData(JSONObject())
+    }
+}
+
+/** What Firebase needs to start: public values, also inside any APK that embeds them. */
+data class FirebaseConfig(val projectId: String, val senderId: String, val appId: String, val apiKey: String) {
+    val complete: Boolean get() = listOf(projectId, senderId, appId, apiKey).all { it.isNotBlank() }
+
+    fun encode(): String = JSONObject().put("project_id", projectId).put("sender_id", senderId)
+        .put("app_id", appId).put("api_key", apiKey).toString()
+
+    companion object {
+        fun decode(text: String?): FirebaseConfig? = text?.let {
+            runCatching { JSONObject(it) }.getOrNull()?.let { j ->
+                FirebaseConfig(j.text("project_id"), j.text("sender_id"), j.text("app_id"), j.text("api_key")).takeIf { c -> c.complete }
+            }
+        }
     }
 }

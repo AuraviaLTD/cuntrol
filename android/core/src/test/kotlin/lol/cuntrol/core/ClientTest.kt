@@ -115,4 +115,24 @@ class ClientTest {
         assertEquals(false, fresh.data.outboxSupported)
         assertEquals(listOf("/app/api/sync", "/api/snapshot", "/inbox/api/state"), requests.map { it.url.removePrefix("https://cuntrol.lol") })
     }
+
+    @Test fun `push registers the installation id and reads the firebase project from the sync`() {
+        responses += ok(JSONObject().put("ok", true))
+        assertTrue(client.registerPush("cAbCdEfGhIjKlMnOpQrStU"))
+        val body = JSONObject(requests.single().body!!)
+        assertEquals("https://cuntrol.lol/app/api/push/register", requests.single().url)
+        assertEquals("fcm", body.getString("kind"))
+        assertEquals("cAbCdEfGhIjKlMnOpQrStU", body.getString("fid"))
+
+        val push = JSONObject().put("available", true).put("kind", "fcm").put("firebase", JSONObject()
+            .put("project_id", "p").put("sender_id", "1")
+            .put("apps", JSONObject().put("lol.cuntrol.app", JSONObject().put("app_id", "1:1:android:a").put("api_key", "k"))))
+        val data = SyncData(JSONObject().put("cockpit", JSONObject()).put("push", push))
+        assertTrue(data.pushAvailable)
+        val config = data.firebase("lol.cuntrol.app")!!
+        assertEquals(FirebaseConfig("p", "1", "1:1:android:a", "k"), config)
+        assertEquals(config, FirebaseConfig.decode(config.encode()))
+        assertEquals(null, data.firebase("lol.cuntrol.app.debug"))
+        assertEquals(false, SyncData(JSONObject().put("cockpit", JSONObject())).pushAvailable)
+    }
 }

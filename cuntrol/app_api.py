@@ -14,17 +14,20 @@ connection. This module gives it three things:
   instance and the replies the owner had seen. A change is a conflict: nothing is
   sent. Cuntrol's own rule stays: a delivery with an unclear result is recorded
   as unknown and never repeated.
-* UnifiedPush (`/app/api/push/register`): Web Push encrypted (RFC 8291) to the
-  phone's distributor (for example the ntfy app). The message only says which
-  questions are new; the phone fetches them itself.
+* Push through Google FCM (`/app/api/push/register`): a wake-up without
+  content. It says how many questions are new, never which; the phone syncs and
+  builds the notification itself. The Firebase project comes from two files the
+  owner puts into `<state>/firebase/` (see `Firebase`).
 
 The cockpit has already checked Host, Origin, login and CSRF before these
 handlers run, exactly as for its own routes.
 """
+import base64
 import gzip
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -33,17 +36,27 @@ import urllib.request
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from . import webpush
+try:
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+    CRYPTO = True
+except ImportError:  # pragma: no cover - depends on the host
+    CRYPTO = False
+
 from .desktop import DeliveryError
 from .inbox import InstanceChanged
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
 
 KINDS = ('reply', 'archive', 'seen', 'inbox_answer', 'inbox_open', 'inbox_dismiss')
-# Distributor hosts the phone may register. A stored endpoint can therefore never
-# make this host call an arbitrary URL. Self-hosted ntfy goes into app.push_hosts.
-DEFAULT_PUSH_HOSTS = ('ntfy.sh', 'updates.push.services.mozilla.com')
+# Push goes only to these fixed Google endpoints, whatever the stored files say.
+GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
+FCM_SEND_URL = 'https://fcm.googleapis.com/v1/projects/{}/messages:send'
+FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging'
+# A Firebase Installation ID (FID); FCM's registration tokens are deprecated.
+FCM_TOKEN = re.compile(r'[A-Za-z0-9_:\-]{20,4096}\Z')
+APP_PACKAGES = ('lol.cuntrol.app', 'lol.cuntrol.app.debug')
 KEEP_OPS_DAYS = 30
 
 
@@ -76,7 +89,7 @@ class AppApi:
                        ('Cuntrol wurde während der Zustellung neu gestartet. Bitte den Stand prüfen.',))
             db.execute('DELETE FROM ops WHERE at < ?', (time.time() - KEEP_OPS_DAYS * 86400,))
         os.chmod(self.path, 0o600)
-        self.push = AppPush(app, Path(app.state), cfg.get('push_hosts', DEFAULT_PUSH_HOSTS))
+        self.push = AppPush(app, Path(app.state), Path(cfg.get('firebase_dir') or Path(app.state) / 'firebase'))
         if start:
             threading.Thread(target=self.push.loop, daemon=True).start()
 
@@ -139,9 +152,9 @@ class AppApi:
             except ValueError as exc:  # refused before the ledger: nothing happened, and resending will not help
                 return {'op_id': str(body.get('op_id', ''))[:64], 'state': 'failed', 'result': 'invalid', 'message': str(exc)}
         if route == '/app/api/push/register':
-            return self.push.register(body.get('endpoint'), body.get('keys'))
+            return self.push.register(body.get('fid'))
         if route == '/app/api/push/unregister':
-            return self.push.unregister(body.get('endpoint'))
+            return self.push.unregister(body.get('fid'))
         raise LookupError(route)
 
     # ------------------------------------------------------------ sync
@@ -154,9 +167,8 @@ class AppApi:
         with self.db() as db:
             ops = [dict(r) for r in db.execute('SELECT id,kind,card,state,result,message,at,done_at FROM ops '
                                                'ORDER BY at DESC LIMIT 200')]
-        push = {'available': bool(self.push.vapid), 'key': self.push.vapid.public_key if self.push.vapid else None,
-                'hosts': list(self.push.hosts)}
-        body = {'outbox': True, 'csrf': self.app.csrf, 'cockpit': cockpit, 'inbox': inbox, 'ops': ops, 'push': push}
+        body = {'outbox': True, 'csrf': self.app.csrf, 'cockpit': cockpit, 'inbox': inbox, 'ops': ops,
+                'push': self.push.info()}
         # The inbox clock ticks every second; it must not make every sync look new.
         stable = dict(body, inbox=dict(inbox, now=0) if inbox else None)
         body['etag'] = hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:32]
@@ -352,24 +364,178 @@ class AppApi:
         return 'unknown', 'unknown', result['message']
 
 
-class AppPush:
-    """UnifiedPush to the app: tells the phone which questions are new. The phone fetches the rest."""
+class Firebase:
+    """The Firebase project app pushes go through.
 
-    def __init__(self, app, state, hosts):
+    The owner drops two files into one folder (default `<state>/firebase/`):
+    `google-services.json` (the app's Firebase config, handed to the phone in the
+    sync so the APK carries no project) and `service-account.json` (a key that may
+    send FCM messages). They are read again when they change, so no restart is
+    needed. Only Google's fixed token and FCM endpoints are ever called.
+    """
+
+    FILES = ('google-services.json', 'service-account.json')
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.lock = threading.Lock()
+        self.stamp = None
+        self.loaded = None
+        self.access = None  # (token, expires at)
+        self.last_error = ''
+
+    def _load(self):
+        paths = [self.folder / name for name in self.FILES]
+        try:
+            stamp = tuple(p.stat().st_mtime_ns for p in paths)
+        except OSError:
+            self.stamp, self.loaded, self.access = None, None, None
+            return None
+        if stamp == self.stamp:
+            return self.loaded
+        loaded = None
+        try:
+            if not CRYPTO:
+                raise RuntimeError('cryptography missing')
+            services = json.loads(paths[0].read_text())
+            account = json.loads(paths[1].read_text())
+            info = services['project_info']
+            apps = {}
+            for client in services.get('client') or []:
+                package = client['client_info']['android_client_info']['package_name']
+                if package in APP_PACKAGES:
+                    apps[package] = {'app_id': client['client_info']['mobilesdk_app_id'],
+                                     'api_key': client['api_key'][0]['current_key']}
+            if account.get('type') != 'service_account' or account.get('project_id') != info['project_id']:
+                raise ValueError('service account of another project')
+            if not apps:
+                raise ValueError('no client for ' + ', '.join(APP_PACKAGES))
+            key = serialization.load_pem_private_key(account['private_key'].encode(), password=None)
+            loaded = {'config': {'project_id': info['project_id'], 'sender_id': str(info['project_number']), 'apps': apps},
+                      'email': account['client_email'], 'key': key}
+        except Exception as exc:  # never print the files: they hold a private key
+            print(f'app push: firebase files in {self.folder} unusable ({type(exc).__name__})', flush=True)
+        self.stamp, self.loaded, self.access = stamp, loaded, None
+        return loaded
+
+    def config(self):
+        """What the phone needs to start Firebase: project, sender and per-package app id and API key."""
+        with self.lock:
+            loaded = self._load()
+        return loaded['config'] if loaded else None
+
+    def _jwt(self, loaded, now):
+        header = _b64u(json.dumps({'alg': 'RS256', 'typ': 'JWT'}).encode())
+        claims = _b64u(json.dumps({'iss': loaded['email'], 'scope': FCM_SCOPE, 'aud': GOOGLE_TOKEN_URL,
+                                   'iat': now, 'exp': now + 3600}).encode())
+        signature = loaded['key'].sign(f'{header}.{claims}'.encode(), padding.PKCS1v15(), hashes.SHA256())
+        return f'{header}.{claims}.{_b64u(signature)}'
+
+    def _access_token(self, loaded):
+        now = int(time.time())
+        if self.access and self.access[1] > now + 60:
+            return self.access[0]
+        form = urlencode({'grant_type': 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+                          'assertion': self._jwt(loaded, now)}).encode()
+        request = urllib.request.Request(GOOGLE_TOKEN_URL, data=form, method='POST',
+                                         headers={'Content-Type': 'application/x-www-form-urlencoded'})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            body = json.loads(response.read())
+        self.access = (body['access_token'], now + int(body.get('expires_in', 3600)))
+        return self.access[0]
+
+    def send(self, device, data, high, validate_only=False):
+        """sent, gone (the token is dead: forget the device), invalid or failed. Network calls run outside the lock."""
+        with self.lock:
+            loaded = self._load()
+        if not loaded:
+            self.last_error = 'no files'
+            return 'failed'
+        message = {'fid': device, 'data': data,
+                   # Data only: Android must never show a notification by itself, so a tap opens the card.
+                   'android': {'priority': 'HIGH' if high else 'NORMAL', 'ttl': '21600s', 'collapse_key': 'cuntrol'}}
+        body = json.dumps({'message': message, 'validate_only': validate_only}).encode()
+        for attempt in (1, 2):
+            try:
+                access = self._access_token(loaded)
+            except urllib.error.HTTPError as exc:
+                self.last_error = f'token HTTP {exc.code} {_fcm_error(exc)}'.strip()
+                return 'failed'
+            except (urllib.error.URLError, OSError, TimeoutError, ValueError, KeyError) as exc:
+                self.last_error = f'token {type(exc).__name__}'
+                return 'failed'
+            request = urllib.request.Request(FCM_SEND_URL.format(loaded['config']['project_id']), data=body, method='POST',
+                                             headers={'Authorization': 'Bearer ' + access, 'Content-Type': 'application/json'})
+            try:
+                with urllib.request.urlopen(request, timeout=15):
+                    return 'sent'
+            except urllib.error.HTTPError as exc:
+                error = _fcm_error(exc)
+                self.last_error = f'FCM HTTP {exc.code} {error}'.strip()
+                if exc.code == 401 and attempt == 1:
+                    self.access = None
+                    continue
+                if exc.code == 404 or error in ('UNREGISTERED', 'SENDER_ID_MISMATCH'):
+                    return 'gone'
+                return 'invalid' if error == 'INVALID_ARGUMENT' else 'failed'
+            except (urllib.error.URLError, OSError, TimeoutError) as exc:
+                self.last_error = f'FCM {type(exc).__name__}'
+                return 'failed'
+        return 'failed'
+
+    def check(self):
+        """For the owner after setting up the project: are the files usable and may they send?"""
+        if not self.config():
+            return f'Firebase-Dateien in {self.folder} fehlen oder sind unbrauchbar.'
+        # A made-up FID with validate_only: Google checks the key first, then refuses the target.
+        result = self.send('cuntrol-check-' + 'x' * 20, {'type': 'check'}, False, validate_only=True)
+        # 400 INVALID_ARGUMENT or 404: the key was accepted and only the target was refused.
+        if result == 'invalid' or self.last_error.startswith('FCM HTTP 404'):
+            return 'FCM-Zugang funktioniert.'
+        return f'FCM hat den Schlüssel nicht angenommen: {self.last_error}'
+
+
+def _b64u(data):
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+
+
+def _fcm_error(exc):
+    """The error code in a Google API error body (FCM: details[].errorCode; OAuth: a plain string)."""
+    try:
+        error = json.loads(exc.read()).get('error') or {}
+    except (ValueError, OSError, AttributeError):
+        return ''
+    finally:
+        exc.close()
+    if not isinstance(error, dict):
+        return str(error)[:60]
+    for detail in error.get('details') or []:
+        if isinstance(detail, dict) and detail.get('errorCode'):
+            return detail['errorCode']
+    return error.get('status', '')
+
+
+class AppPush:
+    """Push to the app through FCM: a wake-up without content.
+
+    A message says only how many questions are new and open. Google sees that a
+    message arrived, never which question: the phone syncs and builds the
+    notification itself. New questions go out with high priority, a question
+    closed elsewhere with normal priority, so the phone can remove its notification.
+    """
+
+    def __init__(self, app, state, folder):
         self.app = app
         self.file = state / 'app-push.json'
-        self.hosts = tuple(h.lower() for h in hosts)
+        self.firebase = Firebase(folder)
         self.lock = threading.Lock()
         try:
             self.data = json.loads(self.file.read_text())
         except (OSError, ValueError):
             self.data = {}
-        self.data.setdefault('subscriptions', [])
+        self.data.pop('subscriptions', None)  # UnifiedPush, before FCM
+        self.data.setdefault('devices', [])
         self.data.setdefault('notified', {})
-        self.vapid = None
-        if webpush.AVAILABLE:
-            inbox = getattr(app, 'inbox', None)
-            self.vapid = inbox.vapid if inbox and inbox.vapid else webpush.Vapid(state / 'app-vapid.pem', 'https://cuntrol.lol')
         self.sender = self._send
         self.last_open = None
 
@@ -380,68 +546,57 @@ class AppPush:
             json.dump(self.data, handle)
         os.replace(tmp, self.file)
 
-    def allowed(self, endpoint):
-        try:
-            parts = urlsplit(endpoint)
-        except ValueError:
-            return False
-        host = (parts.hostname or '').lower()
-        return (parts.scheme == 'https' and not parts.username and not parts.password and parts.port in (None, 443)
-                and host in self.hosts and len(endpoint) <= 1000)
+    def info(self):
+        config = self.firebase.config()
+        return {'available': bool(config), 'kind': 'fcm', 'firebase': config}
 
-    def register(self, endpoint, keys):
-        if not self.vapid:
-            raise ValueError('Push ist auf diesem Rechner nicht verfügbar.')
-        keys = keys or {}
-        if not isinstance(endpoint, str) or not self.allowed(endpoint):
-            raise ValueError('Dieser Push-Dienst ist nicht freigegeben. Erlaubt: ' + ', '.join(self.hosts))
-        if not all(isinstance(keys.get(k), str) and 0 < len(keys[k]) < 200 for k in ('p256dh', 'auth')):
-            raise ValueError('Das Push-Abonnement ist unvollständig.')
+    def register(self, token):
+        if not self.firebase.config():
+            raise ValueError('Auf srv0 ist noch kein Firebase-Projekt eingerichtet.')
+        if not isinstance(token, str) or not FCM_TOKEN.match(token):
+            raise ValueError('Die Firebase-Installations-ID ist ungültig.')
         with self.lock:
-            subs = [s for s in self.data['subscriptions'] if s['endpoint'] != endpoint]
-            subs.append({'endpoint': endpoint, 'keys': {'p256dh': keys['p256dh'], 'auth': keys['auth']}, 'at': int(time.time())})
-            self.data['subscriptions'] = subs[-5:]
+            devices = [d for d in self.data['devices'] if d['token'] != token]
+            devices.append({'token': token, 'at': int(time.time())})
+            self.data['devices'] = devices[-5:]
             now = int(time.time())
             for key in self.open_questions():  # a new device starts quiet
                 self.data['notified'].setdefault(key, now)
             self.save()
-        return {'ok': True, 'key': self.vapid.public_key}
+        return {'ok': True}
 
-    def unregister(self, endpoint):
+    def unregister(self, token):
         with self.lock:
-            self.data['subscriptions'] = [s for s in self.data['subscriptions'] if s['endpoint'] != endpoint]
+            self.data['devices'] = [d for d in self.data['devices'] if d['token'] != token]
             self.save()
         return {'ok': True}
 
     def open_questions(self):
-        """Key to a short label for every open question. Close to the app's own rules; it only triggers a sync."""
-        out = {}
+        """A key for every open question. Close to the app's own rules; it only triggers a sync."""
+        out = set()
         inbox = getattr(self.app, 'inbox', None)
         if inbox:
-            for rid, record in inbox.raw_cards().items():
+            for record in inbox.raw_cards().values():
                 if inbox.is_open(record):
-                    message = inbox.message(record)  # the same titles as the browser push
-                    out['i:' + inbox.instance_key(record)] = {'target': 'inbox:' + rid, 'title': message['title'][:80],
-                                                              'body': message['body'][:160]}
+                    out.add('i:' + inbox.instance_key(record))
         for card in self.app.store.snapshot():
             if (card.get('needs_owner') is not True or card.get('status') == 'Done' or card.get('archived')
                     or any(r['revision'] == card['revision'] and r['state'] in ('delivered', 'sending', 'queued', 'demo')
                            for r in card.get('replies', []))):
                 continue
-            key = 'c:' + hashlib.sha256('\0'.join([card['id'], card.get('title', ''), card.get('next', ''),
-                                                    '\1'.join(card.get('choices') or [])]).encode()).hexdigest()[:32]
-            out[key] = {'target': 'cockpit:' + card['id'], 'title': card.get('project', 'Cuntrol')[:80], 'body': card.get('title', '')[:160]}
+            out.add('c:' + hashlib.sha256('\0'.join([card['id'], card.get('title', ''), card.get('next', ''),
+                                                       '\1'.join(card.get('choices') or [])]).encode()).hexdigest()[:32])
         return out
 
     def tick(self, now=None):
         now = now or time.time()
         with self.lock:
-            if not self.vapid or not self.data['subscriptions']:
+            if not self.data['devices']:
                 return None
             current = self.open_questions()
             notified = self.data['notified']
             fresh = [k for k in current if k not in notified]
-            # A question closed elsewhere: one silent push lets the phone remove its notification.
+            # A question closed elsewhere: one quiet push lets the phone remove its notification.
             closed = [k for k in (self.last_open or ()) if k not in current]
             self.last_open = set(current)
             for k in current:
@@ -449,37 +604,19 @@ class AppPush:
             # Remember closed questions for two days so a card missing for one feeder run does not ring again.
             self.data['notified'] = {k: v for k, v in notified.items() if k in current or now - v < 2 * 86400}
             self.save()
-            subs = list(self.data['subscriptions'])
+            devices = [d['token'] for d in self.data['devices']]
         if not fresh and not closed:
             return None
-        payload = {'type': 'sync', 'count': len(current), 'new': [current[k] for k in fresh[:3]], 'more': max(0, len(fresh) - 3)}
-        gone = [s['endpoint'] for s in subs if self.sender(s, payload) == 'gone']
+        payload = {'type': 'sync', 'new': str(len(fresh)), 'open': str(len(current))}  # FCM data values are strings
+        gone = [t for t in devices if self.sender(t, payload, bool(fresh)) == 'gone']
         if gone:
             with self.lock:
-                self.data['subscriptions'] = [s for s in self.data['subscriptions'] if s['endpoint'] not in gone]
+                self.data['devices'] = [d for d in self.data['devices'] if d['token'] not in gone]
                 self.save()
         return payload
 
-    def _send(self, subscription, payload):
-        endpoint = subscription.get('endpoint', '')
-        if not self.allowed(endpoint):
-            return 'gone'
-        data = json.dumps(payload, ensure_ascii=False).encode()
-        while len(data) > 3000 and payload['new']:  # one aes128gcm record
-            payload = dict(payload, new=payload['new'][:-1], more=payload['more'] + 1)
-            data = json.dumps(payload, ensure_ascii=False).encode()
-        keys = subscription.get('keys') or {}
-        body = webpush.encrypt(data, keys.get('p256dh', ''), keys.get('auth', ''))
-        request = urllib.request.Request(endpoint, data=body, method='POST', headers={
-            'Authorization': self.vapid.header(endpoint), 'Content-Encoding': 'aes128gcm',
-            'Content-Type': 'application/octet-stream', 'TTL': str(6 * 3600), 'Urgency': 'high'})
-        try:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                return 'sent' if 200 <= response.status < 300 else 'failed'
-        except urllib.error.HTTPError as exc:
-            return 'gone' if exc.code in (404, 410) else 'failed'
-        except (urllib.error.URLError, OSError, TimeoutError):
-            return 'failed'
+    def _send(self, token, payload, high):
+        return self.firebase.send(token, payload, high)
 
     def loop(self, interval=15):
         # The first pass only learns what is open now, so a restart does not ring for old questions.
@@ -499,3 +636,18 @@ class AppPush:
                     self.tick()
             except Exception as exc:  # never stop the loop
                 print(f'app push: {type(exc).__name__}', flush=True)
+
+
+def main(argv=None):
+    """`python -m cuntrol.app_api check-fcm --state DIR`: test the Firebase files without a phone."""
+    import argparse
+    parser = argparse.ArgumentParser(prog='python -m cuntrol.app_api')
+    parser.add_argument('command', choices=['check-fcm'])
+    parser.add_argument('--state', default=str(Path.home() / '.local/state/cuntrol'))
+    parser.add_argument('--folder', help='folder with the two Firebase files (default: <state>/firebase)')
+    args = parser.parse_args(argv)
+    print(Firebase(args.folder or Path(args.state) / 'firebase').check())
+
+
+if __name__ == '__main__':
+    main()

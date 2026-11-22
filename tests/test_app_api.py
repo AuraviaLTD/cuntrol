@@ -7,8 +7,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import Mock
 
-from cuntrol import webpush
-from cuntrol.app_api import AppApi
+from cuntrol.app_api import CRYPTO, AppApi
 from cuntrol.server import App
 
 
@@ -237,26 +236,144 @@ class AppApiTests(unittest.TestCase):
 
     # ---------------------------------------------------------------- push
 
-    def test_push_only_to_allowed_distributors_and_quiet_start(self):
-        if not webpush.AVAILABLE:
-            self.skipTest('cryptography not installed')
-        sent = []
-        self.api.push.sender = lambda sub, payload: (sent.append(payload), 'sent')[1]
-        keys = {'p256dh': 'BA' + 'A' * 85, 'auth': 'A' * 22}
-        with self.assertRaises(ValueError):
-            self.api.push.register('https://evil.example/up', keys)
-        self.assertTrue(self.api.push.register('https://ntfy.sh/upAbC?up=1', keys)['ok'])
-        self.assertIsNone(self.api.push.tick())
-        (self.root / 'records' / 'new.json').write_text(json.dumps(dict(self.card, id='task:new', title='Neue Frage')))
-        self.app.refresh()
-        payload = self.api.push.tick()
-        self.assertEqual([n['target'] for n in payload['new']], ['cockpit:task:new'])
-        self.assertIsNone(self.api.push.tick())
-        self.write_phantasia('tokA', needs_owner=False)  # answered elsewhere: one silent sync
-        self.assertEqual(self.api.push.tick()['new'], [])
-        self.assertIsNone(self.api.push.tick())
-        self.assertEqual(len(sent), 2)
+    def firebase_files(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        folder = self.root / 'state' / 'firebase'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'google-services.json').write_text(json.dumps({
+            'project_info': {'project_number': '123456789', 'project_id': 'cuntrol-test'},
+            'client': [{'client_info': {'mobilesdk_app_id': '1:123456789:android:abc',
+                                        'android_client_info': {'package_name': 'lol.cuntrol.app'}},
+                        'api_key': [{'current_key': 'AIza-test'}]},
+                       {'client_info': {'mobilesdk_app_id': '1:123456789:android:other',
+                                        'android_client_info': {'package_name': 'com.example.other'}},
+                        'api_key': [{'current_key': 'AIza-other'}]}]}))
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption()).decode()
+        (folder / 'service-account.json').write_text(json.dumps({
+            'type': 'service_account', 'project_id': 'cuntrol-test', 'private_key': pem,
+            'client_email': 'cuntrol-fcm@cuntrol-test.iam.gserviceaccount.com',
+            'token_uri': 'https://evil.example/token'}))  # never used: the token URL is fixed
+        return key.public_key()
 
+    def fake_google(self, fcm_status=200, fcm_error=None):
+        import io
+        calls = []
+
+        class Response:
+            def __init__(self, body):
+                self.body, self.status = body, 200
+
+            def read(self):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def urlopen(request, timeout=None):
+            calls.append(request)
+            if request.full_url == 'https://oauth2.googleapis.com/token':
+                return Response(json.dumps({'access_token': 'ya29.test', 'expires_in': 3599}).encode())
+            self.assertEqual(request.full_url, 'https://fcm.googleapis.com/v1/projects/cuntrol-test/messages:send')
+            if fcm_status != 200:
+                body = json.dumps({'error': {'code': fcm_status, 'status': 'X', 'details': [
+                    {'@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', 'errorCode': fcm_error}]}}).encode()
+                raise urllib.error.HTTPError(request.full_url, fcm_status, 'err', {}, io.BytesIO(body))
+            return Response(b'{"name": "projects/cuntrol-test/messages/1"}')
+        return calls, urlopen
+
+    def test_push_needs_the_firebase_files(self):
+        self.assertFalse(self.api.sync_payload()['push']['available'])
+        with self.assertRaises(ValueError):
+            self.api.push.register('f' * 15)
+        (self.root / 'state' / 'app-push.json').write_text(json.dumps({'subscriptions': [{'endpoint': 'https://ntfy.sh/x'}]}))
+        self.assertEqual(AppApi(self.app, start=False).push.data['devices'], [])  # the UnifiedPush file of 1.0 still loads
+
+    def test_push_says_nothing_about_the_question_and_starts_quiet(self):
+        if not CRYPTO:
+            self.skipTest('cryptography not installed')
+        self.firebase_files()
+        info = self.api.sync_payload()['push']
+        self.assertTrue(info['available'])
+        self.assertEqual(info['firebase'], {'project_id': 'cuntrol-test', 'sender_id': '123456789', 'apps': {
+            'lol.cuntrol.app': {'app_id': '1:123456789:android:abc', 'api_key': 'AIza-test'}}})
+        self.assertNotIn('private_key', json.dumps(info))
+        sent = []
+        self.api.push.sender = lambda token, payload, high: (sent.append((token, payload, high)), 'sent')[1]
+        with self.assertRaises(ValueError):
+            self.api.push.register('https://ntfy.sh/up')
+        self.assertTrue(self.api.push.register('cAAAAAAAAAAAAAAAAAAAAA')['ok'])
+        self.assertIsNone(self.api.push.tick())  # what was open before the device registered never rings
+        (self.root / 'records' / 'new.json').write_text(json.dumps(dict(self.card, id='task:new', title='Geheime Kundenfrage',
+                                                                        project='Kunde Meier')))
+        self.app.refresh()
+        self.assertEqual(self.api.push.tick(), {'type': 'sync', 'new': '1', 'open': '4'})
+        self.assertIsNone(self.api.push.tick())
+        self.write_phantasia('tokA', needs_owner=False)  # answered elsewhere: one quiet wake-up
+        self.assertEqual(self.api.push.tick()['new'], '0')
+        self.assertIsNone(self.api.push.tick())
+        self.assertEqual([high for _, _, high in sent], [True, False])
+        for text in ('Geheime', 'Meier', 'Refund', 'task:', 'phantasia'):
+            self.assertNotIn(text, json.dumps(sent))
+
+    def test_fcm_message_is_signed_data_only_and_dead_tokens_are_dropped(self):
+        if not CRYPTO:
+            self.skipTest('cryptography not installed')
+        import base64
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+        public = self.firebase_files()
+        self.api.push.register('cAAAAAAAAAAAAAAAAAAAAA')
+        self.api.push.register('dBBBBBBBBBBBBBBBBBBBBB')
+        calls, urlopen = self.fake_google(404, 'UNREGISTERED')
+        (self.root / 'records' / 'new.json').write_text(json.dumps(dict(self.card, id='task:new', title='Neu')))
+        self.app.refresh()
+        with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
+            self.assertEqual(self.api.push.tick()['new'], '1')
+        self.assertEqual(self.api.push.data['devices'], [])
+        token_calls = [c for c in calls if 'oauth2' in c.full_url]
+        self.assertEqual(len(token_calls), 1)  # the access token is reused
+        assertion = dict(x.split('=', 1) for x in token_calls[0].data.decode().split('&'))['assertion']
+        header, claims, signature = assertion.split('.')
+        pad = lambda t: base64.urlsafe_b64decode(t + '=' * (-len(t) % 4))
+        public.verify(pad(signature), f'{header}.{claims}'.encode(), padding.PKCS1v15(), hashes.SHA256())
+        claims = json.loads(pad(claims))
+        self.assertEqual((claims['iss'], claims['aud'], claims['scope']), (
+            'cuntrol-fcm@cuntrol-test.iam.gserviceaccount.com', 'https://oauth2.googleapis.com/token',
+            'https://www.googleapis.com/auth/firebase.messaging'))
+        sends = [json.loads(c.data) for c in calls if 'fcm.googleapis' in c.full_url]
+        self.assertEqual(len(sends), 2)
+        message = sends[0]['message']
+        self.assertEqual(message['fid'], 'cAAAAAAAAAAAAAAAAAAAAA')
+        self.assertNotIn('token', message)
+        self.assertNotIn('notification', message)
+        self.assertEqual(message['data'], {'type': 'sync', 'new': '1', 'open': '4'})
+        self.assertEqual(message['android'], {'priority': 'HIGH', 'ttl': '21600s', 'collapse_key': 'cuntrol'})
+        self.assertFalse(sends[0]['validate_only'])
+        self.assertEqual([c.headers['Authorization'] for c in calls if 'fcm.googleapis' in c.full_url], ['Bearer ya29.test'] * 2)
+
+    def test_fcm_check_without_a_phone(self):
+        if not CRYPTO:
+            self.skipTest('cryptography not installed')
+        from unittest.mock import patch
+        self.assertIn('fehlen', self.api.push.firebase.check())
+        self.firebase_files()
+        calls, urlopen = self.fake_google(400, 'INVALID_ARGUMENT')
+        with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
+            self.assertEqual(self.api.push.firebase.check(), 'FCM-Zugang funktioniert.')
+        self.assertTrue(json.loads(calls[-1].data)['validate_only'])
+        calls, urlopen = self.fake_google(404, 'UNREGISTERED')
+        with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
+            self.assertEqual(self.api.push.firebase.check(), 'FCM-Zugang funktioniert.')
+        calls, urlopen = self.fake_google(403, 'PERMISSION_DENIED')  # a key without the FCM role
+        with patch('cuntrol.app_api.urllib.request.urlopen', urlopen):
+            self.assertIn('403', self.api.push.firebase.check())
 
 if __name__ == '__main__':
     unittest.main()

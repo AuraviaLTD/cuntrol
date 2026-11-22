@@ -21,8 +21,8 @@ android {
         applicationId = "lol.cuntrol.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     signingConfigs {
@@ -76,8 +76,10 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    // UnifiedPush: push without Google services. Decrypts RFC 8291 itself (Tink).
-    implementation("org.unifiedpush.android:connector:3.3.6")
+    // Google FCM for push: wake-ups without content. The project comes from Cuntrol at run time.
+    implementation("com.google.firebase:firebase-messaging:26.0.2")
+    // Already in the APK through Firebase; declared to ask whether Play services are there.
+    implementation("com.google.android.gms:play-services-base:18.9.0")
 
     // Screens rendered on the JVM (Robolectric native graphics) with fictional demo data.
     testImplementation("junit:junit:4.13.2")

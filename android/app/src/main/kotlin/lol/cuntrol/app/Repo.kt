@@ -89,14 +89,14 @@ object Repo {
 
     /** Sign out. Answers still waiting would be lost, so the UI asks first. */
     fun signOut() {
-        val endpoint = settings.pushEndpoint
+        val hadPush = settings.pushRegistered != null
         cache.delete()
         db.clearAll()
         _data.value = SyncData.empty()
         refreshOps()
         _status.value = Status()
         Notifier.cancelAll(context)
-        if (endpoint != null) Push.unregister(context)
+        if (hadPush) Push.unregister()
     }
 
     /** The session was rejected: show the login, but keep cache and outbox for after the new login. */
@@ -110,7 +110,7 @@ object Repo {
     /** Send what waits, then fetch the current state. Safe to call from UI, worker and push at once. */
     suspend fun sync(): Status = withContext(Dispatchers.IO) {
         if (settings.session == null) return@withContext _status.value.copy(loggedIn = false)
-        syncLock.withLock {
+        val result = syncLock.withLock {
             _status.value = _status.value.copy(syncing = true)
             val before = outbox.all().associateBy { it.opId }
             val drained = outbox.drain(client)
@@ -144,9 +144,11 @@ object Repo {
             updateNotifications()
             status = status.copy(syncing = false)
             _status.value = status
-            if (status.online == true) Push.ensureRegistered(context, _data.value)
             status
         }
+        // Outside the lock: fetching an FCM token may take a while and must not hold up other syncs.
+        if (result.online == true) runCatching { Push.ensureRegistered(context, _data.value) }
+        result
     }
 
     private fun updateNotifications() {

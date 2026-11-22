@@ -96,8 +96,8 @@ class MainActivity : ComponentActivity() {
                     is Screen.Chat -> ChatScreen(data.card(current.id), data, ops, status.online == true, toast,
                         onDetails = { screen = Screen.Cockpit(current.id) }) { screen = Screen.Main }
                     is Screen.Inbox -> InboxDetail(data.inboxCard(current.id), data, ops, status.online == true, toast) { screen = Screen.Main }
-                    Screen.Settings -> SettingsScreen(status, data, ops, pushInfo(data), theme,
-                        onPush = { setUpPush(toast) },
+                    Screen.Settings -> SettingsScreen(status, data, ops, Push.describe(this, data), theme,
+                        onPush = { Push.reset(); toast("Push wird eingerichtet …"); scope.launch { Repo.sync() } },
                         onTheme = { theme = it; Repo.settings.theme = it },
                         onSignOut = { Repo.signOut(); screen = Screen.Main },
                         onBack = { screen = Screen.Main })
@@ -131,24 +131,6 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-    }
-
-    private fun pushInfo(data: lol.cuntrol.core.SyncData): String {
-        val distributors = Push.distributors(this)
-        return when {
-            data.pushKey == null -> "Cuntrol bietet auf srv0 noch keinen App-Push an."
-            Repo.settings.pushRegistered != null -> "Sofort-Benachrichtigungen sind an (über ${distributors.firstOrNull() ?: "UnifiedPush"})."
-            distributors.isEmpty() -> "Für Sofort-Benachrichtigungen die App „ntfy“ installieren (F-Droid oder Play Store), dann hier einrichten. " +
-                "ntfy sieht nur verschlüsselte Nachrichten."
-            else -> "Push-App gefunden: ${distributors.joinToString()}. Noch nicht eingerichtet."
-        }
-    }
-
-    private fun setUpPush(toast: (String) -> Unit) {
-        val data = Repo.data.value
-        if (data.pushKey == null) return toast("Cuntrol bietet auf srv0 noch keinen App-Push an.")
-        if (Push.distributors(this).isEmpty()) return toast("Bitte zuerst die App „ntfy“ installieren.")
-        Push.setUp(this, data) { ok -> toast(if (ok) "Push wird eingerichtet …" else "Keine Push-App ausgewählt.") }
     }
 
     companion object {

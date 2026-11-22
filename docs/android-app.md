@@ -15,8 +15,9 @@ readable and answerable without a connection. It lives in `android/`.
   only action is "Öffnen": nothing can be decided from the shade or lock screen,
   and the lock screen shows no content. Answered elsewhere, the notification goes.
 - **Storage:** cache, outbox, session and tunnel credentials are encrypted with
-  AES-256-GCM under a key in the Android Keystore. No cloud backup, no analytics,
-  no trackers. Dependencies: AndroidX, Compose, OkHttp, UnifiedPush connector.
+  AES-256-GCM under a key in the Android Keystore. No cloud backup, no analytics.
+  Dependencies: AndroidX, Compose, OkHttp, and Firebase Messaging (Google Play
+  services) for push; see "Push" for what Google sees.
 - **German UI** in Cuntrol's palette: light, and "Violett" in dark mode.
 
 ## Answers: exactly once, never onto a changed card
@@ -65,16 +66,52 @@ cockpit's Host, Origin, login and CSRF checks, push loop started in `main`):
 - `GET /app/api/session`: a fresh CSRF token after a restart.
 - `POST /app/api/op` / `GET /app/api/op?id=`: the ledger
   (`<state>/app-ops.sqlite3`, kept 30 days).
-- `POST /app/api/push/register` / `unregister`: UnifiedPush endpoints
-  (`<state>/app-push.json`). Allowed distributor hosts: `ntfy.sh` and Mozilla
-  autopush by default; add a self-hosted ntfy as `"app": {"push_hosts": [...]}` in
-  the cockpit config.
+- `POST /app/api/push/register` / `unregister`: the phone's Firebase
+  Installation ID (`<state>/app-push.json`, at most five devices).
 
-Push messages are Web Push encrypted (RFC 8291, the inbox's VAPID key) for the
-phone; the distributor sees ciphertext only. A message only lists which questions
-are new (title, card); the app then syncs and builds the notification itself. A
-silent message follows when a question closes elsewhere. Without push the app
-syncs every 15 minutes in the background and every 30 seconds while open.
+## Push (Google FCM)
+
+Push goes through Google's FCM (Veit's decision, 22 Nov 2026: one app, no
+second push app). A message is a data-only wake-up without content:
+`{"type": "sync", "new": "1", "open": "4"}`. Google sees that a message arrived
+and when, never which question, card or customer. The app syncs and builds the
+notification itself, so a tap opens exactly that card and the lock-screen rule
+holds. New questions go out with high priority; a question closed elsewhere sends
+one normal-priority message so the phone can remove its notification. If the phone
+cannot reach Cuntrol after a push, it shows only "Neue Frage in Cuntrol". Without
+push the app syncs every 15 minutes in the background and every 30 seconds while
+open.
+
+The app has no Firebase project built in. Cuntrol hands the project's public
+values (project id, sender number, app id, API key) to the phone in the sync, and
+the app starts Firebase with them: no rebuild when the project is set up or
+changed. FCM addresses the phone by its Firebase Installation ID
+(`register()` / `onRegistered`, message field `fid`); FCM's registration tokens
+are deprecated. Auto-init stays off until the first login; Firebase analytics and
+delivery statistics are off.
+
+Setting up (Veit, once):
+
+1. [Firebase console](https://console.firebase.google.com): new project, Google
+   Analytics **off**. Add an Android app with the package `lol.cuntrol.app`
+   (optionally `lol.cuntrol.app.debug` for debug builds) and download
+   `google-services.json`. No SHA-1 needed.
+2. Google Cloud console of the same project → IAM → Service accounts: create
+   `cuntrol-fcm` with only the role **Firebase Cloud Messaging API Admin**, then
+   Keys → Add key → JSON. (The default `firebase-adminsdk` key works too, but may do
+   far more.)
+3. On srv0: put both files into `~/.local/state/cuntrol/firebase/` as
+   `google-services.json` and `service-account.json`, `chmod 600`. Another folder
+   can be set as `"app": {"firebase_dir": "…"}` in the cockpit config. Cuntrol reads
+   them when they change; no restart.
+4. Check without a phone: `~/git/cuntrol/.venv/bin/python -m cuntrol.app_api check-fcm`
+   must print "FCM-Zugang funktioniert." (a `validate_only` send to a made-up
+   installation ID: Google checks the key, then refuses the target).
+5. In the app the next sync registers the phone; Einstellungen →
+   Benachrichtigungen says "Sofort-Benachrichtigungen sind an (Google FCM)".
+
+Cuntrol calls only `oauth2.googleapis.com/token` and
+`fcm.googleapis.com/v1/projects/<id>/messages:send`, whatever the files say.
 
 ## Build and install
 
@@ -100,8 +137,8 @@ browser once). Then in the app:
    valid 5 minutes) or the access key. The app keeps its own address and uses
    only the `/pair/…` part of the link.
 2. **Tunnel:** the Cloudflare Access service token (Client-Id and Secret).
-3. **Benachrichtigungen:** install the ntfy app (F-Droid or Play Store), then
-   ⋯ → "Sofort-Benachrichtigungen einrichten".
+3. **Benachrichtigungen:** allow them when asked. Push starts by itself once
+   the Firebase files are on srv0 (see "Push").
 
 ## Tunnel (Cloudflare)
 
@@ -170,10 +207,11 @@ limited to DNS edit for `cuntrol.lol`, in place of `dns porkbun`.
 - `android/core` (JVM): outbox states, exactly-once under lost responses,
   restarts and two parallel drains, follow-up token, changed revision, answered
   elsewhere, unclear delivery, CSRF refresh, Cloudflare Access rejection, the
-  "Für mich" rules, notification planning, chat timeline.
+  "Für mich" rules, notification planning, chat timeline, FCM registration.
 - `LiveDemoTest`: the airplane test against a real demo cockpit (fictional data,
   own port and state, stub decision page). Run with
   `CUNTROL_E2E_URL=http://127.0.0.1:18899 CUNTROL_E2E_DIR=<demo dir>`; it is
   skipped otherwise and must never point at the live cockpit.
-- `tests/test_app_api.py`: ledger, conflicts, instance pinning, push allowlist,
-  and the HTTP routing in the cockpit.
+- `tests/test_app_api.py`: ledger, conflicts, instance pinning, push without
+  content and with quiet start, the signed FCM request against a fake Google, dead
+  tokens, `check-fcm`, and the HTTP routing in the cockpit.

@@ -110,18 +110,19 @@ object Notifier {
         if (plan.notified.isEmpty()) nm.cancel(GROUP, ID)
     }
 
-    /** Push arrived, but Cuntrol could not be read: show what the push itself said. */
-    fun fallback(context: Context, title: String, body: String, target: Target?) {
+    /** A push said "new questions", but Cuntrol could not be read. The push names none, so this one says only that. */
+    fun fallback(context: Context, count: Int) {
         if (!allowed(context)) return
+        val title = if (count == 1) "Neue Frage in Cuntrol" else "$count neue Fragen in Cuntrol"
+        val body = "Cuntrol war gerade nicht erreichbar. Öffnen lädt den Stand."
         val n = NotificationCompat.Builder(context, Channel.COCKPIT.id)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(title).setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$body\n\nCuntrol war gerade nicht erreichbar; der Stand kann veraltet sein."))
-            .setContentIntent(openIntent(context, target)).addAction(0, "Öffnen", openIntent(context, target))
+            .setContentIntent(openIntent(context, null)).addAction(0, "Öffnen", openIntent(context, null))
             .setAutoCancel(true).setGroup(GROUP)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify("push:" + (target?.encode() ?: title), ID, n) }
+        runCatching { NotificationManagerCompat.from(context).notify("push", ID, n) }
     }
 
     /** After the plane lands: what happened to the answers sent from the outbox. */

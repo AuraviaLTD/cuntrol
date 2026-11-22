@@ -332,8 +332,8 @@ fun SettingsScreen(status: Status, data: SyncData, ops: List<Op>, pushInfo: Stri
         Surface {
             Text("Benachrichtigungen", style = MaterialTheme.typography.titleMedium, color = p.ink)
             Muted(pushInfo, Modifier.padding(top = 4.dp))
-            Outline("Sofort-Benachrichtigungen einrichten", onClick = onPush)
-            Muted("Ohne Push-App prüft Cuntrol etwa alle 15 Minuten im Hintergrund auf neue Fragen.", Modifier.padding(top = 6.dp))
+            Outline("Push erneut einrichten", onClick = onPush)
+            Muted("Ohne Push prüft Cuntrol etwa alle 15 Minuten im Hintergrund auf neue Fragen.", Modifier.padding(top = 6.dp))
         }
         Surface {
             Text("Darstellung", style = MaterialTheme.typography.titleMedium, color = p.ink)

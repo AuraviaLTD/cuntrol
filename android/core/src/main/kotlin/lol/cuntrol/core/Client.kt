@@ -230,15 +230,16 @@ class CuntrolClient(
 
     // ------------------------------------------------------------ push
 
-    fun registerPush(endpoint: String, p256dh: String, auth: String): Boolean = runCatching {
-        val body = JSONObject().put("endpoint", endpoint).put("keys", JSONObject().put("p256dh", p256dh).put("auth", auth))
+    /** Tell Cuntrol this phone's Firebase Installation ID, which FCM messages are addressed to. */
+    fun registerPush(fid: String): Boolean = runCatching {
+        val body = JSONObject().put("kind", "fcm").put("fid", fid)
         val r = post("/app/api/push/register", body, 20_000)
         if (r.code == 403 && json(r)?.str("code") == "csrf_expired" && refreshCsrf()) {
             post("/app/api/push/register", body, 20_000).code == 200
         } else r.code == 200
     }.getOrDefault(false)
 
-    fun unregisterPush(endpoint: String): Boolean = runCatching {
-        post("/app/api/push/unregister", JSONObject().put("endpoint", endpoint), 20_000).code == 200
+    fun unregisterPush(fid: String): Boolean = runCatching {
+        post("/app/api/push/unregister", JSONObject().put("fid", fid), 20_000).code == 200
     }.getOrDefault(false)
 }

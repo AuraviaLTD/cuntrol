@@ -202,9 +202,15 @@ class Settings(private val db: Db) : SessionStore {
     var accessClientSecret: String?
         get() = db.get("cf_secret")
         set(value) = db.put("cf_secret", value?.trim()?.ifEmpty { null })
-    var pushEndpoint: String?
-        get() = db.get("push_endpoint")
-        set(value) = db.put("push_endpoint", value)
+    /** The Firebase project Cuntrol named in the last sync (FirebaseConfig.encode()). */
+    var firebase: String?
+        get() = db.get("firebase")
+        set(value) = db.put("firebase", value)
+    /** This phone's Firebase Installation ID, as FCM reported it. */
+    var pushId: String?
+        get() = db.get("push_id")
+        set(value) = db.put("push_id", value)
+    /** The installation ID Cuntrol has confirmed; null when it must be registered (again). */
     var pushRegistered: String?
         get() = db.get("push_registered")
         set(value) = db.put("push_registered", value)
