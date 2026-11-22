@@ -1,0 +1,12 @@
+[Unit]
+Description=Cloudflare Tunnel to Cuntrol (cuntrol.lol, behind Cloudflare Access)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/cloudflared --no-autoupdate tunnel --config %h/.config/cuntrol/cloudflared.yml run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

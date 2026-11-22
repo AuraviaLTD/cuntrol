@@ -246,6 +246,10 @@ on Tailscale and the serving desktop. This installs a full-screen cockpit; nativ
 Android home-screen card widgets need a separate Android companion and are not
 included in this release.
 
+A native Android app with an encrypted offline cache, an outbox for answers given
+without a connection, and notifications that open the exact card is in `android/`;
+see [the Android app notes](docs/android-app.md).
+
 ## Shared access and project overview
 
 With `resume_after_unlock: true`, a successful native rbw unlock continues all
