@@ -1,0 +1,132 @@
+package lol.cuntrol.core
+
+import org.json.JSONObject
+
+/** One delivery receipt of a cockpit reply, as the server reports it. */
+data class Reply(
+    val id: String,
+    val revision: String,
+    val body: String,
+    val state: String,
+    val receipt: String,
+    val at: Double,
+)
+
+/** One entry of a card's history since the owner last marked it seen. */
+data class Change(val summary: String, val at: Double)
+
+/** A cockpit card (`/api/snapshot`). The raw JSON stays available for detail rendering. */
+class CockpitCard(val json: JSONObject) {
+    val id: String = json.text("id")
+    val title: String = json.text("title")
+    val project: String = json.text("project")
+    val kind: String = json.text("kind")
+    val status: String = json.text("status")
+    val outcome: String = json.text("outcome")
+    val next: String = json.text("next")
+    val waitingOn: String = json.text("waiting_on")
+    val details: String = json.text("details")
+    val evidence: String = json.text("evidence")
+    val visibility: String = json.text("visibility")
+    val revision: String = json.text("revision")
+    val unread: Boolean = json.bool("unread") == true
+    val archived: Boolean = json.bool("archived") == true
+    val needsOwner: Boolean = json.bool("needs_owner") == true
+    val choices: List<String> = json.arr("choices").strings()
+    val urgency: String = json.str("urgency") ?: "normal"
+    val dueAt: String? = json.str("due_at")
+    val dueOn: String? = json.str("due_on")
+    val verifiedAt: String = json.text("verified_at")
+    val threadId: String? = json.str("thread_id")
+    val attentionGroup: String? = json.str("attention_group")
+    val ownerState: String = json.text("owner_state")
+    val sourceError: String? = json.str("source_error")
+    val sourceUrl: String? = json.str("source_url")
+    val codex: JSONObject? = json.obj("codex")
+    val goalPrimary: Boolean = json.bool("goal_primary") == true
+    val goalWorkState: String? = json.obj("goal")?.str("work_state")
+    val paperclipExecution: String? = json.str("paperclip_execution")
+    val replyAvailable: Boolean = json.obj("reply_delivery")?.bool("available") ?: false
+    val replyUnavailableMessage: String = json.obj("reply_delivery")?.text("message") ?: ""
+    val replies: List<Reply> = json.arr("replies").objects().map {
+        Reply(it.text("id"), it.text("revision"), it.text("body"), it.text("state"), it.text("receipt"), it.double("at") ?: 0.0)
+    }
+    val changes: List<Change> = json.arr("changes").objects().map { Change(it.text("summary"), it.double("at") ?: 0.0) }
+
+    val isPaperclip: Boolean get() = id.startsWith("paperclip-")
+    val ownerUnavailable: Boolean get() = ownerState == "archived" || ownerState == "removed"
+}
+
+/** The result Cuntrol stored for an answer to one inbox question instance. */
+data class Sent(val result: String, val answer: String, val message: String, val op: String?)
+
+/** A Posteingang card (`/inbox/api/state`): a Phantasia decision or a Claude chat question. */
+class InboxCard(val json: JSONObject) {
+    val id: String = json.text("id")
+    val title: String = json.text("title")
+    val project: String = json.text("project")
+    val kind: String = json.text("kind")
+    val status: String = json.text("status")
+    val needsOwner: Boolean = json.bool("needs_owner") == true
+    val outcome: String = json.text("outcome")
+    val next: String = json.text("next")
+    val urgency: String = json.str("urgency") ?: "normal"
+    val type: String = json.text("type")
+    val chat: String = json.text("chat")
+    val chatTitle: String = json.text("chat_title")
+    val options: List<String> = json.arr("options").strings()
+    val recommended: Int? = json.int("recommended")
+    val customer: String = json.text("customer")
+    val question: String = json.text("question")
+    val case: Int? = json.int("case")
+    val askedAt: String = json.text("asked_at")
+    val answeredAt: String? = json.str("answered_at")
+    val answer: String? = json.str("answer")
+    val lastActivity: String? = json.str("last_activity")
+    val dismissed: Boolean = json.bool("dismissed") == true
+    val previousAnswer: String? = json.str("previous_answer")
+    val caseUrl: String? = json.str("case_url")
+    val pageUrl: String? = json.str("page_url")
+    val sent: Sent? = json.obj("sent")?.let { Sent(it.text("result"), it.text("answer"), it.text("message"), it.str("op")) }
+
+    /**
+     * The question instance. Phantasia reuses a case's question id for a follow-up
+     * and changes only its token, so answers, hides and notifications belong to the
+     * instance, never to the id alone (see `Inbox.instance()` in cuntrol/inbox.py).
+     * The server sends a hash of it; the token itself never reaches the phone.
+     */
+    val instanceKey: String = json.str("instance_key") ?: "$id|$askedAt"
+
+    val isSupport: Boolean get() = type == "phantasia"
+    val isClaude: Boolean get() = type == "claude"
+    val isChat: Boolean get() = type == "claude-chat"
+
+    /** Same rule as the web inbox: open, not hidden, and no answer recorded for this instance. */
+    val isOpen: Boolean
+        get() = needsOwner && !dismissed && kind != "Project" &&
+            (sent?.result !in setOf("saved", "unknown", "closed", "sending"))
+}
+
+/** Everything one sync returned. Kept encrypted on the phone and shown offline. */
+class SyncData(val json: JSONObject) {
+    val etag: String = json.text("etag")
+    val fetchedAt: Long = json.optLong("fetched_at", 0L)
+    val cockpit: JSONObject = json.obj("cockpit") ?: JSONObject()
+    val inbox: JSONObject? = json.obj("inbox")
+    val csrf: String = json.str("csrf") ?: cockpit.text("csrf")
+    val demo: Boolean = cockpit.bool("demo") == true
+    val sourceError: String? = cockpit.str("source_error")
+    val cards: List<CockpitCard> = cockpit.arr("cards").objects().map(::CockpitCard)
+    val inboxCards: List<InboxCard> = (inbox?.arr("cards")?.objects() ?: emptyList()).map(::InboxCard)
+    /** True when the server speaks the app protocol (`/app/api/`) and can take answers. */
+    val outboxSupported: Boolean = json.bool("outbox") == true
+
+    fun card(id: String): CockpitCard? = cards.firstOrNull { it.id == id }
+    fun inboxCard(id: String): InboxCard? = inboxCards.firstOrNull { it.id == id }
+
+    fun withFetchedAt(at: Long): SyncData = SyncData(JSONObject(json.toString()).put("fetched_at", at))
+
+    companion object {
+        fun empty(): SyncData = SyncData(JSONObject())
+    }
+}
