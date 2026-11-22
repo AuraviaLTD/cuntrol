@@ -59,7 +59,7 @@ private fun Back(onBack: () -> Unit, title: String) {
 
 /** Everything the cockpit's detail dialog shows, plus this phone's outbox for the card. */
 @Composable
-fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onBack: () -> Unit) {
+fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onChat: () -> Unit, onBack: () -> Unit) {
     val p = palette
     val uri = LocalUriHandler.current
     var draft by rememberSaveable((c?.id ?: "") + ":draft") { mutableStateOf("") }
@@ -116,7 +116,10 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
 
         // ---------------- answer
         val canReply = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c)
-        Text("Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 18.dp))
+        Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.weight(1f))
+            if (c.replyAvailable) LinkButton("Als Chat") { onChat() }
+        }
         if (!canReply) Muted(c.replyUnavailableMessage.ifBlank { "Für diese Karte ist hier keine Antwort möglich." }, Modifier.padding(top = 4.dp))
         else {
             val choices = if (waitingHere) emptyList() else Attention.orderedChoices(if (c.needsOwner) c.choices else emptyList())

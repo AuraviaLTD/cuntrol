@@ -91,6 +91,19 @@ class QuestionsTest {
         assertTrue(q.all { it.channel == Channel.SUPPORT })
     }
 
+    @Test fun `chat shows the agent's updates, my replies and what waits in the outbox`() {
+        val card = cockpitCard("task:chat", replies = listOf(Reply("r1", "r1", "Bitte weiter", "delivered", "", 2000.0))) {
+            put("outcome", "Entwurf fertig"); put("verified_at", "1970-01-01T00:16:40Z"); put("next", "Freigeben?")
+        }
+        val queued = Outbox(MemoryOutboxStore(), { 3_000_000L }).reply(card, "Ja, freigeben")
+        val lines = chatTimeline(card, listOf(queued))
+        assertEquals(listOf("agent", "me", "me", "agent"), lines.map { it.from })
+        assertEquals(listOf("Entwurf fertig", "Bitte weiter", "Ja, freigeben"), lines.take(3).map { it.text })
+        assertEquals("Wartet auf Verbindung", lines[2].caption)
+        assertEquals("Offene Frage", lines.last().caption)
+        assertEquals(listOf("task:chat"), chats(sync(listOf(card), emptyList()), emptyList()).map { it.id })
+    }
+
     @Test fun `notification targets survive encoding`() {
         val t = Target(Target.INBOX, "claude:local_1:toolu_2")
         assertEquals(t, Target.decode(t.encode()))

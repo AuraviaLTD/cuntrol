@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import lol.cuntrol.app.ui.ChatScreen
 import lol.cuntrol.app.ui.CockpitDetail
 import lol.cuntrol.app.ui.CuntrolTheme
 import lol.cuntrol.app.ui.InboxDetail
@@ -38,6 +39,7 @@ sealed interface Screen {
     data object Main : Screen
     data class Cockpit(val id: String) : Screen
     data class Inbox(val id: String) : Screen
+    data class Chat(val id: String) : Screen
     data object Settings : Screen
     data object Login : Screen
 }
@@ -87,8 +89,12 @@ class MainActivity : ComponentActivity() {
                         onLogin = { Repo.settings.session = null; scope.launch { Repo.sync() }; loginRequired() },
                         onCockpit = { screen = Screen.Cockpit(it) },
                         onInbox = { screen = Screen.Inbox(it) },
+                        onChat = { screen = Screen.Chat(it) },
                         snackbar = snackbar, toast = toast)
-                    is Screen.Cockpit -> CockpitDetail(data.card(current.id), data, ops, status.online == true, toast) { screen = Screen.Main }
+                    is Screen.Cockpit -> CockpitDetail(data.card(current.id), data, ops, status.online == true, toast,
+                        onChat = { screen = Screen.Chat(current.id) }) { screen = Screen.Main }
+                    is Screen.Chat -> ChatScreen(data.card(current.id), data, ops, status.online == true, toast,
+                        onDetails = { screen = Screen.Cockpit(current.id) }) { screen = Screen.Main }
                     is Screen.Inbox -> InboxDetail(data.inboxCard(current.id), data, ops, status.online == true, toast) { screen = Screen.Main }
                     Screen.Settings -> SettingsScreen(status, data, ops, pushInfo(data), theme,
                         onPush = { setUpPush(toast) },

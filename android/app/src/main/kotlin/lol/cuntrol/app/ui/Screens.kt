@@ -56,7 +56,7 @@ import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.SyncData
 
-enum class Tab(val label: String) { ForMe("Für mich"), Inbox("Posteingang"), All("Alle"), Outbox("Ausgang") }
+enum class Tab(val label: String) { ForMe("Für mich"), Inbox("Posteingang"), Chats("Chats"), All("Alle"), Outbox("Ausgang") }
 
 // ---------------------------------------------------------------- login
 
@@ -142,7 +142,7 @@ fun StatusLine(status: Status, data: SyncData, ops: List<Op>, onRefresh: () -> U
 fun MainScreen(
     data: SyncData, ops: List<Op>, status: Status, tab: Tab, onTab: (Tab) -> Unit, focus: String?,
     onRefresh: () -> Unit, onSettings: () -> Unit, onLogin: () -> Unit,
-    onCockpit: (String) -> Unit, onInbox: (String) -> Unit, snackbar: SnackbarHostState, toast: (String) -> Unit,
+    onCockpit: (String) -> Unit, onInbox: (String) -> Unit, onChat: (String) -> Unit, snackbar: SnackbarHostState, toast: (String) -> Unit,
 ) {
     val p = palette
     val a = remember(data) { Attention(data.cards, data.demo) }
@@ -158,7 +158,7 @@ fun MainScreen(
         bottomBar = {
             NavigationBar(containerColor = p.nav) {
                 Tab.entries.forEach { t ->
-                    val count = when (t) { Tab.ForMe -> forMe.size; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All -> 0 }
+                    val count = when (t) { Tab.ForMe -> forMe.size; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All, Tab.Chats -> 0 }
                     NavigationBarItem(selected = tab == t, onClick = { onTab(t) },
                         icon = { Text(if (count > 0) count.toString() else "·", fontWeight = FontWeight.Bold, color = if (tab == t) p.accent else p.muted) },
                         label = { Text(t.label) },
@@ -171,6 +171,7 @@ fun MainScreen(
             when (tab) {
                 Tab.ForMe -> ForMeTab(forMe, a, ops, online, toast, onCockpit, data.fetchedAt == 0L)
                 Tab.Inbox -> InboxTab(data, ops, online, focus, toast)
+                Tab.Chats -> ChatsTab(data, ops, onChat)
                 Tab.All -> AllTab(data, a, ops, online, toast, onCockpit)
                 Tab.Outbox -> OutboxTab(ops, data, onCockpit, onInbox, toast)
             }
