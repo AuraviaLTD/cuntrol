@@ -177,7 +177,7 @@ async function send(c, answer) {
   if (answer.text !== undefined && !answer.text.trim()) return toast('Bitte zuerst eine Anweisung schreiben.');
   busy.add(c.id); render();
   try {
-    const r = await api('api/answer', {id: c.id, ...answer});
+    const r = await api('api/answer', {id: c.id, instance: c.instance_key, ...answer});
     if (r.result === 'saved' || r.result === 'unknown' || r.result === 'closed') drafts.delete(c.id);
     toast(r.message);
   } catch (e) { toast(e.message); }
@@ -192,7 +192,7 @@ async function openChat(c) {
 }
 
 async function dismiss(c) {
-  try { await api('api/dismiss', {id: c.id, undo: c.dismissed}); } catch (e) { toast(e.message); }
+  try { await api('api/dismiss', {id: c.id, instance: c.instance_key, undo: c.dismissed}); } catch (e) { toast(e.message); }
   await load();
 }
 

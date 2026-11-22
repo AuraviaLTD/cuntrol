@@ -163,6 +163,27 @@ class InboxServerTests(unittest.TestCase):
         self.assertEqual(self.request('POST', '/inbox/api/answer', {'id': 'phantasia:7:k1', 'option': 0})[1]['result'], 'saved')
         self.assertEqual(parse_qs(urlsplit(self.fetched[-1]).query)['t'], ['new-token'])
 
+    def test_an_answer_for_an_older_question_never_lands_on_the_follow_up(self):
+        self.login()
+        card = next(c for c in self.request('GET', '/inbox/api/state')[1]['cards'] if c['id'] == 'phantasia:7:k1')
+        self.assertEqual(len(card['instance_key']), 64)
+        self.assertNotIn('secret-token', card['instance_key'])
+        seen = card['instance_key']
+        path = Path(self.app.records) / 'phantasia_7_k1.json'
+        record = json.loads(path.read_text())
+        record['inbox'] = {**record['inbox'], 'token': 'new-token', 'asked_at': '2026-01-02T10:00:00Z'}
+        path.write_text(json.dumps(record))  # the feeder put a follow-up on the card
+        with self.assertRaises(inbox.InstanceChanged):
+            self.app.answer('phantasia:7:k1', 0, instance=seen, op='op-1')
+        with self.assertRaises(inbox.InstanceChanged):
+            self.app.dismiss('phantasia:7:k1', instance=seen)
+        self.assertEqual(self.fetched, [])
+        current = self.app.instance_key(self.app.raw_cards()['phantasia:7:k1'])
+        self.assertEqual(self.app.answer('phantasia:7:k1', 0, instance=current, op='op-2')['result'], 'saved')
+        self.assertEqual(self.app.data['sent']['phantasia:7:k1']['op'], 'op-2')
+        status, body, _ = self.request('POST', '/inbox/api/dismiss', {'id': 'phantasia:7:k1', 'instance': seen})
+        self.assertEqual(status, 400)
+
     def test_a_legacy_answer_does_not_hide_a_later_question(self):
         self.app.data['sent']['phantasia:7:k1'] = {'at': 1_700_000_000, 'answer': 'old', 'result': 'saved'}  # 2023
         record = self.app.raw_cards()['phantasia:7:k1']

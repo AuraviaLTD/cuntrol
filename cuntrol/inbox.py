@@ -70,6 +70,10 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
+class InstanceChanged(ValueError):
+    """The card now holds a different question than the one the answer was written for."""
+
+
 class Inbox:
     def __init__(self, cfg):
         self.port = int(cfg.get('port', 18890))
@@ -155,6 +159,16 @@ class Inbox:
         entry = self.data['sent'].get(record['id'])
         return entry if self._applies(entry, record) else None
 
+    def instance_key(self, record):
+        """A public handle for one question instance: a hash, never the Phantasia token."""
+        return hashlib.sha256(self.instance(record).encode()).hexdigest()
+
+    def _check_instance(self, record, instance):
+        # Inside the lock: a client that answered (possibly offline) one question must
+        # never land on the follow-up that the feeder has put on the same card since.
+        if instance is not None and instance != self.instance_key(record):
+            raise InstanceChanged('Die Frage auf dieser Karte hat sich inzwischen geändert. Nichts gesendet.')
+
     def dismissed_for(self, record):
         return self._applies(self.data['dismissed'].get(record['id']), record)
 
@@ -170,6 +184,7 @@ class Inbox:
             if earlier and earlier.get('result') == 'saved':
                 card['previous_answer'] = earlier.get('answer', '')
         card['dismissed'] = self.dismissed_for(record)
+        card['instance_key'] = self.instance_key(record)
         if info.get('type') == 'phantasia':
             if self.case_url and isinstance(info.get('case'), int):
                 card['case_url'] = f"{self.case_url}{info['case']}"
@@ -205,11 +220,11 @@ class Inbox:
         """The inbox's actions. The caller has already checked login, origin and CSRF."""
         card = body.get('id') if isinstance(body.get('id'), str) else ''
         if route == '/inbox/api/answer':
-            return self.answer(card, body.get('option'), body.get('text'))
+            return self.answer(card, body.get('option'), body.get('text'), instance=self._opt(body, 'instance'))
         if route == '/inbox/api/open':
             return self.open_chat(card)
         if route == '/inbox/api/dismiss':
-            return self.dismiss(card, body.get('undo') is True)
+            return self.dismiss(card, body.get('undo') is True, instance=self._opt(body, 'instance'))
         if route == '/inbox/api/push/subscribe':
             return self.subscribe(body.get('subscription'))
         if route == '/inbox/api/push/unsubscribe':
@@ -225,7 +240,14 @@ class Inbox:
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.status, response.read(200_000).decode('utf-8', 'replace')
 
-    def answer(self, card_id, option=None, text=None):
+    @staticmethod
+    def _opt(body, key, limit=128):
+        value = body.get(key)
+        return value if isinstance(value, str) and 0 < len(value) <= limit else None
+
+    def answer(self, card_id, option=None, text=None, instance=None, op=None):
+        """Answer a Phantasia question once. `instance` (from `instance_key`) pins the answer to
+        the question the person saw; `op` is the caller's own id, stored with the result."""
         if not self.decide_url:
             raise ValueError('Für Phantasia ist keine Entscheidungsseite eingerichtet.')
         with self.lock:
@@ -233,6 +255,7 @@ class Inbox:
             info = (record or {}).get('inbox') or {}
             if not record or info.get('type') != 'phantasia' or not record.get('needs_owner') or not info.get('token'):
                 raise ValueError('Diese Frage ist nicht mehr offen.')
+            self._check_instance(record, instance)
             if (self.sent_for(record) or {}).get('result') in ('sending', 'saved', 'unknown', 'closed'):
                 raise ValueError('Für diese Frage wurde schon eine Antwort gesendet.')
             query = {'c': info['case'], 't': info['token']}
@@ -246,6 +269,8 @@ class Inbox:
                 raise ValueError('Bitte eine Option wählen oder eine Anweisung schreiben.')
             self.data['sent'][card_id] = {'at': int(time.time()), 'answer': label[:300], 'result': 'sending',
                                           'instance': self.instance(record)}
+            if isinstance(op, str) and 0 < len(op) <= 128:
+                self.data['sent'][card_id]['op'] = op
             self.save()
         try:
             status, body = self.fetch(self.decide_url + '?' + urlencode(query))
@@ -280,11 +305,14 @@ class Inbox:
             return {'ok': False, 'message': 'Claude Desktop konnte auf diesem Rechner nicht geöffnet werden.'}
         return {'ok': True, 'message': 'Der Chat ist in Claude Desktop auf srv0 geöffnet. Antworte dort.'}
 
-    def dismiss(self, card_id, undo=False):
+    def dismiss(self, card_id, undo=False, instance=None):
         with self.lock:
+            cards = self.raw_cards()
+            if card_id in cards:
+                self._check_instance(cards[card_id], instance)
             if undo:
                 self.data['dismissed'].pop(card_id, None)
-            elif card_id in (cards := self.raw_cards()):
+            elif card_id in cards:
                 self.data['dismissed'][card_id] = {'at': int(time.time()), 'instance': self.instance(cards[card_id])}
             else:
                 raise ValueError('Diese Karte gibt es nicht mehr.')
