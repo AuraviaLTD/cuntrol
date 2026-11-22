@@ -120,6 +120,11 @@ class SyncData(val json: JSONObject) {
     val inboxCards: List<InboxCard> = (inbox?.arr("cards")?.objects() ?: emptyList()).map(::InboxCard)
     /** True when the server speaks the app protocol (`/app/api/`) and can take answers. */
     val outboxSupported: Boolean = json.bool("outbox") == true
+    /** VAPID key Cuntrol signs app pushes with; null when push is not available on srv0. */
+    val pushKey: String? = json.obj("push")?.str("key")
+    val pushHosts: List<String> = json.obj("push")?.arr("hosts")?.strings() ?: emptyList()
+    val title: String = cockpit.str("title") ?: "Cuntrol"
+    val feederErrors: List<String> = inbox?.obj("feeder")?.arr("errors")?.strings() ?: emptyList()
 
     fun card(id: String): CockpitCard? = cards.firstOrNull { it.id == id }
     fun inboxCard(id: String): InboxCard? = inboxCards.firstOrNull { it.id == id }

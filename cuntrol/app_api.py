@@ -160,7 +160,9 @@ class AppApi:
         with self.db() as db:
             ops = [dict(r) for r in db.execute('SELECT id,kind,card,state,result,message,at,done_at FROM ops '
                                                'ORDER BY at DESC LIMIT 200')]
-        body = {'outbox': True, 'csrf': self.app.csrf, 'cockpit': cockpit, 'inbox': inbox, 'ops': ops}
+        push = {'available': bool(self.push.vapid), 'key': self.push.vapid.public_key if self.push.vapid else None,
+                'hosts': list(self.push.hosts)}
+        body = {'outbox': True, 'csrf': self.app.csrf, 'cockpit': cockpit, 'inbox': inbox, 'ops': ops, 'push': push}
         # The inbox clock ticks every second; it must not make every sync look new.
         stable = dict(body, inbox=dict(inbox, now=0) if inbox else None)
         body['etag'] = hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:32]

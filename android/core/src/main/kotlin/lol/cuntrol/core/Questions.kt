@@ -9,11 +9,12 @@ data class Target(val area: String, val id: String) {
     companion object {
         const val COCKPIT = "cockpit"
         const val INBOX = "inbox"
+        const val OUTBOX = "outbox"
 
         fun decode(value: String?): Target? {
             val area = value?.substringBefore(':', "") ?: return null
             val id = value.substringAfter(':', "")
-            return if (area in setOf(COCKPIT, INBOX) && id.isNotEmpty()) Target(area, id) else null
+            return if (area in setOf(COCKPIT, INBOX, OUTBOX) && id.isNotEmpty()) Target(area, id) else null
         }
     }
 }

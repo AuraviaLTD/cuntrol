@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- cuntrol/web/icon.svg: the violet arc and the warm dot, inside the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="192" android:viewportHeight="192">
+    <group android:scaleX="0.82" android:scaleY="0.82" android:pivotX="96" android:pivotY="96" android:translateX="4">
+        <path android:pathData="M122,81 A33,33 0 1,0 122,127"
+            android:strokeColor="#C6A4FF" android:strokeWidth="13" android:strokeLineCap="round" />
+        <path android:fillColor="#FFB59E" android:pathData="M145,57m-9,0a9,9 0 1,0 18,0a9,9 0 1,0 -18,0" />
+    </group>
+</vector>

@@ -1,0 +1,194 @@
+package lol.cuntrol.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import lol.cuntrol.app.Repo
+import lol.cuntrol.core.Attention
+import lol.cuntrol.core.CockpitCard
+import lol.cuntrol.core.InboxCard
+import lol.cuntrol.core.Op
+import lol.cuntrol.core.OpKind
+import lol.cuntrol.core.OpState
+import lol.cuntrol.core.SyncData
+import lol.cuntrol.core.arr
+import lol.cuntrol.core.objects
+import lol.cuntrol.core.str
+import lol.cuntrol.core.strings
+import lol.cuntrol.core.text
+
+@Composable
+private fun Field(label: String, value: String?, maxLines: Int = Int.MAX_VALUE) {
+    if (value.isNullOrBlank()) return
+    Text(label, color = palette.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 12.dp))
+    Text(value, color = palette.ink, maxLines = maxLines, modifier = Modifier.padding(top = 2.dp))
+}
+
+@Composable
+private fun Back(onBack: () -> Unit, title: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onBack) { Text("‹ Zurück", color = palette.muted) }
+        Muted(title, Modifier.weight(1f))
+    }
+}
+
+/** Everything the cockpit's detail dialog shows, plus this phone's outbox for the card. */
+@Composable
+fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onBack: () -> Unit) {
+    val p = palette
+    val uri = LocalUriHandler.current
+    var draft by rememberSaveable((c?.id ?: "") + ":draft") { mutableStateOf("") }
+    var confirm by rememberSaveable((c?.id ?: "") + ":confirm") { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding().imePadding()
+        .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Back(onBack, c?.project ?: "")
+        if (c == null) { Empty("Diese Karte gibt es nicht mehr.", "Sie wurde im Cockpit entfernt."); return@Column }
+        val a = Attention(data.cards, data.demo)
+        val mine = ops.filter { it.cardId == c.id }
+        val waitingHere = mine.any { it.kind == OpKind.REPLY && (it.state.active || it.state == OpState.UNCLEAR) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(c.project + if (c.visibility == "private") " · PRIVAT" else "", color = p.muted, modifier = Modifier.weight(1f))
+            Badge(a.badge(c), if (a.needsMe(c)) "warn" else if (c.unread) "new" else "plain")
+        }
+        urgencyLabel(a, c)?.let { Badge(it, "warn") }
+        Text(c.title, style = MaterialTheme.typography.titleLarge, color = p.ink, modifier = Modifier.padding(top = 6.dp))
+        DeadlineLine(a, c)
+        c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet; Antworten warten auf aktuelle Daten.", color = p.warn,
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+        Field("Ergebnis", c.outcome)
+        Field("Als Nächstes", c.next)
+        Field("Wartet auf", c.waitingOn.takeIf { it != c.next })
+        Field("Details", c.details)
+        if (c.json.str("mail_subject") != null) {
+            Field("E-Mail", listOfNotNull(c.json.str("mail_from")?.let { "Von: $it" }, c.json.str("mail_to")?.let { "An: $it" },
+                c.json.str("mail_subject")?.let { "Betreff: $it" }, c.json.str("mail_status")?.let { "Status: $it" }).joinToString("\n"))
+        }
+        Field("Nachricht", c.json.str("mail_preview"))
+        // Structured results: metrics and tables as text; pictures are only in the cockpit.
+        for (att in c.json.arr("attachments").objects()) {
+            val title = att.text("title")
+            when (att.text("type")) {
+                "metrics" -> Field(title.ifEmpty { "Werte" }, att.arr("items").objects().joinToString("\n") {
+                    "${it.text("label")}: ${it.text("value")}" + (it.str("detail")?.let { d -> " · $d" } ?: "")
+                })
+                "table" -> Field(title.ifEmpty { "Tabelle" }, run {
+                    val cols = att.arr("columns").strings()
+                    att.arr("rows").let { rows -> (0 until rows.length()).joinToString("\n") { i ->
+                        val r = rows.optJSONArray(i)?.strings() ?: emptyList()
+                        cols.zip(r).joinToString(" · ") { (k, v) -> "$k: $v" }
+                    } }
+                })
+                else -> Field(title.ifEmpty { "Anhang" }, "Bild oder Video: nur im Cockpit sichtbar." + (att.str("caption")?.let { "\n$it" } ?: ""))
+            }
+            att.arr("sources").objects().forEach { s ->
+                s.str("url")?.let { url -> LinkButton(s.text("label").ifEmpty { url }) { runCatching { uri.openUri(url) } } }
+            }
+        }
+        c.sourceUrl?.let { url -> LinkButton("Quelle öffnen") { runCatching { uri.openUri(url) } } }
+        if (a.hasRuntimeRequest(c)) Text("Codex wartet auf eine Rückfrage oder Freigabe. Diese beantwortest du im Cockpit.", color = p.warn,
+            modifier = Modifier.padding(top = 10.dp))
+        Field("Beleg", c.evidence, maxLines = 12)
+
+        // ---------------- answer
+        val canReply = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c)
+        Text("Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 18.dp))
+        if (!canReply) Muted(c.replyUnavailableMessage.ifBlank { "Für diese Karte ist hier keine Antwort möglich." }, Modifier.padding(top = 4.dp))
+        else {
+            val choices = if (waitingHere) emptyList() else Attention.orderedChoices(if (c.needsOwner) c.choices else emptyList())
+            choices.forEach { ChoiceButton(it, enabled = true) { draft = it } }
+            if (choices.isNotEmpty()) Muted("Eine Auswahl füllt nur das Antwortfeld. Gesendet wird erst mit „Antwort senden“.")
+            OutlinedTextField(draft, { if (it.length <= 8000) draft = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                placeholder = { Text("Antwort an die Aufgabe …") }, minLines = 3)
+            Outline("Antwort senden", enabled = draft.isNotBlank()) { confirm = draft.trim() }
+            if (!online) Muted("Ohne Netz wartet die Antwort im Ausgang und geht nur an diesen Kartenstand.")
+        }
+        mine.forEach { OpLine(it) }
+
+        // ---------------- history
+        if (c.replies.isNotEmpty()) {
+            Text("Gesendete Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 18.dp))
+            c.replies.forEach { r ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(p.soft).padding(10.dp)) {
+                    Row { Text(Attention.DELIVERY_LABELS[r.state] ?: r.state, color = p.accent, fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)); Muted(agoSeconds(r.at)) }
+                    Text(r.body, color = p.ink, style = MaterialTheme.typography.bodySmall)
+                    if (r.state in setOf("unknown", "blocked") && r.receipt.isNotBlank() && !r.receipt.startsWith("{")) Muted(r.receipt.take(300))
+                    if (r.revision != c.revision) Muted("Antwort auf einen früheren Kartenstand")
+                }
+            }
+        }
+        if (c.changes.isNotEmpty()) {
+            Text("Änderungen seit „Gesehen“", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 18.dp))
+            c.changes.forEach { ch ->
+                Column(Modifier.padding(vertical = 4.dp)) { Muted(agoSeconds(ch.at)); Text(ch.summary, color = p.ink, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        Row(Modifier.padding(top = 14.dp, bottom = 24.dp)) {
+            if (c.unread) Outline("Gesehen") { queue(toast, online, "Als gesehen markiert.") { Repo.seen(c) } }
+            if (!c.isPaperclip && !c.ownerUnavailable) QuietButton(if (c.archived) "Wiederherstellen" else "Archivieren") {
+                queue(toast, online, if (c.archived) "Wird wiederhergestellt." else "Wird archiviert.") { Repo.archive(c, !c.archived) }
+            }
+        }
+    }
+    confirm?.let { text ->
+        ConfirmSend("Antwort senden?", "„${text.take(400)}“\n\nan: ${c?.title}", onConfirm = {
+            queue(toast, online, "Antwort wird gesendet.") { c?.let { Repo.reply(it, text) }.also { draft = "" } }
+        }, onDismiss = { confirm = null })
+    }
+}
+
+/** One inbox card on its own page: where a notification for it leads. */
+@Composable
+fun InboxDetail(c: InboxCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(palette.bg).statusBarsPadding().navigationBarsPadding().imePadding()
+        .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Back(onBack, if (c?.isSupport == true) "NEBULITE Support" else "Claude-Chat")
+        when {
+            c == null -> Empty("Diese Frage gibt es nicht mehr.", "Sie wurde inzwischen beantwortet oder entfernt.")
+            c.isSupport -> {
+                SupportCardItem(c, ops, online, focused = false, toast = toast)
+                Muted("Kunde: ${c.customer} · ${c.project}", Modifier.padding(top = 4.dp))
+                if (c.outcome.isNotBlank()) Muted(c.outcome, Modifier.padding(top = 4.dp))
+            }
+            else -> {
+                val parent = data.inboxCards.firstOrNull { it.isChat && it.chat == c.chat }
+                Text(c.chatTitle.ifEmpty { c.project }, style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                parent?.outcome?.takeIf { it.isNotBlank() }?.let { Field("Letzter Stand", it) }
+                ClaudeCardItem(c, ops, online, focused = false, toast = toast)
+                val others = data.inboxCards.filter { it.isClaude && it.chat == c.chat && it.id != c.id && it.isOpen }
+                if (others.isNotEmpty()) {
+                    SectionLabel("Weitere offene Fragen in diesem Chat", others.size)
+                    others.forEach { ClaudeCardItem(it, ops, online, focused = false, toast = toast) }
+                }
+            }
+        }
+    }
+}
+
+@Suppress("unused")
+private fun Modifier.clickableIf(enabled: Boolean, onClick: () -> Unit) = if (enabled) clickable(onClick = onClick) else this

@@ -1,0 +1,173 @@
+package lol.cuntrol.app
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import lol.cuntrol.core.Attention
+import lol.cuntrol.core.CockpitCard
+import lol.cuntrol.core.CuntrolClient
+import lol.cuntrol.core.InboxCard
+import lol.cuntrol.core.LoginResult
+import lol.cuntrol.core.Op
+import lol.cuntrol.core.OpState
+import lol.cuntrol.core.Outbox
+import lol.cuntrol.core.SyncData
+import lol.cuntrol.core.SyncResult
+import lol.cuntrol.core.planNotifications
+import lol.cuntrol.core.questionsOf
+import org.json.JSONObject
+
+data class Status(
+    val loggedIn: Boolean = false,
+    /** null: not tried yet in this process. */
+    val online: Boolean? = null,
+    val syncing: Boolean = false,
+    val lastSync: Long = 0,
+    val error: String = "",
+    val authRequired: Boolean = false,
+)
+
+/** The app's single source of truth: cached sync data, the outbox and the connection state. */
+object Repo {
+    private lateinit var context: Context
+    lateinit var db: Db; private set
+    lateinit var settings: Settings; private set
+    lateinit var outbox: Outbox; private set
+    lateinit var client: CuntrolClient; private set
+
+    private val _data = MutableStateFlow(SyncData.empty())
+    val data: StateFlow<SyncData> = _data
+    private val _ops = MutableStateFlow<List<Op>>(emptyList())
+    val ops: StateFlow<List<Op>> = _ops
+    private val _status = MutableStateFlow(Status())
+    val status: StateFlow<Status> = _status
+
+    private val syncLock = Mutex()
+
+    fun init(appContext: Context) {
+        context = appContext
+        db = Db(appContext)
+        settings = Settings(db)
+        outbox = Outbox(SqlOutboxStore(db))
+        client = CuntrolClient(OkHttpHttp(), { settings.server() }, settings)
+        db.get("sync")?.let { cached -> runCatching { _data.value = SyncData(JSONObject(cached)) } }
+        outbox.recover()
+        refreshOps()
+        _status.value = Status(loggedIn = settings.session != null, lastSync = _data.value.fetchedAt)
+    }
+
+    fun refreshOps() { _ops.value = outbox.all() }
+
+    fun attention(d: SyncData = data.value) = Attention(d.cards, d.demo)
+
+    // ------------------------------------------------------------ login
+
+    suspend fun connect(baseUrl: String, accessId: String, accessSecret: String, credential: String): String? = withContext(Dispatchers.IO) {
+        val value = credential.trim()
+        val pairing = value.startsWith("http") && "/pair/" in value
+        settings.baseUrl = if (pairing) value.substringBefore("/pair/") else baseUrl.ifBlank { Settings.DEFAULT_URL }
+        settings.accessClientId = accessId
+        settings.accessClientSecret = accessSecret
+        settings.session = null
+        val result = if (pairing) client.pair(value) else client.login(value)
+        when (result) {
+            LoginResult.Ok -> { _status.value = _status.value.copy(loggedIn = true, authRequired = false, error = ""); null }
+            is LoginResult.Rejected -> result.reason
+            is LoginResult.Offline -> "Keine Verbindung zu ${settings.baseUrl}: ${result.reason}"
+        }
+    }
+
+    /** Sign out. Answers still waiting would be lost, so the UI asks first. */
+    fun signOut() {
+        val endpoint = settings.pushEndpoint
+        db.clearAll()
+        _data.value = SyncData.empty()
+        refreshOps()
+        _status.value = Status()
+        Notifier.cancelAll(context)
+        if (endpoint != null) Push.unregister(context)
+    }
+
+    /** The session was rejected: show the login, but keep cache and outbox for after the new login. */
+    fun signOutSessionOnly() {
+        settings.session = null
+        _status.value = _status.value.copy(loggedIn = false)
+    }
+
+    // ------------------------------------------------------------ sync
+
+    /** Send what waits, then fetch the current state. Safe to call from UI, worker and push at once. */
+    suspend fun sync(): Status = withContext(Dispatchers.IO) {
+        if (settings.session == null) return@withContext _status.value.copy(loggedIn = false)
+        syncLock.withLock {
+            _status.value = _status.value.copy(syncing = true)
+            val before = outbox.all().associateBy { it.opId }
+            val drained = outbox.drain(client)
+            refreshOps()
+            var status = _status.value.copy(loggedIn = true, authRequired = drained.authRequired)
+            if (!drained.authRequired) {
+                status = when (val r = client.sync(_data.value.etag.ifEmpty { null })) {
+                    is SyncResult.Fresh -> {
+                        val fresh = r.data.withFetchedAt(System.currentTimeMillis())
+                        db.put("sync", fresh.json.toString())
+                        _data.value = fresh
+                        status.copy(online = true, lastSync = fresh.fetchedAt, error = "")
+                    }
+                    SyncResult.Unchanged -> {
+                        val now = System.currentTimeMillis()
+                        _data.value = _data.value.withFetchedAt(now)
+                        status.copy(online = true, lastSync = now, error = "")
+                    }
+                    SyncResult.AuthRequired -> status.copy(authRequired = true, error = "Bitte neu anmelden.")
+                    is SyncResult.Offline -> status.copy(online = false, error = r.reason)
+                    is SyncResult.Failed -> status.copy(online = false, error = r.reason)
+                }
+            }
+            // Answers given while this sync ran go out now, not in fifteen minutes.
+            if (status.online == true && outbox.all().any { it.state == OpState.QUEUED }) {
+                outbox.drain(client)
+                refreshOps()
+            }
+            val finished = outbox.all().filter { it.state.final && before[it.opId]?.state?.active == true }
+            Notifier.outboxResults(context, finished)
+            updateNotifications()
+            status = status.copy(syncing = false)
+            _status.value = status
+            if (status.online == true) Push.ensureRegistered(context, _data.value)
+            status
+        }
+    }
+
+    private fun updateNotifications() {
+        val d = _data.value
+        if (d.fetchedAt == 0L) return
+        val stored = db.get("notified")
+        val previous = stored?.let { s -> JSONObject(s).let { j -> j.keys().asSequence().associateWith { j.getLong(it) } } } ?: emptyMap()
+        val plan = planNotifications(previous, questionsOf(d, outbox.all(), attention(d)), firstRun = stored == null, now = System.currentTimeMillis())
+        Notifier.apply(context, plan)
+        db.put("notified", JSONObject(plan.notified as Map<*, *>).toString())
+    }
+
+    // ------------------------------------------------------------ actions (all queued, sent when online)
+
+    private fun queued(block: () -> Op?): Op? {
+        val op = block()
+        refreshOps()
+        if (op != null) Work.sendSoon(context)
+        updateNotifications()
+        return op
+    }
+
+    fun reply(card: CockpitCard, text: String) = queued { outbox.reply(card, text) }
+    fun archive(card: CockpitCard, archived: Boolean) = queued { outbox.archive(card, archived) }
+    fun seen(card: CockpitCard) = queued { outbox.seen(card) }
+    fun answer(card: InboxCard, option: Int?, text: String?) = queued { outbox.inboxAnswer(card, option, text) }
+    fun openOnHost(card: InboxCard) = queued { outbox.inboxOpen(card) }
+    fun dismiss(card: InboxCard, undo: Boolean) = queued { outbox.inboxDismiss(card, undo) }
+
+    fun discard(op: Op): Boolean = outbox.discard(op.opId).also { refreshOps() }
+}
