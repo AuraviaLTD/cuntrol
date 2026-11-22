@@ -57,3 +57,5 @@ button.quiet { background: transparent; border-color: transparent; color: var(--
 .toast { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: 92vw;
   background: var(--ink); color: var(--bg); padding: 10px 14px; border-radius: 12px; box-shadow: 0 6px 24px #0004; }
 code { font-size: 90%; }
+a.back { color: var(--muted); text-decoration: none; font-size: 14px; }
+a.back:hover { color: var(--accent); }

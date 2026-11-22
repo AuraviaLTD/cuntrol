@@ -813,3 +813,24 @@ async function archiveCard(id,archived,expected=null){
 $('#board').addEventListener('click',event=>{const button=event.target.closest('[data-card-archive]');if(button)archiveCard(button.dataset.cardArchive,button.dataset.archived==='true');});
 $('#archive-detail').onclick=()=>archiveCard(selected,$('#archive-detail').dataset.archived==='true',data.cards.find(c=>c.id===selected)?.revision);
 window.addEventListener('cuntrol:languagechange',()=>{relativeFormat=new Intl.RelativeTimeFormat(window.cuntrolI18n.locale(),{numeric:'auto'});render();renderIntakeHealth();if(selected&&$('#detail').open){const current=data.cards.find(card=>card.id===selected);if(current)renderDetail(current);}window.cuntrolI18n.localize();});
+
+// Posteingang: owner questions from Claude chats and Phantasia, served under /inbox/.
+(() => {
+  const link = document.getElementById('nav-inbox');
+  if (!link) return;
+  const badge = document.getElementById('nav-inbox-count');
+  async function update() {
+    try {
+      const res = await fetch('/inbox/api/count', {credentials: 'same-origin'});
+      if (res.status === 404) { link.hidden = true; return; }
+      if (!res.ok) return;
+      const c = await res.json();
+      badge.textContent = c.open;
+      badge.hidden = !c.open;
+      link.title = `Posteingang: ${c.support} Support-Entscheidungen, ${c.claude} Claude-Fragen offen`;
+    } catch (_) { /* offline: keep the last count */ }
+  }
+  update();
+  setInterval(() => { if (!document.hidden) update(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });
+})();

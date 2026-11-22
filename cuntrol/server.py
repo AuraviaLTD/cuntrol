@@ -28,6 +28,7 @@ from .controller_health import controller_health
 from .paperclip_health import projection_health
 from .store import Store, receipt_turn
 from .codex_requests import NativeResponses
+from .inbox import Inbox, STATIC as INBOX_STATIC
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
 from .paperclip_response import validate_response
 from .runtime import RuntimeObserver, scope_runtime
@@ -114,6 +115,9 @@ class App:
         os.chmod(session_file, 0o600)
         self.session = session_file.read_text().strip()
         self.csrf = secrets.token_urlsafe(32)
+        # The inbox (owner questions from Claude chats and Phantasia) is served by
+        # this cockpit under /inbox/ with the cockpit's own login and CSRF token.
+        self.inbox = Inbox(config['inbox']) if config.get('inbox') else None
         self.coding_gpu = CodingGPU()
         self.coding_ide = CodingIDE(self.coding_gpu, self.session)
         self.actions = LocalActions()
@@ -677,6 +681,15 @@ def handler_for(app):
             static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/telegram.js': ('telegram.js', 'text/javascript'), '/deployments.js': ('deployments.js', 'text/javascript'), '/orchestrator.js': ('orchestrator.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             static.update({'/coding-gpu': ('coding-gpu.html', 'text/html'), '/coding-gpu-wait': ('coding-gpu-wait.html', 'text/html'), '/coding-gpu.js': ('coding-gpu.js', 'text/javascript'), '/coding-gpu.css': ('coding-gpu.css', 'text/css')})
             static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
+            if app.inbox and route == '/inbox':
+                self.send_response(303)
+                self.send_header('Location', '/inbox/')
+                self.send_header('Content-Length', '0')
+                self.security_headers()
+                self.end_headers()
+                return
+            if app.inbox and route in INBOX_STATIC:
+                static = {route: INBOX_STATIC[route]}
             if route in static:
                 name, mime = static[route]
                 data = (WEB / name).read_bytes()
@@ -691,6 +704,10 @@ def handler_for(app):
                 return self.json(200, {'ok': True})
             if not self.authorized():
                 return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
+            if app.inbox and route == '/inbox/api/state':
+                return self.json(200, app.inbox.snapshot(csrf=app.csrf))
+            if app.inbox and route == '/inbox/api/count':
+                return self.json(200, app.inbox.counts())
             if route == '/api/machines':
                 return self.json(200, app.telemetry.snapshot())
             if route == '/api/usage':
@@ -798,7 +815,7 @@ def handler_for(app):
                 if not isinstance(body, dict):
                     raise ValueError('Ungültige Anfrage.')
                 route = urlsplit(self.path).path
-                if route == '/api/session':
+                if route in ('/api/session', '/inbox/api/session'):
                     if not isinstance(body.get('token'), str) or not hmac.compare_digest(body['token'], app.token):
                         return self.json(401, {'error': 'Dieser Zugangsschlüssel ist ungültig.', 'code': 'invalid_access_token'})
                     return self.json(200, {'ok': True}, self.session_cookies())
@@ -808,6 +825,11 @@ def handler_for(app):
                     # This rejection happens before any mutation or dispatch. The
                     # client may refresh its snapshot and retry the same request.
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
+                if app.inbox and route.startswith('/inbox/api/'):
+                    try:
+                        return self.json(200, app.inbox.api_post(route, body))
+                    except LookupError:
+                        return self.json(404, {'error': 'Nicht gefunden.'})
                 if route.startswith('/api/coding-gpu/'):
                     if app.config.get('demo'):
                         raise ValueError('Die Demo kann keine GPU steuern.')
@@ -1063,6 +1085,8 @@ def main():
     server = ThreadingHTTPServer(('127.0.0.1', args.port), handler_for(app))
     server.daemon_threads = True
     threading.Thread(target=app.watch, daemon=True).start()
+    if app.inbox:
+        threading.Thread(target=app.inbox.push_loop, daemon=True).start()
     # A lane server is a child process of this cockpit. Shut down on the usual
     # service signals so a stop or restart does not leave orphaned lane servers
     # holding a profile database.

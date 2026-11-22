@@ -35,7 +35,7 @@ function toast(text) {
 async function api(path, body) {
   const opts = body === undefined ? {credentials: 'same-origin'} : {
     method: 'POST', credentials: 'same-origin',
-    headers: {'Content-Type': 'application/json', 'X-Inbox-CSRF': state ? state.csrf : ''}, body: JSON.stringify(body)};
+    headers: {'Content-Type': 'application/json', 'X-Inbox-CSRF': state ? state.csrf : '', 'X-Cuntrol-CSRF': state ? state.csrf : ''}, body: JSON.stringify(body)};
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) { showLogin(); throw new Error(data.error || 'Bitte anmelden.'); }

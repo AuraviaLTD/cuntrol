@@ -148,7 +148,8 @@ class Inbox:
         return (record.get('needs_owner') is True and record.get('kind') != 'Project'
                 and record['id'] not in self.data['dismissed'] and sent.get('result') not in ('saved', 'unknown', 'closed'))
 
-    def snapshot(self):
+    def snapshot(self, csrf=None):
+        """Everything the page needs. `csrf` is the host's token when the cockpit serves the inbox."""
         try:
             feeder = json.loads(self.feeder_status.read_text()) if self.feeder_status else None
         except (OSError, ValueError):
@@ -156,8 +157,32 @@ class Inbox:
         with self.lock:
             cards = [self.public(r) for r in self.raw_cards().values()]
             subs = len(self.data['subscriptions'])
-        return {'csrf': self.csrf, 'now': int(time.time()), 'feeder': feeder, 'cards': cards,
+        return {'csrf': csrf or self.csrf, 'now': int(time.time()), 'feeder': feeder, 'cards': cards,
                 'push': {'available': bool(self.vapid), 'key': self.vapid.public_key if self.vapid else None, 'subscriptions': subs}}
+
+    def counts(self):
+        """Open questions by kind, for the cockpit's navigation badge."""
+        with self.lock:
+            cards = [r for r in self.raw_cards().values() if self.is_open(r)]
+        support = sum(r['inbox'].get('type') == 'phantasia' for r in cards)
+        return {'open': len(cards), 'support': support, 'claude': len(cards) - support}
+
+    def api_post(self, route, body):
+        """The inbox's actions. The caller has already checked login, origin and CSRF."""
+        card = body.get('id') if isinstance(body.get('id'), str) else ''
+        if route == '/inbox/api/answer':
+            return self.answer(card, body.get('option'), body.get('text'))
+        if route == '/inbox/api/open':
+            return self.open_chat(card)
+        if route == '/inbox/api/dismiss':
+            return self.dismiss(card, body.get('undo') is True)
+        if route == '/inbox/api/push/subscribe':
+            return self.subscribe(body.get('subscription'))
+        if route == '/inbox/api/push/unsubscribe':
+            return self.unsubscribe(body.get('endpoint'))
+        if route == '/inbox/api/push/test':
+            return self.test_push()
+        raise LookupError(route)
 
     # ------------------------------------------------------------ actions
 
@@ -429,6 +454,8 @@ def handler_for(app):
                 return self.json(401, {'error': 'Bitte anmelden.', 'code': 'session_required'})
             if route == '/inbox/api/state':
                 return self.json(200, app.snapshot())
+            if route == '/inbox/api/count':
+                return self.json(200, app.counts())
             return self.json(404, {'error': 'Nicht gefunden.'})
 
         def do_POST(self):
@@ -452,20 +479,10 @@ def handler_for(app):
                     return self.json(401, {'error': 'Bitte anmelden.', 'code': 'session_required'})
                 if not hmac.compare_digest(self.headers.get('X-Inbox-CSRF', ''), app.csrf):
                     return self.json(403, {'error': 'Die Seite wird aktualisiert. Bitte noch einmal tippen.', 'code': 'csrf_expired'})
-                card = body.get('id') if isinstance(body.get('id'), str) else ''
-                if route == '/inbox/api/answer':
-                    return self.json(200, app.answer(card, body.get('option'), body.get('text')))
-                if route == '/inbox/api/open':
-                    return self.json(200, app.open_chat(card))
-                if route == '/inbox/api/dismiss':
-                    return self.json(200, app.dismiss(card, body.get('undo') is True))
-                if route == '/inbox/api/push/subscribe':
-                    return self.json(200, app.subscribe(body.get('subscription')))
-                if route == '/inbox/api/push/unsubscribe':
-                    return self.json(200, app.unsubscribe(body.get('endpoint')))
-                if route == '/inbox/api/push/test':
-                    return self.json(200, app.test_push())
-                return self.json(404, {'error': 'Nicht gefunden.'})
+                try:
+                    return self.json(200, app.api_post(route, body))
+                except LookupError:
+                    return self.json(404, {'error': 'Nicht gefunden.'})
             except ValueError as exc:
                 return self.json(400, {'error': str(exc)})
 
