@@ -147,6 +147,29 @@ class InboxServerTests(unittest.TestCase):
         self.assertEqual(self.request('POST', '/inbox/api/open', {'id': 'claude:bad:t1'})[0], 400)
         self.assertEqual(self.request('POST', '/inbox/api/open', {'id': 'phantasia:7:k1'})[0], 400)
 
+    def test_a_follow_up_question_with_the_same_id_opens_again(self):
+        # Phantasia reuses the question id for a follow-up after an owner answer; the token changes.
+        self.login()
+        self.assertEqual(self.request('POST', '/inbox/api/answer', {'id': 'phantasia:7:k1', 'text': 'Why?'})[1]['result'], 'saved')
+        state = self.request('GET', '/inbox/api/state')[1]
+        self.assertEqual(next(c for c in state['cards'] if c['id'] == 'phantasia:7:k1')['sent']['result'], 'saved')
+        path = Path(self.app.records) / 'phantasia_7_k1.json'
+        record = json.loads(path.read_text())
+        record['inbox'] = {**record['inbox'], 'token': 'new-token', 'question': 'Follow-up?', 'asked_at': '2026-01-02T10:00:00Z'}
+        path.write_text(json.dumps(record))
+        card = next(c for c in self.request('GET', '/inbox/api/state')[1]['cards'] if c['id'] == 'phantasia:7:k1')
+        self.assertNotIn('sent', card)
+        self.assertEqual(card['previous_answer'], 'Why?')
+        self.assertEqual(self.request('POST', '/inbox/api/answer', {'id': 'phantasia:7:k1', 'option': 0})[1]['result'], 'saved')
+        self.assertEqual(parse_qs(urlsplit(self.fetched[-1]).query)['t'], ['new-token'])
+
+    def test_a_legacy_answer_does_not_hide_a_later_question(self):
+        self.app.data['sent']['phantasia:7:k1'] = {'at': 1_700_000_000, 'answer': 'old', 'result': 'saved'}  # 2023
+        record = self.app.raw_cards()['phantasia:7:k1']
+        self.assertTrue(self.app.is_open(record))  # asked 2026, after that answer
+        self.app.data['sent']['phantasia:7:k1']['at'] = 1_900_000_000
+        self.assertFalse(self.app.is_open(record))
+
     def test_pairing_link_works_once(self):
         link = self.app.pair_link(f'http://127.0.0.1:{self.port}')
         path = urlsplit(link).path
@@ -183,7 +206,7 @@ class InboxServerTests(unittest.TestCase):
         self.assertEqual(self.app.push_tick(now=1_000_000 + 3 * 3600 + 60), [])
 
     def test_a_send_cut_off_by_a_restart_is_never_repeated(self):
-        self.app.data['sent']['phantasia:7:k1'] = {'at': 1, 'answer': '1) Yes', 'result': 'sending'}
+        self.app.data['sent']['phantasia:7:k1'] = {'at': 1_900_000_000, 'answer': '1) Yes', 'result': 'sending'}
         self.app.save()
         again = Inbox({'state': str(self.app.state), 'records': str(self.app.records), 'port': 0,
                        'phantasia_decide_url': 'https://decide.example/hook', '_fetch': lambda url: (200, 'Gespeichert')})

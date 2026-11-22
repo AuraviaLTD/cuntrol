@@ -128,14 +128,48 @@ class Inbox:
                 cards[record['id']] = record
         return cards
 
+    # Phantasia reuses a case's question id when it asks a follow-up after an owner
+    # answer; only the token changes. Sent, dismissed and pushed state therefore belong
+    # to one question instance, never to the id alone (21 Nov 2026: four follow-ups
+    # were hidden as "already answered").
+
+    @staticmethod
+    def instance(record):
+        info = record.get('inbox') or {}
+        return f"{record['id']}|{info.get('token') or info.get('asked_at') or ''}"
+
+    def _applies(self, entry, record):
+        if not entry:
+            return False
+        if isinstance(entry, dict) and entry.get('instance'):
+            return entry['instance'] == self.instance(record)
+        # Entries stored before instances existed: valid unless the question was asked again later.
+        at = entry.get('at') if isinstance(entry, dict) else entry
+        try:
+            asked = datetime.fromisoformat(str((record.get('inbox') or {}).get('asked_at')).replace('Z', '+00:00')).timestamp()
+        except ValueError:
+            return True
+        return not (isinstance(at, (int, float)) and asked > at)
+
+    def sent_for(self, record):
+        entry = self.data['sent'].get(record['id'])
+        return entry if self._applies(entry, record) else None
+
+    def dismissed_for(self, record):
+        return self._applies(self.data['dismissed'].get(record['id']), record)
+
     def public(self, record):
         card = {k: record[k] for k in PUBLIC_FIELDS if k in record}
         info = record['inbox']
         card.update({k: info[k] for k in PUBLIC_INBOX if k in info})
-        sent = self.data['sent'].get(record['id'])
+        sent = self.sent_for(record)
         if sent:
             card['sent'] = sent
-        card['dismissed'] = record['id'] in self.data['dismissed']
+        else:
+            earlier = self.data['sent'].get(record['id'])
+            if earlier and earlier.get('result') == 'saved':
+                card['previous_answer'] = earlier.get('answer', '')
+        card['dismissed'] = self.dismissed_for(record)
         if info.get('type') == 'phantasia':
             if self.case_url and isinstance(info.get('case'), int):
                 card['case_url'] = f"{self.case_url}{info['case']}"
@@ -144,9 +178,9 @@ class Inbox:
         return card
 
     def is_open(self, record):
-        sent = self.data['sent'].get(record['id'], {})
+        sent = self.sent_for(record) or {}
         return (record.get('needs_owner') is True and record.get('kind') != 'Project'
-                and record['id'] not in self.data['dismissed'] and sent.get('result') not in ('saved', 'unknown', 'closed'))
+                and not self.dismissed_for(record) and sent.get('result') not in ('saved', 'unknown', 'closed'))
 
     def snapshot(self, csrf=None):
         """Everything the page needs. `csrf` is the host's token when the cockpit serves the inbox."""
@@ -199,7 +233,7 @@ class Inbox:
             info = (record or {}).get('inbox') or {}
             if not record or info.get('type') != 'phantasia' or not record.get('needs_owner') or not info.get('token'):
                 raise ValueError('Diese Frage ist nicht mehr offen.')
-            if self.data['sent'].get(card_id, {}).get('result') in ('sending', 'saved', 'unknown', 'closed'):
+            if (self.sent_for(record) or {}).get('result') in ('sending', 'saved', 'unknown', 'closed'):
                 raise ValueError('Für diese Frage wurde schon eine Antwort gesendet.')
             query = {'c': info['case'], 't': info['token']}
             if isinstance(option, int) and not isinstance(option, bool) and 0 <= option < len(info.get('options') or []):
@@ -210,7 +244,8 @@ class Inbox:
                 label = text.strip()
             else:
                 raise ValueError('Bitte eine Option wählen oder eine Anweisung schreiben.')
-            self.data['sent'][card_id] = {'at': int(time.time()), 'answer': label[:300], 'result': 'sending'}
+            self.data['sent'][card_id] = {'at': int(time.time()), 'answer': label[:300], 'result': 'sending',
+                                          'instance': self.instance(record)}
             self.save()
         try:
             status, body = self.fetch(self.decide_url + '?' + urlencode(query))
@@ -249,8 +284,8 @@ class Inbox:
         with self.lock:
             if undo:
                 self.data['dismissed'].pop(card_id, None)
-            elif card_id in self.raw_cards():
-                self.data['dismissed'][card_id] = int(time.time())
+            elif card_id in (cards := self.raw_cards()):
+                self.data['dismissed'][card_id] = {'at': int(time.time()), 'instance': self.instance(cards[card_id])}
             else:
                 raise ValueError('Diese Karte gibt es nicht mehr.')
             self.save()
@@ -273,7 +308,7 @@ class Inbox:
             now = int(time.time())
             for rid, record in self.raw_cards().items():
                 if self.is_open(record):
-                    self.data['pushed'].setdefault(rid, now)
+                    self.data['pushed'].setdefault(self.instance(record), now)
             self.save()
         return {'ok': True}
 
@@ -323,18 +358,20 @@ class Inbox:
                 return []
             cards = self.raw_cards()
             open_cards = {rid: r for rid, r in cards.items() if self.is_open(r)}
-            fresh = [r for rid, r in open_cards.items() if rid not in self.data['pushed']]
+            pushed = self.data['pushed']
+            fresh = [r for r in open_cards.values() if self.instance(r) not in pushed]
             hour = datetime.fromtimestamp(now).hour
             start, end = self.quiet_hours
             quiet = (hour >= start or hour < end) if start > end else (start <= hour < end)
-            due = [] if quiet else [r for rid, r in open_cards.items() if rid in self.data['pushed']
+            due = [] if quiet else [r for r in open_cards.values() if self.instance(r) in pushed
                                     and self.remind.get(r['inbox'].get('type'))
-                                    and now - self.data['pushed'][rid] > self.remind[r['inbox']['type']] * 3600]
+                                    and now - pushed[self.instance(r)] > self.remind[r['inbox']['type']] * 3600]
             for r in fresh + due:
-                self.data['pushed'][r['id']] = int(now)
-            # Keep pushed ids for two days after a card disappears, so a card that
+                pushed[self.instance(r)] = int(now)
+            # Keep pushed instances for two days after a card disappears, so a card that
             # is missing for one feeder run does not notify again when it returns.
-            self.data['pushed'] = {k: v for k, v in self.data['pushed'].items() if k in open_cards or now - v < 2 * 86400}
+            live = {self.instance(r) for r in open_cards.values()}
+            self.data['pushed'] = {k: v for k, v in pushed.items() if k in live or now - v < 2 * 86400}
             self.save()
         messages = []
         if len(fresh) > 3:

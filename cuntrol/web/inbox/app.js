@@ -128,6 +128,7 @@ function supportCard(c) {
     isOpen(c) ? h('div', {class: 'options'}, options) : null,
     isOpen(c) ? own : null,
     result(c),
+    c.previous_answer ? h('p', {class: 'result muted'}, `Deine Antwort davor: ${c.previous_answer}`) : null,
     c.answered_at && !c.sent ? h('p', {class: 'result ok'}, `Entschieden ${ago(c.answered_at)}.`) : null,
     h('div', {class: 'links'},
       c.case_url ? h('a', {href: c.case_url, target: '_blank', rel: 'noreferrer'}, 'Fall in Chatwoot') : null,

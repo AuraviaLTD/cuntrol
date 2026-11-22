@@ -76,7 +76,17 @@ the login form. Sessions last 30 days (cookie limited to `/inbox`).
 
 ## Running
 
-See `systemd/cuntrol-inbox.service` and `systemd/cuntrol-inbox-feeder.{service,timer}`.
+Normally the cockpit serves the inbox: add the `server` section of
+`inbox.json` as `"inbox"` to Cuntrol's `config.json`. The cockpit then serves
+`/inbox/` with its own login and CSRF token, shows a Posteingang entry with a
+badge, and runs the push loop. Run only the feeder timer next to it
+(`systemd/cuntrol-inbox-feeder.{service,timer}`). Do **not** also run
+`systemd/cuntrol-inbox.service`: both would write the same state file. The
+standalone server is for running the inbox without the cockpit.
+
+Answers, hidden cards and pushes belong to one question instance (card id plus
+Phantasia token). Phantasia reuses a case's question id when it asks a follow-up
+after an owner answer, so a follow-up opens again and shows the earlier answer.
 The units use `~/git/cuntrol/.venv`. Push needs the `cryptography` package in
 that environment (for example a venv created with `--system-site-packages`
 on a host that has `python3-cryptography`); without it the inbox works and
