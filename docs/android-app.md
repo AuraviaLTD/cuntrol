@@ -156,20 +156,28 @@ stays tailnet-only. Routing `cuntrol.lol` itself through the tunnel would break
 `cuntrol.lol:9443`: Cloudflare does not proxy port 9443.
 
 Consequence of moving the nameservers to Cloudflare (needed for any tunnel
-hostname in this zone): Caddy can no longer renew `cuntrol.lol` and
-`cuntrol.lol:9443` through Porkbun. Before the current certificate expires (about
-90 days), Caddy needs the `caddy-dns/cloudflare` module and a Cloudflare API token
-limited to DNS edit for `cuntrol.lol`, in place of `dns porkbun`.
+hostname in this zone): Caddy can no longer write `cuntrol.lol`'s DNS-01 record
+at Porkbun. Instead, `_acme-challenge.cuntrol.lol` is a DNS-only CNAME at Cloudflare
+to `_acme-challenge.cuntrol-acme.auravia.ltd`, and both `cuntrol.lol` sites in the
+Caddyfile set `dns_challenge_override_domain` to that name. Caddy keeps its Porkbun
+module and keys; no Cloudflare credential on srv0. The TXT record at
+`cuntrol-acme.auravia.ltd` only exists so the `*.auravia.ltd` parking wildcard
+does not answer for names below it.
 
-1. **Cloudflare:** add the site `cuntrol.lol` (Free plan). Keep the imported
-   `A cuntrol.lol → 100.77.163.26` as **DNS only**. At Porkbun, set the two
-   Cloudflare nameservers. Nothing new is reachable: the address is the tailnet's.
-2. **Access first:** Zero Trust → Access → Applications → Self-hosted, domain
-   `app.cuntrol.lol`, all paths. Two policies only:
-   - *Allow*: include Veit's e-mail address (one-time PIN or Google login).
+1. **Cloudflare:** add the site `cuntrol.lol` (Free plan) with manual DNS entry:
+   `A cuntrol.lol → 100.77.163.26` **DNS only** and the `_acme-challenge` CNAME
+   above. Do not import Porkbun's `*.cuntrol.lol` parking wildcard. At Porkbun, set
+   the two Cloudflare nameservers. Nothing new is reachable: the address is the
+   tailnet's, and `app.cuntrol.lol` does not exist yet.
+2. **Access first** (needs Zero Trust Free on the account and an active zone):
+   Zero Trust → Access → Applications → Self-hosted, domain `app.cuntrol.lol`, all
+   paths. Two policies only:
+   - *Allow*: include Veit's e-mail address (one-time PIN).
    - *Service Auth*: include the service token `cuntrol-android` (Access → Service
-     credentials → Service tokens). Copy Client-Id and Secret into the app and into
-     Bitwarden; the secret is shown once.
+     credentials → Service tokens, one year). The secret is shown once; it went from
+     the copy button straight into Bitwarden Secrets Manager, project "Auravia CI
+     Operations": `CUNTROL_ANDROID_CF_ACCESS_CLIENT_ID` and
+     `CUNTROL_ANDROID_CF_ACCESS_CLIENT_SECRET`.
 3. **Tunnel that serves nothing:** install `cloudflared` to `~/.local/bin`,
    `cloudflared tunnel login` (browser), `cloudflared tunnel create cuntrol`, copy
    `examples/cloudflared.yml` to `~/.config/cuntrol/cloudflared.yml` with the tunnel
@@ -183,7 +191,7 @@ limited to DNS edit for `cuntrol.lol`, in place of `dns porkbun`.
 5. **Caddy site for the tunnel**, loopback only (in the paperclip-proxy Caddyfile):
 
    ```caddy
-   :18883 {
+   http://:18883 {
        bind 127.0.0.1
        @badPost expression `{method} == "POST" && {header.Origin} != "https://app.cuntrol.lol"`
        respond @badPost 403
@@ -201,6 +209,12 @@ limited to DNS edit for `cuntrol.lol`, in place of `dns porkbun`.
    `https://app.cuntrol.lol`; a device link from the cockpit (which names
    `cuntrol.lol`) still works, because the app uses its own address and only the
    link's `/pair/…` part.
+
+Set up on 22 Nov 2026 in this order. Access team domain
+`black-credit-bc9f.cloudflareaccess.com`; tunnel `cuntrol` (config
+`~/.config/cuntrol/cloudflared.yml`, credentials in `~/.cloudflared/`). The service
+token expires on **22 Nov 2027**: create a new one before then, update both
+Bitwarden entries, and paste the new pair into the app.
 
 ## Tests
 
