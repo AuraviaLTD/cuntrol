@@ -45,7 +45,7 @@ OPEN_COMMAND = ['systemd-run', '--user', '--collect', '--quiet', '--wait', 'clau
 COOKIE = 'cuntrol_inbox'
 PUBLIC_FIELDS = ('id', 'title', 'project', 'kind', 'status', 'needs_owner', 'outcome', 'next', 'urgency', 'parent_id')
 PUBLIC_INBOX = ('type', 'chat', 'chat_title', 'options', 'recommended', 'customer', 'question', 'case',
-                'asked_at', 'answered_at', 'answer', 'last_activity')
+                'asked_at', 'answered_at', 'answer', 'last_activity', 'todo_kind')
 
 
 def secret_file(path, size=32):
@@ -185,9 +185,9 @@ class Inbox:
                 card['previous_answer'] = earlier.get('answer', '')
         card['dismissed'] = self.dismissed_for(record)
         card['instance_key'] = self.instance_key(record)
+        if info.get('type') in ('phantasia', 'todo') and self.case_url and isinstance(info.get('case'), int):
+            card['case_url'] = f"{self.case_url}{info['case']}"
         if info.get('type') == 'phantasia':
-            if self.case_url and isinstance(info.get('case'), int):
-                card['case_url'] = f"{self.case_url}{info['case']}"
             if self.decide_url and info.get('token') and record.get('needs_owner'):
                 card['page_url'] = self.decide_url + '?' + urlencode({'c': info['case'], 't': info['token']})
         return card
@@ -374,6 +374,10 @@ class Inbox:
         info = record['inbox']
         if info.get('type') == 'phantasia':
             title = f"NEBULITE Support · C{info.get('case')}"
+        elif info.get('type') == 'alarm':
+            title = 'NEBULITE Support · Störung'
+        elif info.get('type') == 'todo':
+            title = f"To-do · C{info.get('case')}"
         else:
             title = f"Claude · {info.get('chat_title', '')}"[:80]
         return {'title': ('Erinnerung · ' if reminder else '') + title, 'body': record.get('title', '')[:180],

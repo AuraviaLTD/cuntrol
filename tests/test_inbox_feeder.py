@@ -77,15 +77,22 @@ class FeederRunTests(unittest.TestCase):
             'lastActivityAt': (self.now - 60) * 1000, 'isArchived': False}))
         self.transcript = self.projects / '-work-shop' / f'{CLI}.jsonl'
         self.transcript.write_text('\n'.join([wrap('t1', '2026-01-01T10:00:00Z', 'Ship it?', ['Yes'])]) + '\n')
+        self.bridge_state = root / 'bridge-state.json'
+        self.bridge_state.write_text(json.dumps({'health_key': ''}))
+        self.todos = []
         self.config = {'records': str(root / 'records'), 'state': str(root / 'state'),
                        'claude': {'index_glob': str(self.index / 'local_*.json'), 'projects_dir': str(self.projects)},
-                       'phantasia': {'enabled': True}}
+                       'phantasia': {'enabled': True, 'bridge_state': str(self.bridge_state)}}
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def bridge(self, questions):
+        todos = self.todos
+
         class Bridge:
+            CW = 'https://chatwoot.example'
+
             def admin_token(self):
                 return 'x'
 
@@ -93,6 +100,10 @@ class FeederRunTests(unittest.TestCase):
                 if isinstance(questions, Exception):
                     raise questions
                 return questions
+
+            def http(self, method, url, headers=None, body=None):
+                assert body['payload'][0]['values'] == ['veit-todo']
+                return {'payload': todos}
         return Bridge()
 
     def records(self):
@@ -147,6 +158,27 @@ class FeederRunTests(unittest.TestCase):
         (self.projects / '-work-shop' / f'{later}.jsonl').write_text(human('Yes, ship', '2026-01-01T11:00:00Z') + '\n')
         status = feeder.run(self.config, self.bridge([]), self.now)
         self.assertEqual(status['claude_open'], 0)
+
+    def test_todos_and_alerts_become_cards_and_close(self):
+        self.todos.append({'id': 9, 'meta': {'sender': {'name': 'Ann'}}, 'custom_attributes': {'phantasia_todo': json.dumps(
+            [{'id': 't1', 'kind': 'shipment', 'text': 'Send the top', 'answer': 'Yes', 'at': 1_799_000_000}])}})
+        self.todos.append({'id': 10, 'custom_attributes': {'phantasia_todo': json.dumps({'id': 'old', 'question': 'Refund?', 'answer': '1) Yes'})}})
+        self.bridge_state.write_text(json.dumps({'health_key': 'WhatsApp getrennt: neu koppeln|Phantasia lief nicht'}))
+        status = feeder.run(self.config, self.bridge([]), self.now)
+        self.assertEqual((status['todo_open'], status['alarm_open'], status['errors']), (2, 2, []))
+        records = self.records()
+        self.assertEqual(records['todo:9:t1']['inbox']['answer'], 'Yes')
+        self.assertEqual(records['todo:10:old']['title'], 'Refund?')
+        alarms = [r for r in records.values() if r['inbox']['type'] == 'alarm']
+        self.assertEqual({a['urgency'] for a in alarms}, {'critical'})
+        self.todos.clear()
+        self.bridge_state.write_text(json.dumps({'health_key': ''}))
+        feeder.run(self.config, self.bridge([]), self.now + 60)
+        records = self.records()
+        self.assertFalse(records['todo:9:t1']['needs_owner'])
+        self.assertTrue(all(not r['needs_owner'] for r in records.values() if r['inbox']['type'] == 'alarm'))
+        cards = read_records({'sources': [{'path': self.config['records'], 'visibility': 'private', 'replies': False}]})
+        self.assertEqual(len(cards), len(records))
 
     def test_unchanged_cards_are_not_rewritten(self):
         feeder.run(self.config, self.bridge([]), self.now)

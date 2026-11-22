@@ -14,6 +14,7 @@ and the status file reports the error.
 """
 import argparse
 import glob
+import hashlib
 import importlib.util
 import json
 import os
@@ -211,9 +212,88 @@ def load_bridge(path):
     return module
 
 
-def phantasia_records(cfg, previous, now, bridge=None):
+def keep_done(records, current, previous, now, next_text, outcome=None):
+    """Cards that left their source stay one day as done, then disappear."""
+    for rid, old in previous.items():
+        if rid in current:
+            continue
+        info = old.get('inbox') or {}
+        answered = parse_time(info.get('answered_at')) or now
+        if now - answered < KEEP_ANSWERED:
+            info = {**info, 'answered_at': iso(answered), 'token': None}
+            done = {**old, 'status': 'Done', 'needs_owner': False, 'next': next_text, 'inbox': info}
+            if outcome:
+                done['outcome'] = outcome
+            records.append(done)
+    return records
+
+
+def chatwoot_label(bridge, tok, label):
+    out, page = [], 1
+    while page < 10:
+        r = bridge.http('POST', bridge.CW + f'/api/v1/accounts/1/conversations/filter?page={page}', {'api_access_token': tok},
+                        {'payload': [{'attribute_key': 'labels', 'filter_operator': 'equal_to', 'values': [label], 'query_operator': None}]})
+        part = (r or {}).get('payload') or []
+        out += part
+        if len(part) < 25:
+            break
+        page += 1
+    return out
+
+
+def todo_records(previous, now, bridge, tok):
+    """Decided but not yet carried out: Chatwoot label veit-todo, attribute phantasia_todo
+    (a JSON list of {id, kind, text, answer, at}; older cases hold a single object)."""
+    records, current = [], set()
+    for conv in chatwoot_label(bridge, tok, 'veit-todo'):
+        cid = int(conv['id'])
+        try:
+            items = json.loads((conv.get('custom_attributes') or {}).get('phantasia_todo') or '[]')
+        except (TypeError, ValueError):
+            items = []
+        items = [items] if isinstance(items, dict) else items if isinstance(items, list) else []
+        sender = ((conv.get('meta') or {}).get('sender') or {})
+        customer = clip(sender.get('name') or sender.get('email') or f'Fall C{cid}', 120)
+        for index, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            rid = f"todo:{cid}:{clip(item.get('id') or index, 80)}"
+            current.add(rid)
+            text = clip(item.get('text') or item.get('question') or 'Aufgabe im Fall', 300)
+            answer = clip(item.get('answer'), 300)
+            records.append({
+                'id': rid, 'kind': 'Execution', 'title': text, 'project': 'NEBULITE Support', 'visibility': 'private',
+                'status': 'Waiting', 'needs_owner': True,
+                'outcome': f'Entschieden: {answer}' if answer else 'Entschieden, Ausführung offen.',
+                'next': 'Ausführen; erledigt, sobald das Label veit-todo im Fall entfernt ist.',
+                'inbox': {'type': 'todo', 'case': cid, 'customer': customer, 'todo_kind': clip(item.get('kind'), 60),
+                          'answer': answer, 'asked_at': iso(parse_time(item.get('at')) or now)}})
+    return keep_done(records, current, previous, now, 'Erledigt.')
+
+
+def alert_records(cfg, previous, now):
+    """Current problems from the support monitor (owner_bridge state, field health_key)."""
+    path = Path(cfg.get('bridge_state', HOME / '.local/state/phantasia-bridge/state.json'))
+    state = json.loads(path.read_text())
+    records, current = [], set()
+    for problem in (state.get('health_key') or '').split('|'):
+        problem = clip(problem, 300)
+        if not problem:
+            continue
+        rid = 'alarm:' + hashlib.sha1(problem.encode()).hexdigest()[:12]
+        current.add(rid)
+        first = ((previous.get(rid) or {}).get('inbox') or {}).get('asked_at') or iso(now)
+        records.append({
+            'id': rid, 'kind': 'Execution', 'title': problem, 'project': 'NEBULITE Support', 'visibility': 'private',
+            'status': 'BLOCKER', 'needs_owner': True, 'urgency': 'critical',
+            'outcome': 'Gemeldet von der Support-Überwachung.', 'next': 'Prüfen und beheben.',
+            'inbox': {'type': 'alarm', 'asked_at': first}})
+    return keep_done(records, current, previous, now, 'Behoben.', 'Die Überwachung meldet das nicht mehr.')
+
+
+def phantasia_records(cfg, previous, now, bridge=None, tok=None):
     bridge = bridge or load_bridge(cfg['bridge'])
-    questions = bridge.open_questions(bridge.admin_token())
+    questions = bridge.open_questions(tok or bridge.admin_token())
     records, current = [], set()
     for conv, q in questions:
         cid = int(conv['id'])
@@ -232,15 +312,7 @@ def phantasia_records(cfg, previous, now, bridge=None):
             'inbox': {'type': 'phantasia', 'case': cid, 'question_id': clip(q.get('id'), 80), 'token': q.get('token'),
                       'options': options, 'recommended': rec, 'customer': customer,
                       'question': clip(q.get('question'), 2000), 'asked_at': iso(asked)}})
-    for rid, old in previous.items():
-        if rid in current:
-            continue
-        info = old.get('inbox') or {}
-        answered = parse_time(info.get('answered_at')) or now
-        if now - answered < KEEP_ANSWERED:
-            info = {**info, 'answered_at': iso(answered), 'token': None}
-            records.append({**old, 'status': 'Done', 'needs_owner': False, 'next': 'Entschieden.', 'inbox': info})
-    return records
+    return keep_done(records, current, previous, now, 'Entschieden.')
 
 
 # ---------------------------------------------------------------- writing
@@ -312,7 +384,7 @@ def run(config, bridge=None, now=None):
         cache = json.loads(cache_file.read_text())
     except (OSError, ValueError):
         cache = {}
-    status = {'at': iso(now), 'errors': [], 'claude_open': None, 'phantasia_open': None}
+    status = {'at': iso(now), 'errors': [], 'claude_open': None, 'phantasia_open': None, 'todo_open': None, 'alarm_open': None}
     if config.get('claude', {}).get('enabled', True):
         try:
             records, cache = claude_records(config.get('claude', {}), cache, now, existing(records_dir, 'claude_'))
@@ -322,12 +394,30 @@ def run(config, bridge=None, now=None):
         except Exception as exc:  # keep the previous cards
             status['errors'].append(f'Claude-Chats nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
     if config.get('phantasia', {}).get('enabled'):
+        # Each source keeps its own previous cards when it fails.
+        tok = None
         try:
-            records = phantasia_records(config['phantasia'], existing(records_dir, 'phantasia_'), now, bridge)
+            bridge = bridge or load_bridge(config['phantasia']['bridge'])
+            tok = bridge.admin_token()
+            records = phantasia_records(config['phantasia'], existing(records_dir, 'phantasia_'), now, bridge, tok)
             sync(records_dir, 'phantasia_', records, status['errors'])
             status['phantasia_open'] = sum(1 for r in records if r['needs_owner'])
-        except Exception as exc:  # keep the previous cards
+        except Exception as exc:
             status['errors'].append(f'Phantasia nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
+        if tok and config['phantasia'].get('todos', True):
+            try:
+                records = todo_records(existing(records_dir, 'todo_'), now, bridge, tok)
+                sync(records_dir, 'todo_', records, status['errors'])
+                status['todo_open'] = sum(1 for r in records if r['needs_owner'])
+            except Exception as exc:
+                status['errors'].append(f'To-dos nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
+        if config['phantasia'].get('alerts', True):
+            try:
+                records = alert_records(config['phantasia'], existing(records_dir, 'alarm_'), now)
+                sync(records_dir, 'alarm_', records, status['errors'])
+                status['alarm_open'] = sum(1 for r in records if r['needs_owner'])
+            except Exception as exc:
+                status['errors'].append(f'Support-Störungen nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
     write_atomic(state_dir / 'status.json', json.dumps(status, ensure_ascii=False))
     return status
 

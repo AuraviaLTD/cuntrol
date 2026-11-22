@@ -67,9 +67,17 @@ function render() {
   const cards = state.cards;
   const support = cards.filter(c => c.type === 'phantasia');
   const claude = cards.filter(c => c.type === 'claude');
+  const alarms = cards.filter(c => c.type === 'alarm');
+  const todos = cards.filter(c => c.type === 'todo');
   const openSupport = support.filter(isOpen).length, openClaude = claude.filter(isOpen).length;
-  $('summary').textContent = `${openSupport} Support-Entscheidung${openSupport === 1 ? '' : 'en'} · ${openClaude} Claude-Frage${openClaude === 1 ? '' : 'n'} offen`;
-  document.title = (openSupport + openClaude ? `(${openSupport + openClaude}) ` : '') + 'Posteingang';
+  const openAlarms = alarms.filter(isOpen).length, openTodos = todos.filter(isOpen).length;
+  $('summary').textContent = [
+    openAlarms ? `${openAlarms} Störung${openAlarms === 1 ? '' : 'en'}` : null,
+    `${openSupport} Support-Entscheidung${openSupport === 1 ? '' : 'en'}`,
+    openTodos ? `${openTodos} To-do${openTodos === 1 ? '' : 's'}` : null,
+    `${openClaude} Claude-Frage${openClaude === 1 ? '' : 'n'} offen`].filter(Boolean).join(' · ');
+  const total = openAlarms + openSupport + openTodos + openClaude;
+  document.title = (total ? `(${total}) ` : '') + 'Posteingang';
   const f = state.feeder;
   const banner = $('feeder');
   if (!f) { banner.hidden = false; banner.textContent = 'Der Feeder hat noch nichts geschrieben.'; }
@@ -82,8 +90,13 @@ function render() {
   const typing = active && active.dataset && active.dataset.draft
     ? {key: active.dataset.draft, start: active.selectionStart, end: active.selectionEnd} : null;
   main.replaceChildren();
-  const s = support.filter(inView).sort((a, b) => Date.parse(a.asked_at) - Date.parse(b.asked_at));
+  const byAge = (a, b) => Date.parse(a.asked_at) - Date.parse(b.asked_at);
+  const al = alarms.filter(inView).sort(byAge);
+  if (al.length) main.append(h('h2', {}, 'Störungen im Support'), ...al.map(alarmCard));
+  const s = support.filter(inView).sort(byAge);
   if (s.length) main.append(h('h2', {}, 'NEBULITE Support'), ...s.map(supportCard));
+  const td = todos.filter(inView).sort(byAge);
+  if (td.length) main.append(h('h2', {}, 'Zu erledigen'), ...td.map(todoCard));
   const byChat = new Map();
   for (const c of claude.filter(inView)) {
     if (!byChat.has(c.chat)) byChat.set(c.chat, []);
@@ -92,7 +105,7 @@ function render() {
   const parents = new Map(cards.filter(c => c.type === 'claude-chat').map(c => [c.chat, c]));
   const chats = [...byChat.entries()].sort((a, b) => Math.max(...b[1].map(c => Date.parse(c.asked_at))) - Math.max(...a[1].map(c => Date.parse(c.asked_at))));
   if (chats.length) main.append(h('h2', {}, 'Claude-Chats'), ...chats.map(([chat, list]) => chatGroup(parents.get(chat), list)));
-  if (!s.length && !chats.length) main.append(h('p', {class: 'empty'}, view === 'open' ? 'Nichts offen. 🎉' : 'Hier ist nichts.'));
+  if (!al.length && !s.length && !td.length && !chats.length) main.append(h('p', {class: 'empty'}, view === 'open' ? 'Nichts offen. 🎉' : 'Hier ist nichts.'));
   if (typing) {
     const field = main.querySelector(`[data-draft="${CSS.escape(typing.key)}"]`);
     if (field) { field.focus(); field.setSelectionRange(typing.start, typing.end); }
@@ -100,7 +113,7 @@ function render() {
 }
 
 function cardShell(c, ...body) {
-  return h('article', {class: 'card' + (c.urgency === 'urgent' ? ' urgent' : '') + (isOpen(c) ? '' : ' closed'), id: 'card-' + c.id}, ...body);
+  return h('article', {class: 'card' + (c.urgency === 'urgent' ? ' urgent' : c.urgency === 'critical' ? ' critical' : '') + (isOpen(c) ? '' : ' closed'), id: 'card-' + c.id}, ...body);
 }
 
 function result(c) {
@@ -133,6 +146,26 @@ function supportCard(c) {
     h('div', {class: 'links'},
       c.case_url ? h('a', {href: c.case_url, target: '_blank', rel: 'noreferrer'}, 'Fall in Chatwoot') : null,
       c.page_url ? h('a', {href: c.page_url, target: '_blank', rel: 'noreferrer'}, 'Entscheidungsseite') : null,
+      dismissButton(c)));
+}
+
+function alarmCard(c) {
+  return cardShell(c,
+    h('div', {class: 'meta'}, h('strong', {}, 'Störung'), h('span', {class: 'muted'}, ` · seit ${ago(c.asked_at)}`)),
+    h('p', {class: 'question'}, c.title),
+    h('p', {class: 'muted'}, isOpen(c) ? c.outcome : `Behoben ${ago(c.answered_at)}.`),
+    h('div', {class: 'links'}, dismissButton(c)));
+}
+
+function todoCard(c) {
+  return cardShell(c,
+    h('div', {class: 'meta'}, h('strong', {}, `C${c.case}`), ` · ${c.customer || ''}`,
+      c.todo_kind ? h('span', {class: 'chip'}, c.todo_kind) : null, h('span', {class: 'muted'}, ` · ${ago(c.asked_at)}`)),
+    h('p', {class: 'question'}, c.title),
+    c.answer ? h('p', {class: 'result ok'}, `Entschieden: ${c.answer}`) : null,
+    !isOpen(c) && c.answered_at ? h('p', {class: 'result ok'}, `Erledigt ${ago(c.answered_at)}.`) : null,
+    h('div', {class: 'links'},
+      c.case_url ? h('a', {href: c.case_url, target: '_blank', rel: 'noreferrer'}, 'Fall in Chatwoot') : null,
       dismissButton(c)));
 }
 
