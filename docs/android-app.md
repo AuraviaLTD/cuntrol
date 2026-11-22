@@ -164,12 +164,14 @@ renewing around 21 Jan 2027.
 **Open:** Caddy needs the `caddy-dns/cloudflare` module and a Cloudflare API token
 limited to DNS edit on `cuntrol.lol` (in Bitwarden Secrets, loaded by
 `paperclip-proxy/run.sh`), with `dns cloudflare` for the two `cuntrol.lol` sites.
-A CNAME delegation of `_acme-challenge.cuntrol.lol` to a Porkbun name does **not**
-work: Cloudflare validates its own edge certificate for `app.cuntrol.lol`
-(Universal SSL, `cuntrol.lol` + `*.cuntrol.lol`) with TXT records at that same
-name, and a CNAME there blocks it (tried on 22 Nov; the edge handshake failed until
-the CNAME was removed). TXT records written through the Cloudflare API coexist with
-Cloudflare's own.
+Do not delegate `_acme-challenge.cuntrol.lol` by CNAME to a Porkbun name: in a full
+setup Cloudflare validates its own edge certificate for `app.cuntrol.lol` (Universal
+SSL, `cuntrol.lol` + `*.cuntrol.lol`) with TXT records at that name, and a CNAME
+excludes any other record there (RFC 1034). Observed on 22 Nov: the edge certificate
+stayed pending and the handshake failed; it was issued about 90 seconds after the
+CNAME was removed (the zone was also only minutes old, so timing alone is not proof).
+Cloudflare's docs do not cover this case. TXT records written through the Cloudflare
+API sit next to Cloudflare's own.
 
 1. **Cloudflare:** add the site `cuntrol.lol` (Free plan) with manual DNS entry:
    `A cuntrol.lol → 100.77.163.26` **DNS only**, nothing at `_acme-challenge`. Do
@@ -179,7 +181,8 @@ Cloudflare's own.
 2. **Access first** (needs Zero Trust Free on the account and an active zone):
    Zero Trust → Access → Applications → Self-hosted, domain `app.cuntrol.lol`, all
    paths. Two policies only:
-   - *Allow*: include Veit's e-mail address (one-time PIN).
+   - *Allow*: include Veit's e-mail address. The login offered in a browser is the
+     account's default "Cloudflare" sign-in.
    - *Service Auth*: include the service token `cuntrol-android` (Access → Service
      credentials → Service tokens, one year). The secret is shown once; it went from
      the copy button straight into Bitwarden Secrets Manager, project "Auravia CI
