@@ -139,6 +139,8 @@ interface OpTransport {
 
 class OutboxRejected(message: String) : Exception(message)
 
+const val PAPERCLIP_FORM = "Diese Paperclip-Entscheidung beantwortest du im Cockpit mit dem Formular."
+
 data class DrainReport(
     val attempted: Int = 0,
     val finished: List<Op> = emptyList(),
@@ -179,6 +181,7 @@ class Outbox(
     fun reply(card: CockpitCard, text: String, label: String = text): Op {
         val body = text.trim()
         if (body.isEmpty() || body.length > 8000) throw OutboxRejected("Bitte eine Antwort mit höchstens 8.000 Zeichen eingeben.")
+        if (card.paperclipForm) throw OutboxRejected(PAPERCLIP_FORM)
         val exclusive = card.needsOwner && card.choices.isNotEmpty()
         val mine = forCard(card.id).filter { it.kind == OpKind.REPLY }
         if (mine.any { it.expected == card.revision && blocksAnother(it) && (exclusive || it.text == body) }) {

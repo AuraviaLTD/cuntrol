@@ -10,7 +10,6 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -39,11 +38,13 @@ object Work {
             })
     }
 
-    /** Sync once, as soon as the constraints allow. Expedited where the quota allows. */
+    /**
+     * Sync once, as soon as there is a network. Not expedited: on Android 11 and older
+     * that would need a foreground notification for every run.
+     */
     fun sendSoon(context: Context) {
         val now = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(network)
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork("sync-now", ExistingWorkPolicy.APPEND_OR_REPLACE, now)

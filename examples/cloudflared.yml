@@ -1,18 +1,12 @@
 # Cloudflare Tunnel for the Cuntrol Android app (and browsers outside the tailnet).
 # Copy to ~/.config/cuntrol/cloudflared.yml and fill in the tunnel id.
-# Route the hostname to the tunnel only AFTER the Cloudflare Access application
-# for cuntrol.lol exists (docs/android-app.md, "Tunnel").
+# Follow docs/android-app.md, "Tunnel": start with the 404-only ingress (phase 1),
+# switch to the Caddy route only after Cloudflare Access is proven in front.
 tunnel: 00000000-0000-0000-0000-000000000000
 credentials-file: /home/me/.cloudflared/00000000-0000-0000-0000-000000000000.json
 ingress:
-  - hostname: cuntrol.lol
-    # The existing Caddy route for cuntrol.lol on this host: it rejects POSTs whose
-    # Origin is not https://cuntrol.lol and rewrites Host/Origin to remote_origin.
-    service: https://100.77.163.26:443
-    originRequest:
-      originServerName: cuntrol.lol
-      httpHostHeader: cuntrol.lol
-      # Same host. Caddy renews this certificate through Porkbun DNS, which stops
-      # once the nameservers move to Cloudflare; the edge certificate is Cloudflare's.
-      noTLSVerify: true
+  # Phase 2 only. A loopback Caddy site that checks Origin https://app.cuntrol.lol
+  # and rewrites Host/Origin to remote_origin, like the cuntrol.lol route does.
+  # - hostname: app.cuntrol.lol
+  #   service: http://127.0.0.1:18883
   - service: http_status:404

@@ -54,6 +54,8 @@ class CockpitCard(val json: JSONObject) {
     val changes: List<Change> = json.arr("changes").objects().map { Change(it.text("summary"), it.double("at") ?: 0.0) }
 
     val isPaperclip: Boolean get() = id.startsWith("paperclip-")
+    /** A Paperclip decision with questions or a confirmation: answered with the cockpit's form, not free text. */
+    val paperclipForm: Boolean = json.has("paperclip_questions") || json.has("paperclip_confirmation")
     val ownerUnavailable: Boolean get() = ownerState == "archived" || ownerState == "removed"
 }
 

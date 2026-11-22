@@ -168,6 +168,13 @@ class OutboxTest {
         assertFailsWith<OutboxRejected> { outbox.reply(choice, "Nein") }
     }
 
+    @Test fun `paperclip decisions with a form are not answered with free text`() {
+        val card = cockpitCard("paperclip-attention-issue_thread_interaction-x") {
+            put("paperclip_confirmation", org.json.JSONObject().put("prompt", "Freigeben?"))
+        }
+        assertFailsWith<OutboxRejected> { outbox.reply(card, "Ja") }
+    }
+
     @Test fun `closed or hidden question cannot be answered`() {
         assertFailsWith<OutboxRejected> { outbox.inboxAnswer(supportCard(needsOwner = false), option = 0) }
         assertFailsWith<OutboxRejected> { outbox.inboxAnswer(claudeCard(), option = 0) }

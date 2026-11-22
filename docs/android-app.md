@@ -7,7 +7,8 @@ readable and answerable without a connection. It lives in `android/`.
   SMS waits, Claude questions grouped by chat), Chats (the agent behind each card),
   all tasks with search and archive, and the outbox. Card details show outcome,
   next step, mail, results, evidence, replies and the changes since "seen".
-- **Offline:** the last sync stays on the phone. Every answer, archive, hide and
+- **Offline:** the last sync stays on the phone (an encrypted file; SQLite rows
+  are limited to about 2 MB). Every answer, archive, hide and
   "Auf srv0 öffnen" goes into the outbox first and leaves once there is a network,
   whether the app is open or not (WorkManager).
 - **Notifications:** one per new owner question. A tap opens exactly that card. The
@@ -96,43 +97,73 @@ Install on the phone by sideload (allow installs from the file manager or
 browser once). Then in the app:
 
 1. **Gerät verbinden:** paste a device link from the cockpit ("Gerät verbinden",
-   valid 5 minutes; the address is taken from the link) or the access key.
+   valid 5 minutes) or the access key. The app keeps its own address and uses
+   only the `/pair/…` part of the link.
 2. **Tunnel:** the Cloudflare Access service token (Client-Id and Secret).
 3. **Benachrichtigungen:** install the ntfy app (F-Droid or Play Store), then
    ⋯ → "Sofort-Benachrichtigungen einrichten".
 
 ## Tunnel (Cloudflare)
 
-The phone cannot use Tailscale. `cuntrol.lol` today resolves to srv0's tailnet
-address and is served by the Caddy route that checks Origin and rewrites
-Host/Origin for Cuntrol. A Cloudflare Tunnel puts that route on the internet,
-**behind Cloudflare Access only**. Order matters: Access first, then the route.
+The phone cannot use Tailscale. A Cloudflare Tunnel makes the cockpit reachable
+for it, **behind Cloudflare Access only**. Access applies only to proxied
+hostnames, so the order below never has a public hostname without Access.
 
-1. Cloudflare: add the site `cuntrol.lol` (Free plan) and keep the imported
-   `A cuntrol.lol → 100.77.163.26` record as **DNS only**. At Porkbun, set the two
-   Cloudflare nameservers. Nothing becomes reachable: the address is the tailnet's.
-2. Zero Trust → Access → Applications → Self-hosted, domain `cuntrol.lol`, all
-   paths. Two policies only:
+Today `cuntrol.lol` resolves to srv0's tailnet address (Porkbun DNS) and Caddy
+(`~/.config/paperclip-proxy/Caddyfile`) serves `https://cuntrol.lol` (checks Origin,
+rewrites Host/Origin for Cuntrol) and `https://cuntrol.lol:9443` (OpenCode lanes).
+Both certificates come from Let's Encrypt via **Porkbun DNS-01**.
+
+Recommended: the tunnel gets its own name, **`app.cuntrol.lol`**; `cuntrol.lol`
+stays tailnet-only. Routing `cuntrol.lol` itself through the tunnel would break
+`cuntrol.lol:9443`: Cloudflare does not proxy port 9443.
+
+Consequence of moving the nameservers to Cloudflare (needed for any tunnel
+hostname in this zone): Caddy can no longer renew `cuntrol.lol` and
+`cuntrol.lol:9443` through Porkbun. Before the current certificate expires (about
+90 days), Caddy needs the `caddy-dns/cloudflare` module and a Cloudflare API token
+limited to DNS edit for `cuntrol.lol`, in place of `dns porkbun`.
+
+1. **Cloudflare:** add the site `cuntrol.lol` (Free plan). Keep the imported
+   `A cuntrol.lol → 100.77.163.26` as **DNS only**. At Porkbun, set the two
+   Cloudflare nameservers. Nothing new is reachable: the address is the tailnet's.
+2. **Access first:** Zero Trust → Access → Applications → Self-hosted, domain
+   `app.cuntrol.lol`, all paths. Two policies only:
    - *Allow*: include Veit's e-mail address (one-time PIN or Google login).
    - *Service Auth*: include the service token `cuntrol-android` (Access → Service
-     credentials → Service tokens; copy Client-Id and Secret, the secret is
-     shown once, into the app and into Bitwarden).
-3. On srv0: install `cloudflared` to `~/.local/bin`, run `cloudflared tunnel login`
-   (opens the browser), `cloudflared tunnel create cuntrol`, copy
-   `examples/cloudflared.yml` to `~/.config/cuntrol/cloudflared.yml` with the
-   tunnel id.
-4. Check that Access answers: without the token every request must end at the
-   Access login. Only then: `cloudflared tunnel route dns cuntrol cuntrol.lol`
-   (replaces the A record with the tunnel), and start
-   `systemctl --user enable --now cuntrol-tunnel.service`
-   (`systemd/cuntrol-tunnel.service`).
-5. Verify: `curl -sI https://cuntrol.lol/health` ends at Access;
-   with `-H "CF-Access-Client-Id: …" -H "CF-Access-Client-Secret: …"` it returns
-   Cuntrol's `{"ok": true}`.
+     credentials → Service tokens). Copy Client-Id and Secret into the app and into
+     Bitwarden; the secret is shown once.
+3. **Tunnel that serves nothing:** install `cloudflared` to `~/.local/bin`,
+   `cloudflared tunnel login` (browser), `cloudflared tunnel create cuntrol`, copy
+   `examples/cloudflared.yml` to `~/.config/cuntrol/cloudflared.yml` with the tunnel
+   id. Its only ingress is `http_status:404`. Route and start it:
+   `cloudflared tunnel route dns cuntrol app.cuntrol.lol`, then
+   `systemctl --user enable --now cuntrol-tunnel.service`.
+4. **Prove Access:** `curl -sI https://app.cuntrol.lol/` must end at the Access
+   login (302 to `*.cloudflareaccess.com`). With
+   `-H "CF-Access-Client-Id: …" -H "CF-Access-Client-Secret: …"` it must reach the
+   tunnel's 404. Only then go on.
+5. **Caddy site for the tunnel**, loopback only (in the paperclip-proxy Caddyfile):
 
-Afterwards browsers in the tailnet also reach `cuntrol.lol` through Cloudflare
-and Access. Caddy can no longer renew its certificate through Porkbun; the tunnel
-does not verify it (same host), and the browser sees Cloudflare's certificate.
+   ```caddy
+   :18883 {
+       bind 127.0.0.1
+       @badPost expression `{method} == "POST" && {header.Origin} != "https://app.cuntrol.lol"`
+       respond @badPost 403
+       reverse_proxy 127.0.0.1:18882 {
+           header_up Host openclaw-nuc.taild1c359.ts.net:8443
+           header_up Origin https://openclaw-nuc.taild1c359.ts.net:8443
+       }
+   }
+   ```
+
+   Then enable the `app.cuntrol.lol → http://127.0.0.1:18883` ingress in
+   `cloudflared.yml` and restart the unit.
+6. **Verify:** without the token `https://app.cuntrol.lol/health` still ends at
+   Access; with it, Cuntrol answers `{"ok": true}`. In the app the address is
+   `https://app.cuntrol.lol`; a device link from the cockpit (which names
+   `cuntrol.lol`) still works, because the app uses its own address and only the
+   link's `/pair/…` part.
 
 ## Tests
 

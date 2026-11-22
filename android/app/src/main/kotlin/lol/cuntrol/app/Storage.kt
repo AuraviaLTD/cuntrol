@@ -12,18 +12,62 @@ import lol.cuntrol.core.OutboxStore
 import lol.cuntrol.core.ServerConfig
 import lol.cuntrol.core.SessionStore
 import org.json.JSONObject
+import android.util.Base64
+import java.io.File
 import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.spec.SecretKeySpec
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+interface Sealer {
+    fun seal(plain: ByteArray): ByteArray
+    fun open(sealed: ByteArray): ByteArray
+}
+
+/** AES-256-GCM in software with a given key: for bulk data such as the 3–4 MB card cache. */
+class SoftwareSealer(key: ByteArray) : Sealer {
+    private val key = SecretKeySpec(key.copyOf(), "AES")
+    private val random = SecureRandom()
+
+    override fun seal(plain: ByteArray): ByteArray {
+        val iv = ByteArray(12).also(random::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+        return iv + cipher.doFinal(plain)
+    }
+
+    override fun open(sealed: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, 12))
+        return cipher.doFinal(sealed, 12, sealed.size - 12)
+    }
+}
+
 /**
- * AES-256-GCM with a key that never leaves the Android Keystore. Every cached card,
- * queued answer and token is stored encrypted with it. The key needs no user
- * authentication, because the background sync must read and write while locked.
+ * One encrypted file, replaced atomically. SQLite cannot hold the card cache: Android
+ * reads a row through a window of about 2 MB, and a full sync is larger.
  */
-object Box {
+class SealedFile(private val file: File, private val sealer: () -> Sealer) {
+    fun write(text: String) {
+        val tmp = File(file.parentFile, file.name + ".part")
+        tmp.writeBytes(sealer().seal(text.toByteArray(Charsets.UTF_8)))
+        if (!tmp.renameTo(file)) { file.delete(); check(tmp.renameTo(file)) { "cache not written" } }
+    }
+
+    fun read(): String? = if (!file.exists()) null else runCatching { String(sealer().open(file.readBytes()), Charsets.UTF_8) }.getOrNull()
+
+    fun delete() { file.delete(); File(file.parentFile, file.name + ".part").delete() }
+}
+
+/**
+ * AES-256-GCM with a key that never leaves the Android Keystore. Tokens and queued
+ * answers are stored with it, and it seals the data key of the card cache. The key
+ * needs no user authentication, because the background sync must run while locked.
+ */
+object Box : Sealer {
     private const val ALIAS = "cuntrol-data-v1"
 
     private fun key(): SecretKey {
@@ -38,14 +82,14 @@ object Box {
         return gen.generateKey()
     }
 
-    @Synchronized fun seal(plain: ByteArray): ByteArray {
+    @Synchronized override fun seal(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val iv = cipher.iv
         return byteArrayOf(iv.size.toByte()) + iv + cipher.doFinal(plain)
     }
 
-    @Synchronized fun open(sealed: ByteArray): ByteArray {
+    @Synchronized override fun open(sealed: ByteArray): ByteArray {
         val n = sealed[0].toInt()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 1, n))
@@ -72,8 +116,17 @@ class Db(context: Context) : SQLiteOpenHelper(context, "cuntrol.db", null, 1) {
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
-    fun get(key: String): String? = readableDatabase.rawQuery("SELECT v FROM kv WHERE k=?", arrayOf(key)).use { c ->
-        if (c.moveToFirst()) runCatching { Box.openText(c.getBlob(0)) }.getOrNull() else null
+    fun get(key: String): String? = runCatching {
+        readableDatabase.rawQuery("SELECT v FROM kv WHERE k=?", arrayOf(key)).use { c ->
+            if (c.moveToFirst()) Box.openText(c.getBlob(0)) else null
+        }
+    }.getOrNull()
+
+    /** The card cache's key: random, stored sealed by the Keystore key. */
+    @Synchronized fun dataSealer(): Sealer {
+        val stored = get("data_key")?.let { Base64.decode(it, Base64.NO_WRAP) }
+        val key = stored ?: ByteArray(32).also { SecureRandom().nextBytes(it); put("data_key", Base64.encodeToString(it, Base64.NO_WRAP)) }
+        return SoftwareSealer(key)
     }
 
     fun clearAll() {
@@ -162,6 +215,6 @@ class Settings(private val db: Db) : SessionStore {
     fun server(): ServerConfig = ServerConfig(baseUrl, ServerConfig.originOf(baseUrl), accessClientId, accessClientSecret)
 
     companion object {
-        const val DEFAULT_URL = "https://cuntrol.lol"
+        const val DEFAULT_URL = "https://app.cuntrol.lol"
     }
 }

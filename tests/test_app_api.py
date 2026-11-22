@@ -121,6 +121,33 @@ class AppApiTests(unittest.TestCase):
         result = self.api.submit(op('reply', 'task:app', self.revision, text='Noch etwas', known_replies=[earlier]))
         self.assertEqual(result['state'], 'done')
 
+    def test_older_replies_outside_the_snapshot_window_do_not_conflict(self):
+        ids = []
+        for i in range(6):
+            rid = str(uuid.uuid4())
+            with self.app.store.db() as db:  # six delivered replies, oldest first
+                db.execute('INSERT INTO replies VALUES(?,?,?,?,?,?,?)', (rid, 'task:app', 'old', f'r{i}', 'delivered', '{}', 100 + i))
+            ids.append(rid)
+        visible = [r['id'] for r in next(c for c in self.app.store.snapshot() if c['id'] == 'task:app')['replies']]
+        self.assertEqual(len(visible), 5)
+        self.assertNotIn(ids[0], visible)
+        result = self.api.submit(op('reply', 'task:app', self.revision, text='Weiter so', known_replies=visible))
+        self.assertEqual(result['state'], 'done', result)
+        late = str(uuid.uuid4())
+        with self.app.store.db() as db:
+            db.execute('INSERT INTO replies VALUES(?,?,?,?,?,?,?)', (late, 'task:app', self.revision, 'desk', 'delivered', '{}', time.time() + 5))
+        again = self.api.submit(op('reply', 'task:app', self.revision, text='Noch was', known_replies=visible))
+        self.assertEqual((again['state'], again['result']), ('conflict', 'answered'))
+
+    def test_paperclip_form_decisions_are_left_to_the_cockpit(self):
+        card, revision = self.app.store.get('task:app')
+        for field, value in (('paperclip_confirmation', {'prompt': 'Freigeben?', 'accept': 'Ja', 'reject': 'Nein'}),
+                             ('paperclip_questions', [{'prompt': 'Welche?', 'options': [{'label': 'A'}]}])):
+            with self.assertRaises(ValueError):
+                self.api.execute_reply(str(uuid.uuid4()), 'task:app', dict(card, **{field: value}), revision, [], {'text': 'Ja'})
+        self.assertEqual(self.app.desktop.send.call_count, 0)
+        self.assertEqual(self.replies(), [])
+
     def test_unclear_codex_delivery_is_unknown_and_never_repeated(self):
         from cuntrol.desktop import DeliveryError
         self.app.desktop.send.side_effect = DeliveryError('Antwort nicht bestätigt', ambiguous=True)

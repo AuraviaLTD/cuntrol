@@ -115,12 +115,12 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         Field("Beleg", c.evidence, maxLines = 12)
 
         // ---------------- answer
-        val canReply = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c)
+        val canReply = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c) && !c.paperclipForm
         Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.weight(1f))
             if (c.replyAvailable) LinkButton("Als Chat") { onChat() }
         }
-        if (!canReply) Muted(c.replyUnavailableMessage.ifBlank { "Für diese Karte ist hier keine Antwort möglich." }, Modifier.padding(top = 4.dp))
+        if (!canReply) Muted(if (c.paperclipForm) lol.cuntrol.core.PAPERCLIP_FORM else c.replyUnavailableMessage.ifBlank { "Für diese Karte ist hier keine Antwort möglich." }, Modifier.padding(top = 4.dp))
         else {
             val choices = if (waitingHere) emptyList() else Attention.orderedChoices(if (c.needsOwner) c.choices else emptyList())
             choices.forEach { ChoiceButton(it, enabled = true) { draft = it } }

@@ -102,8 +102,8 @@ fun ChatScreen(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, 
             }
         }
         val a = Attention(data.cards, data.demo)
-        val canSend = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c)
-        if (!canSend) Muted(c.replyUnavailableMessage.ifBlank { "Hier ist gerade keine Nachricht möglich." }, Modifier.padding(12.dp))
+        val canSend = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c) && !c.paperclipForm
+        if (!canSend) Muted(if (c.paperclipForm) lol.cuntrol.core.PAPERCLIP_FORM else c.replyUnavailableMessage.ifBlank { "Hier ist gerade keine Nachricht möglich." }, Modifier.padding(12.dp))
         else Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
             OutlinedTextField(draft, { if (it.length <= 8000) draft = it }, Modifier.weight(1f),
                 placeholder = { Text(if (online) "Nachricht an den Agent" else "Nachricht (wird gesendet, sobald Netz da ist)") }, maxLines = 6)

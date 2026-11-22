@@ -36,6 +36,8 @@ class PushReceiver : PushService() {
 
     override fun onMessage(message: PushMessage, instance: String) {
         val payload = runCatching { JSONObject(String(message.content, Charsets.UTF_8)) }.getOrNull()
+        // The service may be stopped before a coroutine finishes (Doze); WorkManager will not be.
+        Work.sendSoon(this)
         scope.launch {
             val status = Repo.sync()
             if (status.online != true && payload != null) {
@@ -43,7 +45,6 @@ class PushReceiver : PushService() {
                     Notifier.fallback(this@PushReceiver, n.text("title"), n.text("body"), Target.decode(n.text("target")))
                 }
             }
-            if (status.online != true) Work.sendSoon(this@PushReceiver)
         }
     }
 

@@ -39,6 +39,7 @@ object Repo {
     lateinit var settings: Settings; private set
     lateinit var outbox: Outbox; private set
     lateinit var client: CuntrolClient; private set
+    private lateinit var cache: SealedFile
 
     private val _data = MutableStateFlow(SyncData.empty())
     val data: StateFlow<SyncData> = _data
@@ -55,7 +56,9 @@ object Repo {
         settings = Settings(db)
         outbox = Outbox(SqlOutboxStore(db))
         client = CuntrolClient(OkHttpHttp(), { settings.server() }, settings)
-        db.get("sync")?.let { cached -> runCatching { _data.value = SyncData(JSONObject(cached)) } }
+        val sealer by lazy { db.dataSealer() }
+        cache = SealedFile(java.io.File(appContext.filesDir, "sync.bin")) { sealer }
+        cache.read()?.let { cached -> runCatching { _data.value = SyncData(JSONObject(cached)) } }
         outbox.recover()
         refreshOps()
         _status.value = Status(loggedIn = settings.session != null, lastSync = _data.value.fetchedAt)
@@ -70,7 +73,9 @@ object Repo {
     suspend fun connect(baseUrl: String, accessId: String, accessSecret: String, credential: String): String? = withContext(Dispatchers.IO) {
         val value = credential.trim()
         val pairing = value.startsWith("http") && "/pair/" in value
-        settings.baseUrl = if (pairing) value.substringBefore("/pair/") else baseUrl.ifBlank { Settings.DEFAULT_URL }
+        // The device link names the cockpit's pairing origin, which may be tailnet-only.
+        // The address field wins; the link's own origin is used only when it is empty.
+        settings.baseUrl = baseUrl.ifBlank { if (pairing) value.substringBefore("/pair/") else Settings.DEFAULT_URL }
         settings.accessClientId = accessId
         settings.accessClientSecret = accessSecret
         settings.session = null
@@ -85,6 +90,7 @@ object Repo {
     /** Sign out. Answers still waiting would be lost, so the UI asks first. */
     fun signOut() {
         val endpoint = settings.pushEndpoint
+        cache.delete()
         db.clearAll()
         _data.value = SyncData.empty()
         refreshOps()
@@ -114,7 +120,7 @@ object Repo {
                 status = when (val r = client.sync(_data.value.etag.ifEmpty { null })) {
                     is SyncResult.Fresh -> {
                         val fresh = r.data.withFetchedAt(System.currentTimeMillis())
-                        db.put("sync", fresh.json.toString())
+                        cache.write(fresh.json.toString())
                         _data.value = fresh
                         status.copy(online = true, lastSync = fresh.fetchedAt, error = "")
                     }

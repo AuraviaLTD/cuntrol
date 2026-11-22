@@ -248,11 +248,11 @@ class AppApi:
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise ValueError('Bitte eine Antwort mit höchstens 8.000 Zeichen eingeben.')
         text = text.strip()
-        with app.store.db() as db:
-            others = [r['id'] for r in db.execute("SELECT id FROM replies WHERE card=? AND state!='blocked'", (card_id,))
-                      if r['id'] not in known and r['id'] != op_id]
-        if others:
+        if self.answered_elsewhere(card_id, known, op_id):
             raise Conflict('answered', 'Diese Karte wurde inzwischen anderswo beantwortet. Deine Antwort wurde nicht gesendet.')
+        if card.get('paperclip_questions') or card.get('paperclip_confirmation'):
+            # The cockpit answers these with a structured form; free text would not resolve them.
+            raise ValueError('Diese Paperclip-Entscheidung beantwortest du im Cockpit mit dem Formular.')
         if card_id.startswith('paperclip-'):
             if app.config.get('demo'):
                 raise ValueError('Demo: keine Paperclip-Zustellung.')
@@ -291,6 +291,20 @@ class AppApi:
         if state == 'blocked':
             return 'failed', 'blocked', receipt or 'Nicht zugestellt.'
         return 'unknown', 'unknown', receipt or 'Zustellung unklar. Bitte die Aufgabe prüfen.'
+
+    def answered_elsewhere(self, card_id, known, op_id):
+        """A reply the owner had not seen when answering: newer than every reply the phone knew.
+
+        The snapshot shows only the five newest replies of a card, so older ones are
+        never in `known`. Anything created after the owner's view is newer than all of
+        them; a card whose replies the phone saw none of had none (blocked ones aside).
+        """
+        with self.app.store.db() as db:
+            rows = [dict(r) for r in db.execute('SELECT id,state,at FROM replies WHERE card=?', (card_id,))]
+        seen = [r['at'] for r in rows if r['id'] in known]
+        since = max(seen) if seen else None
+        return any(r['state'] != 'blocked' and r['id'] not in known and r['id'] != op_id
+                   and (since is None or r['at'] > since) for r in rows)
 
     def _begin(self, op_id, card_id, expected, text):
         try:
