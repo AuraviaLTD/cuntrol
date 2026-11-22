@@ -156,15 +156,19 @@ stays tailnet-only. Routing `cuntrol.lol` itself through the tunnel would break
 `cuntrol.lol:9443`: Cloudflare does not proxy port 9443.
 
 Consequence of moving the nameservers to Cloudflare (needed for any tunnel
-hostname in this zone): Caddy can no longer write `cuntrol.lol`'s DNS-01 record
-at Porkbun, so it cannot renew `cuntrol.lol` and `cuntrol.lol:9443` that way. The
-certificate from before the switch is valid until 20 Feb 2027; Caddy starts
-renewing around 21 Jan 2027.
+hostname in this zone): Caddy renews `cuntrol.lol` and `cuntrol.lol:9443` through
+Cloudflare DNS instead of Porkbun. Since 23 Nov 2026 `paperclip-proxy` runs a Caddy
+build with both `caddy-dns/porkbun` (for `paperclip.auravia.ltd`) and
+`caddy-dns/cloudflare` (for the two `cuntrol.lol` sites, `dns cloudflare
+{env.CLOUDFLARE_API_TOKEN}`). The token can edit DNS and read the zone of
+`cuntrol.lol` only; it is in Bitwarden Secrets as
+`PLATFORM_CLOUDFLARE_DNS_TOKEN_CUNTROL_LOL` and `run.sh` loads it with the Porkbun keys.
+A throwaway Caddy got a Let's Encrypt staging certificate for `cuntrol.lol` this way
+before the switch. The new binary needs `cap_net_bind_service` like the old one
+(`sudo setcap cap_net_bind_service=+ep ~/.local/bin/caddy`); the old one is kept as
+`~/.local/bin/caddy.v2.11.4-porkbun`.
 
-**Open:** Caddy needs the `caddy-dns/cloudflare` module and a Cloudflare API token
-limited to DNS edit on `cuntrol.lol` (in Bitwarden Secrets, loaded by
-`paperclip-proxy/run.sh`), with `dns cloudflare` for the two `cuntrol.lol` sites.
-Do not delegate `_acme-challenge.cuntrol.lol` by CNAME to a Porkbun name: in a full
+Do not delegate `_acme-challenge.cuntrol.lol` by CNAME to another provider: in a full
 setup Cloudflare validates its own edge certificate for `app.cuntrol.lol` (Universal
 SSL, `cuntrol.lol` + `*.cuntrol.lol`) with TXT records at that name, and a CNAME
 excludes any other record there (RFC 1034). Observed on 22 Nov: the edge certificate
