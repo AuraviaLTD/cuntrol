@@ -271,6 +271,25 @@ def todo_records(previous, now, bridge, tok):
     return keep_done(records, current, previous, now, 'Erledigt.')
 
 
+def sms_wait_records(previous, now, bridge, tok):
+    """Order changes Phantasia sent to SMS Fulfillment, waiting for their confirmation
+    (label wartet-auf-sms, attribute phantasia_sms_text). Information only: no push."""
+    records, current = [], set()
+    for conv in chatwoot_label(bridge, tok, 'wartet-auf-sms'):
+        cid = int(conv['id'])
+        rid = f'sms:{cid}'
+        current.add(rid)
+        text = str((conv.get('custom_attributes') or {}).get('phantasia_sms_text') or '').strip()
+        sender = ((conv.get('meta') or {}).get('sender') or {})
+        records.append({
+            'id': rid, 'kind': 'Execution', 'title': clip(text.splitlines()[0] if text else 'Änderung an SMS gemeldet', 300),
+            'project': 'NEBULITE Support', 'visibility': 'private', 'status': 'Waiting', 'needs_owner': False,
+            'outcome': clip(text, 2000) or 'An SMS Fulfillment gemeldet.', 'next': 'Wartet auf die Bestätigung von SMS.',
+            'inbox': {'type': 'sms_wait', 'case': cid, 'customer': clip(sender.get('name') or sender.get('email') or f'Fall C{cid}', 120),
+                      'asked_at': iso(parse_time(conv.get('last_activity_at')) or now)}})
+    return keep_done(records, current, previous, now, 'Von SMS bestätigt.')
+
+
 def alert_records(cfg, previous, now):
     """Current problems from the support monitor (owner_bridge state, field health_key)."""
     path = Path(cfg.get('bridge_state', HOME / '.local/state/phantasia-bridge/state.json'))
@@ -411,6 +430,13 @@ def run(config, bridge=None, now=None):
                 status['todo_open'] = sum(1 for r in records if r['needs_owner'])
             except Exception as exc:
                 status['errors'].append(f'To-dos nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
+        if tok and config['phantasia'].get('sms_wait', True):
+            try:
+                records = sms_wait_records(existing(records_dir, 'sms_'), now, bridge, tok)
+                sync(records_dir, 'sms_', records, status['errors'])
+                status['sms_waiting'] = sum(1 for r in records if r['status'] != 'Done')
+            except Exception as exc:
+                status['errors'].append(f'SMS-Wartefälle nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
         if config['phantasia'].get('alerts', True):
             try:
                 records = alert_records(config['phantasia'], existing(records_dir, 'alarm_'), now)

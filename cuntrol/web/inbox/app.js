@@ -58,6 +58,10 @@ async function load() {
 function isOpen(c) { return c.needs_owner && !c.dismissed && !(c.sent && ['saved', 'unknown', 'closed', 'sending'].includes(c.sent.result)); }
 function inView(c) {
   if (c.kind === 'Project') return false;
+  if (c.type === 'sms_wait') {  // information only: never counted, never pushed
+    if (view === 'hidden') return c.dismissed;
+    return !c.dismissed && (view === 'done' ? c.status === 'Done' : c.status !== 'Done');
+  }
   if (view === 'hidden') return c.dismissed;
   if (view === 'done') return !c.dismissed && !isOpen(c);
   return isOpen(c);
@@ -97,6 +101,8 @@ function render() {
   if (s.length) main.append(h('h2', {}, 'NEBULITE Support'), ...s.map(supportCard));
   const td = todos.filter(inView).sort(byAge);
   if (td.length) main.append(h('h2', {}, 'Zu erledigen'), ...td.map(todoCard));
+  const sw = cards.filter(c => c.type === 'sms_wait').filter(inView).sort(byAge);
+  if (sw.length) main.append(h('h2', {}, 'Wartet auf SMS'), ...sw.map(smsCard));
   const byChat = new Map();
   for (const c of claude.filter(inView)) {
     if (!byChat.has(c.chat)) byChat.set(c.chat, []);
@@ -105,7 +111,7 @@ function render() {
   const parents = new Map(cards.filter(c => c.type === 'claude-chat').map(c => [c.chat, c]));
   const chats = [...byChat.entries()].sort((a, b) => Math.max(...b[1].map(c => Date.parse(c.asked_at))) - Math.max(...a[1].map(c => Date.parse(c.asked_at))));
   if (chats.length) main.append(h('h2', {}, 'Claude-Chats'), ...chats.map(([chat, list]) => chatGroup(parents.get(chat), list)));
-  if (!al.length && !s.length && !td.length && !chats.length) main.append(h('p', {class: 'empty'}, view === 'open' ? 'Nichts offen. 🎉' : 'Hier ist nichts.'));
+  if (!al.length && !s.length && !td.length && !sw.length && !chats.length) main.append(h('p', {class: 'empty'}, view === 'open' ? 'Nichts offen. 🎉' : 'Hier ist nichts.'));
   if (typing) {
     const field = main.querySelector(`[data-draft="${CSS.escape(typing.key)}"]`);
     if (field) { field.focus(); field.setSelectionRange(typing.start, typing.end); }
@@ -164,6 +170,17 @@ function todoCard(c) {
     h('p', {class: 'question'}, c.title),
     c.answer ? h('p', {class: 'result ok'}, `Entschieden: ${c.answer}`) : null,
     !isOpen(c) && c.answered_at ? h('p', {class: 'result ok'}, `Erledigt ${ago(c.answered_at)}.`) : null,
+    h('div', {class: 'links'},
+      c.case_url ? h('a', {href: c.case_url, target: '_blank', rel: 'noreferrer'}, 'Fall in Chatwoot') : null,
+      dismissButton(c)));
+}
+
+function smsCard(c) {
+  return h('article', {class: 'card info', id: 'card-' + c.id},
+    h('div', {class: 'meta'}, h('strong', {}, `C${c.case}`), ` · ${c.customer || ''}`, h('span', {class: 'muted'}, ` · ${ago(c.asked_at)}`)),
+    h('p', {class: 'question'}, c.title),
+    c.outcome && c.outcome !== c.title ? h('details', {class: 'recap'}, h('summary', {}, 'An SMS gemeldet'), h('p', {}, c.outcome)) : null,
+    h('p', {class: 'muted'}, c.status === 'Done' ? `Von SMS bestätigt ${ago(c.answered_at)}.` : 'Wartet auf die Bestätigung von SMS.'),
     h('div', {class: 'links'},
       c.case_url ? h('a', {href: c.case_url, target: '_blank', rel: 'noreferrer'}, 'Fall in Chatwoot') : null,
       dismissButton(c)));

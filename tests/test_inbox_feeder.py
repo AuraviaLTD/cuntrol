@@ -80,6 +80,7 @@ class FeederRunTests(unittest.TestCase):
         self.bridge_state = root / 'bridge-state.json'
         self.bridge_state.write_text(json.dumps({'health_key': ''}))
         self.todos = []
+        self.waiting = []
         self.config = {'records': str(root / 'records'), 'state': str(root / 'state'),
                        'claude': {'index_glob': str(self.index / 'local_*.json'), 'projects_dir': str(self.projects)},
                        'phantasia': {'enabled': True, 'bridge_state': str(self.bridge_state)}}
@@ -89,6 +90,7 @@ class FeederRunTests(unittest.TestCase):
 
     def bridge(self, questions):
         todos = self.todos
+        waiting = self.waiting
 
         class Bridge:
             CW = 'https://chatwoot.example'
@@ -102,8 +104,8 @@ class FeederRunTests(unittest.TestCase):
                 return questions
 
             def http(self, method, url, headers=None, body=None):
-                assert body['payload'][0]['values'] == ['veit-todo']
-                return {'payload': todos}
+                label = body['payload'][0]['values'][0]
+                return {'payload': todos if label == 'veit-todo' else waiting if label == 'wartet-auf-sms' else []}
         return Bridge()
 
     def records(self):
@@ -179,6 +181,16 @@ class FeederRunTests(unittest.TestCase):
         self.assertTrue(all(not r['needs_owner'] for r in records.values() if r['inbox']['type'] == 'alarm'))
         cards = read_records({'sources': [{'path': self.config['records'], 'visibility': 'private', 'replies': False}]})
         self.assertEqual(len(cards), len(records))
+
+    def test_orders_waiting_for_sms_are_shown_but_never_need_the_owner(self):
+        self.waiting.append({'id': 11, 'custom_attributes': {'phantasia_sms_text': '#6932: M -> L\nPlease change the existing order.'}})
+        status = feeder.run(self.config, self.bridge([]), self.now)
+        self.assertEqual((status['sms_waiting'], status['errors']), (1, []))
+        card = self.records()['sms:11']
+        self.assertEqual((card['title'], card['needs_owner'], card['inbox']['type']), ('#6932: M -> L', False, 'sms_wait'))
+        self.waiting.clear()
+        feeder.run(self.config, self.bridge([]), self.now + 60)
+        self.assertEqual(self.records()['sms:11']['status'], 'Done')
 
     def test_unchanged_cards_are_not_rewritten(self):
         feeder.run(self.config, self.bridge([]), self.now)

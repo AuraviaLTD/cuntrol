@@ -185,7 +185,7 @@ class Inbox:
                 card['previous_answer'] = earlier.get('answer', '')
         card['dismissed'] = self.dismissed_for(record)
         card['instance_key'] = self.instance_key(record)
-        if info.get('type') in ('phantasia', 'todo') and self.case_url and isinstance(info.get('case'), int):
+        if info.get('type') in ('phantasia', 'todo', 'sms_wait') and self.case_url and isinstance(info.get('case'), int):
             card['case_url'] = f"{self.case_url}{info['case']}"
         if info.get('type') == 'phantasia':
             if self.decide_url and info.get('token') and record.get('needs_owner'):
