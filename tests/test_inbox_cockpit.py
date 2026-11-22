@@ -68,7 +68,7 @@ class CockpitServesInboxTests(unittest.TestCase):
         status, state, _ = self.request('/inbox/api/state')
         self.assertEqual((status, state['csrf']), (200, self.app.csrf))
         self.assertNotIn('secret-token', json.dumps([{k: v for k, v in c.items() if k != 'page_url'} for c in state['cards']]))
-        self.assertEqual(self.request('/inbox/api/count')[1], {'open': 1, 'support': 1, 'claude': 0})
+        self.assertEqual(self.request('/inbox/api/count')[1], {'open': 1, 'support': 1, 'claude': 0, 'todo': 0, 'alarm': 0})
 
     def test_answers_need_origin_and_the_cockpit_csrf_token(self):
         self.cookie = self.request('/api/session', {'token': self.app.token})[2].split(';')[0]

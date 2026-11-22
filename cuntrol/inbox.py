@@ -213,8 +213,9 @@ class Inbox:
         """Open questions by kind, for the cockpit's navigation badge."""
         with self.lock:
             cards = [r for r in self.raw_cards().values() if self.is_open(r)]
-        support = sum(r['inbox'].get('type') == 'phantasia' for r in cards)
-        return {'open': len(cards), 'support': support, 'claude': len(cards) - support}
+        kinds = [r['inbox'].get('type') for r in cards]
+        return {'open': len(cards), 'support': kinds.count('phantasia'), 'claude': kinds.count('claude'),
+                'todo': kinds.count('todo'), 'alarm': kinds.count('alarm')}
 
     def api_post(self, route, body):
         """The inbox's actions. The caller has already checked login, origin and CSRF."""

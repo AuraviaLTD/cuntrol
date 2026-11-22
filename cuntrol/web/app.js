@@ -827,7 +827,7 @@ window.addEventListener('cuntrol:languagechange',()=>{relativeFormat=new Intl.Re
       const c = await res.json();
       badge.textContent = c.open;
       badge.hidden = !c.open;
-      link.title = `Posteingang: ${c.support} Support-Entscheidungen, ${c.claude} Claude-Fragen offen`;
+      link.title = `Posteingang: ${c.alarm ? c.alarm + ' Störungen, ' : ''}${c.support} Support-Entscheidungen, ${c.todo ? c.todo + ' To-dos, ' : ''}${c.claude} Claude-Fragen offen`;
     } catch (_) { /* offline: keep the last count */ }
   }
   update();
