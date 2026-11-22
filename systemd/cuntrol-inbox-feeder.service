@@ -3,4 +3,7 @@ Description=Write inbox cards from Claude Desktop chats and Phantasia
 
 [Service]
 Type=oneshot
+# owner_bridge (Phantasia questions) calls bws from ~/.local/bin
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+TimeoutStartSec=5min
 ExecStart=%h/git/cuntrol/.venv/bin/python -m cuntrol.inbox_feeder --config %h/.config/cuntrol/inbox.json
