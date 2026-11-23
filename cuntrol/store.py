@@ -31,6 +31,7 @@ class Store:
               CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, card TEXT, revision TEXT, body TEXT, at REAL);
               CREATE TABLE IF NOT EXISTS seen(viewer TEXT, card TEXT, revision TEXT, seq INTEGER, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS archived(viewer TEXT, card TEXT, at REAL, PRIMARY KEY(viewer,card));
+              CREATE TABLE IF NOT EXISTS parked(viewer TEXT, card TEXT, fingerprint TEXT, state TEXT, reason TEXT, at REAL, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, body TEXT, state TEXT, receipt TEXT, at REAL);
               CREATE TABLE IF NOT EXISTS reply_requests(id TEXT PRIMARY KEY, body TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS reply_queue(id TEXT PRIMARY KEY, thread TEXT, attempts INTEGER, next_at REAL);
@@ -191,8 +192,69 @@ class Store:
             if archived:
                 # Repeated clicks keep the first archive time and do not change source history.
                 db.execute('INSERT OR IGNORE INTO archived VALUES(?,?,?)', (viewer, card_id, time.time()))
+                # Archived by hand: permanent, never brought back by the tidy rule.
+                db.execute('DELETE FROM parked WHERE viewer=? AND card=?', (viewer, card_id))
             else:
                 db.execute('DELETE FROM archived WHERE viewer=? AND card=?', (viewer, card_id))
+                # Restored after the tidy rule parked it: stays until its writer changes it.
+                db.execute("UPDATE parked SET state='kept' WHERE viewer=? AND card=? AND state='parked'", (viewer, card_id))
+
+    # The tidy rule (cuntrol/tidy.py) parks a card as a real archive row, so every
+    # client shows it in the archive, plus a `parked` row that remembers what the
+    # writer last said. 'parked': archived by the rule; 'kept': restored by the owner;
+    # 'returned': the writer changed it since, and `at` is when that was noticed (the
+    # rule counts from there, so a reworded request does not vanish again at once).
+
+    def parked(self, viewer='owner'):
+        with self.db() as db:
+            return {r['card']: dict(r) for r in db.execute('SELECT * FROM parked WHERE viewer=?', (viewer,))}
+
+    def bodies(self):
+        """Every card as its source wrote it, without viewer state."""
+        with self.db() as db:
+            return {r['id']: json.loads(r['body']) for r in db.execute('SELECT id,body FROM cards')}
+
+    def content_since(self, card_id, key):
+        """When the card's current content first appeared: the oldest change in the newest
+        run of changes whose `key` equals the current one. Rewrites without a difference
+        (same key) do not move it."""
+        with self.db() as db:
+            current = db.execute('SELECT body FROM cards WHERE id=?', (card_id,)).fetchone()
+            if not current:
+                return None
+            wanted, since = key(json.loads(current['body'])), None
+            for row in db.execute('SELECT body,at FROM changes WHERE card=? ORDER BY seq DESC', (card_id,)):
+                if key(json.loads(row['body'])) != wanted:
+                    break
+                since = row['at']
+            return since
+
+    def park(self, card_id, expected, fingerprint, reason, viewer='owner'):
+        """Archive one unchanged, not yet archived card for the tidy rule. True when it did."""
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            current = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
+            if (not current or current['revision'] != expected
+                    or db.execute('SELECT 1 FROM archived WHERE viewer=? AND card=?', (viewer, card_id)).fetchone()
+                    or db.execute("SELECT 1 FROM parked WHERE viewer=? AND card=? AND state IN ('parked','kept')",
+                                  (viewer, card_id)).fetchone()):
+                return False
+            now = time.time()
+            db.execute('INSERT INTO archived VALUES(?,?,?)', (viewer, card_id, now))
+            db.execute('INSERT OR REPLACE INTO parked VALUES(?,?,?,?,?,?)', (viewer, card_id, fingerprint, 'parked', reason, now))
+            return True
+
+    def unpark(self, card_id, fingerprint, viewer='owner'):
+        """The writer changed the card: show it again unless the owner archived it by hand."""
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT state FROM parked WHERE viewer=? AND card=?', (viewer, card_id)).fetchone()
+            if not row:
+                return
+            if row['state'] == 'parked':
+                db.execute('DELETE FROM archived WHERE viewer=? AND card=?', (viewer, card_id))
+            db.execute("UPDATE parked SET state='returned',fingerprint=?,at=? WHERE viewer=? AND card=?",
+                       (fingerprint, time.time(), viewer, card_id))
 
     def begin_reply(self, reply_id, card_id, expected, text, request=None):
         encoded = json.dumps(request, sort_keys=True, ensure_ascii=False, allow_nan=False) if request is not None else None

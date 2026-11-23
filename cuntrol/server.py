@@ -39,6 +39,7 @@ from .cluster_metrics import collect_cluster
 from .usage import UsageSnapshot
 from .usage_control import UsageControl
 from .goal_state import GoalState
+from . import tidy
 from .telegram_groups import TelegramGroupStore
 from .telegram_runtime import public_status as telegram_runtime_status, connect_configured_group, configured_members
 from .deployments import DeploymentSnapshot
@@ -136,6 +137,8 @@ class App:
         self.attachments = {}
         self.lock = threading.Lock()
         self.closed = threading.Event()
+        self._tidy_at = 0
+        self._tidy_due = True
         self._asset_signature = self.asset_signature()
         self._asset_candidate = None
         self._asset_candidate_at = None
@@ -326,7 +329,9 @@ class App:
                 cards, attachments, failures, inputs_changed = self.source_snapshots.refresh(
                     self.config, read_records, self.source_signature)
                 if inputs_changed or self.global_source_error:
-                    changed = self.store.import_cards(cards) or changed
+                    imported = self.store.import_cards(cards)
+                    self._tidy_due = self._tidy_due or imported
+                    changed = imported or changed
                     self._owner_cards = cards
                     self.attachments = attachments
                 warning = ('Nicht aktuelle Quellen: ' + '; '.join(f'{key[0]}: {message}' for key, message in failures.items())
@@ -386,8 +391,33 @@ class App:
             self.wake_deliveries()
             self.wake_replies()
             self.poll_lanes()
+            self.tidy_tick()
             self.telemetry.tick()
             self.deployments.tick()
+
+    def tidy_tick(self, now=None):
+        """Park abandoned owner requests (cuntrol/tidy.py): after an import, else every ten minutes."""
+        days = (self.config.get('tidy') or {}).get('stale_days')
+        now = now or time.time()
+        if not isinstance(days, (int, float)) or isinstance(days, bool) or days <= 0:
+            return None
+        if not self._tidy_due and now - self._tidy_at < 600:
+            return None
+        self._tidy_due, self._tidy_at = False, now
+        try:
+            with self.lock:
+                cards = self.thread_lifecycle.project(self.store.snapshot())
+                skip = {c['id'] for c in cards if c['owner_state'] in ('archived', 'removed') or c.get('owner_state_stale')
+                        or self.source_error_for(c)}
+            result = tidy.run(self.store, cards, days, skip=skip,
+                              grace=(self.config.get('tidy') or {}).get('grace_days', tidy.GRACE_DAYS))
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f'tidy: {type(exc).__name__}', flush=True)
+            return None
+        if any(result):
+            print(f'tidy: {len(result[0])} zurückgestellt, {len(result[1])} wieder offen', flush=True)
+            self.changed()
+        return result
 
     def poll_actions(self):
         with self.action_lock:
@@ -518,6 +548,7 @@ class App:
             cards = self.goal_state.project(cards)
             metadata['goal_error'] = self.goal_state.error
         cards = [c for c in cards if c['owner_state'] != 'removed']
+        parked = self.store.parked()
         for card in cards:
             with self.lock:
                 card['source_error'] = self.source_error_for(card)
@@ -533,6 +564,8 @@ class App:
                 card['choices'] = []
             card['action_results'] = action_results.get(card['id'], [])
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
+            if parked.get(card['id'], {}).get('state') in ('parked', 'kept'):
+                card['parked'] = {k: parked[card['id']][k] for k in ('state', 'reason', 'at')}
             if self.runtime and not card['archived'] and card.get('host_id', 'local') == 'local':
                 card['codex'] = scope_runtime(self.runtime.project([card])[0].get('codex'), feedback_turns.get(card['id'], set()))
                 if card['codex']:
@@ -546,6 +579,11 @@ class App:
                                 request['can_respond'] = False
                     for reply in card['replies']:
                         reply['progress'] = reply_progress(reply, card['codex'])
+        # The same Paperclip request asked many times shows once in "Für mich".
+        same = tidy.duplicate_groups([c for c in cards if not c['archived']])
+        for card in cards:
+            if card['id'] in same:
+                card['attention_group'] = same[card['id']]
         return dict(cards=cards, telegram_groups=self.telegram_groups.snapshot(),
                     intake_health=intake_health(self.config),
                     autonomy_health=controller_health(self.config),

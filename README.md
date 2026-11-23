@@ -392,6 +392,24 @@ source updates and restarts do not undo it. Source status, owner work, replies a
 local drafts are preserved. Authenticated `POST /api/archive` requires the current
 card revision and a boolean `archived`; rejected requests leave the UI in place.
 
+### Keeping "Für mich" current (`cuntrol/tidy.py`)
+
+Two server-side rules, so the web page, the Android app and the desktop notifier
+follow them without an update:
+
+- **Same Paperclip request twice:** open Paperclip decisions without a form that
+  ask the same thing (same title and text) share one attention group and show once.
+  Nothing is answered or closed in Paperclip.
+- **Abandoned requests:** with `"tidy": {"stale_days": 30}` in `config.json`, an open
+  owner card whose writer has not confirmed it (`verified_at`) for 30 days is archived
+  as *zurückgestellt* (snapshot field `parked`). It is listed under **Archiv** and comes
+  back by itself when its writer confirms or changes it; the clock then restarts.
+  **Wiederherstellen** keeps it open until its writer changes it; archiving it by hand
+  is permanent as usual. Never parked: Paperclip decisions, urgent or critical cards,
+  a deadline ahead or less than 14 days past (`due_on`/`due_at`, or a date written in
+  the title, next step or waiting text), and answers still on their way. Without the
+  `tidy` key nothing is parked.
+
 ## Desktop delivery state
 
 Before sending, the optional Desktop adapter reads an authenticated owner's
