@@ -1,0 +1,10 @@
+#!/bin/sh
+# Cuntrol command line. Installed to ~/.local/bin/cuntrol (the cockpit server itself
+# is .venv/bin/cuntrol and is not on PATH).
+#   cuntrol notify -t <Projekt> -p <Frage> [--url https://…] [--key KEY]   (see `cuntrol notify -h`)
+PY="${CUNTROL_PYTHON:-$HOME/git/cuntrol/.venv/bin/python}"
+NOTIFY="${CUNTROL_NOTIFY_MODULE:-$HOME/.local/share/cuntrol-notify/notify.py}"
+case "$1" in
+  notify) shift; exec "$PY" -I "$NOTIFY" "$@" ;;
+  *) echo "Aufruf: cuntrol notify -t <Projekt> -p <Frage> [--url LINK] [--details TEXT] [--key KEY]" >&2; exit 2 ;;
+esac
