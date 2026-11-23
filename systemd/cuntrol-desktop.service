@@ -1,0 +1,19 @@
+[Unit]
+Description=Cuntrol questions as GNOME notifications
+Documentation=file://%h/git/cuntrol/docs/desktop-notifier.md
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+# Owns lol.cuntrol.Desktop on the session bus, so GNOME can start it from a
+# notification button (desktop/lol.cuntrol.Desktop.service).
+Type=dbus
+BusName=lol.cuntrol.Desktop
+# System Python: PyGObject, GTK 4 and libadwaita are not in the venv.
+WorkingDirectory=%h/git/cuntrol
+ExecStart=/usr/bin/python3 -m cuntrol.gnome --background
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

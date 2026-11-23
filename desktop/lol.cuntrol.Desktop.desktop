@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cuntrol
+Comment=Offene Fragen sehen und direkt beantworten
+Icon=lol.cuntrol.Desktop
+Exec=systemctl --user start cuntrol-desktop.service
+DBusActivatable=true
+Categories=Utility;
+Keywords=Posteingang;Fragen;Benachrichtigungen;
+StartupNotify=true
+X-GNOME-UsesNotifications=true

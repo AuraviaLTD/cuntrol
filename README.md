@@ -250,6 +250,11 @@ A native Android app with an encrypted offline cache, an outbox for answers give
 without a connection, and notifications that open the exact card is in `android/`;
 see [the Android app notes](docs/android-app.md).
 
+On srv0's GNOME desktop, open questions also appear as notifications with their
+options as buttons. A small answer window sends the chosen option through the same
+op ledger (exactly once, never onto a changed question); see
+[desktop notifications](docs/desktop-notifier.md).
+
 ## Shared access and project overview
 
 With `resume_after_unlock: true`, a successful native rbw unlock continues all
