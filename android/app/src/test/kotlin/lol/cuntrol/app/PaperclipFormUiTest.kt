@@ -141,4 +141,26 @@ class PaperclipFormUiTest {
         compose.onNodeWithText("Archivieren").assertExists()
         compose.onNodeWithTag("paperclip-form").assertExists()
     }
+
+    @Test fun `odd markdown renders without taking the screen down`() {
+        val texts = listOf("```", ">", "- ", "```\nnie geschlossen", "#", "**fett** und `code`", "[x](", "1. ", "> \n>", "")
+        compose.setContent {
+            CuntrolTheme("light") { Column { texts.forEach { lol.cuntrol.app.ui.Md(it, source = "https://paperclip.example/x") } } }
+        }
+        compose.onNodeWithText("nie geschlossen").assertExists()
+    }
+
+    @Test fun `a single question offers its fixed options on the card and the rest in the card view`() {
+        val base = data.cards.first { it.paperclipQuestions.size > 1 }
+        val json = JSONObject(base.json.toString())
+        json.put("paperclip_questions", org.json.JSONArray().put(json.getJSONArray("paperclip_questions").getJSONObject(0).put("allow_other", true)))
+        val card = CockpitCard(json)
+        showQuick(card)
+        compose.onNodeWithText("Andere Domain").assertDoesNotExist()
+        tap("Andere Antwort ›", tag = false)
+        assertEquals(true, opened)
+        tap("demo.example", tag = false)
+        confirmSend()
+        assertEquals("Welche Domain soll der Demo-Shop bekommen?\nAntwort: demo.example", sent!!.text)
+    }
 }

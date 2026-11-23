@@ -30,8 +30,9 @@ object Markdown {
     private val NUMBER = Regex("^(\\s*)(\\d{1,4})[.)]\\s+(.*)$")
     private val RULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
     // Order matters: code first (nothing inside it is formatted), then links, then emphasis.
+    // No (?U) flag: Android's ICU engine rejects it, and its \s and \w are Unicode-aware already.
     private val INLINE = Regex(
-        "(?U)`([^`\\n]+)`" +
+        "`([^`\\n]+)`" +
             "|\\[([^\\]\\n]{1,500})\\]\\(([^()\\s]{1,2000})\\)" +
             "|\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*|__(?=\\S)(.+?)(?<=\\S)__" +
             "|(?<![\\w*])\\*(?=[^\\s*])([^*\\n]+?)(?<=\\S)\\*(?![\\w*])" +

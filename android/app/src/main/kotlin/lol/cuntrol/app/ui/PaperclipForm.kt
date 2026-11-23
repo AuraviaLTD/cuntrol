@@ -49,8 +49,8 @@ fun PaperclipDetails(c: CockpitCard) {
 
 /**
  * Paperclip answers on a card in a list: a confirmation's two decisions, or the
- * options of a decision with one plain single-choice question. Anything with more
- * to fill in opens the card. Each answer is shown in full before it is queued; a
+ * fixed options of a decision with one single-choice question. Anything with more
+ * to fill in (several questions, free text, "Sonstiges") opens the card. Each answer is shown in full before it is queued; a
  * rejection that needs a reason asks for it on the card first.
  */
 @Composable
@@ -61,8 +61,8 @@ fun PaperclipQuickAnswer(c: CockpitCard, onOpen: () -> Unit, onSend: (PaperclipA
     var reason by rememberSaveable(c.id, c.revision, "quick-reason") { mutableStateOf("") }
     var error by remember(c.id, c.revision) { mutableStateOf<String?>(null) }
     val confirmation = c.paperclipConfirmation
-    val single = c.paperclipQuestions.singleOrNull()
-        ?.takeIf { q -> !q.multiple && !q.allowOther && q.options.isNotEmpty() && q.options.none { it.freeText } }
+    // One single-choice question: its fixed options are buttons; free text and "Sonstiges" need the card.
+    val single = c.paperclipQuestions.singleOrNull()?.takeIf { q -> !q.multiple && q.options.any { !it.freeText } }
     Column(Modifier.fillMaxWidth().padding(top = 10.dp).testTag("paperclip-quick")) {
         when {
             confirmation != null -> {
@@ -86,8 +86,9 @@ fun PaperclipQuickAnswer(c: CockpitCard, onOpen: () -> Unit, onSend: (PaperclipA
             single != null -> {
                 Muted(single.prompt, Modifier.padding(bottom = 2.dp))
                 single.options.forEachIndexed { i, option ->
-                    ChoiceButton(option.label) { pending = PaperclipForm.answer(c, listOf(QuestionInput(picked = setOf(i)))) }
+                    if (!option.freeText) ChoiceButton(option.label) { pending = PaperclipForm.answer(c, listOf(QuestionInput(picked = setOf(i)))) }
                 }
+                if (single.allowOther || single.options.any { it.freeText }) Outline("Andere Antwort ›", onClick = onOpen)
             }
             else -> Outline("${c.paperclipQuestions.size} ${if (c.paperclipQuestions.size == 1) "Frage" else "Fragen"} beantworten ›", onClick = onOpen)
         }

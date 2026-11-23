@@ -61,4 +61,11 @@ class MarkdownTest {
         assertEquals("Stand\n• **a**\n  • b", Markdown.plain(Markdown.parse("# Stand\n- `**a**`\n  - b")))
         assertEquals(emptyList(), Markdown.parse(""))
     }
+
+    @Test fun `broken markup never throws and stays readable`() {
+        val odd = listOf("```", ">", "- ", "```\nnie geschlossen", "#", "**", "[x](", "1. ", "* * *", "> \n>", "\n\n\n", "`", "[](https://a.example)")
+        for (text in odd) Markdown.parse(text, "https://paperclip.example/x")
+        assertEquals(listOf(MdBlock.Code("nie geschlossen")), Markdown.parse("```\nnie geschlossen"))
+        assertEquals(listOf(MdBlock.Item("•", 0, emptyList())), Markdown.parse("- "))
+    }
 }

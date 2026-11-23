@@ -76,6 +76,13 @@ class ScreensTest {
         }
     }
 
+    @Test fun paperclipCards() = shot("cards-paperclip") {
+        val a = lol.cuntrol.core.Attention(data.cards, data.demo)
+        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(horizontal = 14.dp)) {
+            data.cards.filter { it.isPaperclip }.forEach { lol.cuntrol.app.ui.CockpitCardItem(it, a, emptyList(), true, {}) {} }
+        }
+    }
+
     @Test fun chat() = shot("chat") {
         ChatScreen(data.card("task:demo-copy"), data, ops, false, {}, {}) {}
     }

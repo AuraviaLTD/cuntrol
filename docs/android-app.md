@@ -62,7 +62,8 @@ questions (`paperclip_questions`) get the cockpit's form in the card view:
 accept or reject (with a reason where Paperclip asks for one), or tick the
 options, fill in their details and "Sonstiges". On the list cards ("Für mich",
 "Alle") a confirmation offers its two decisions directly, a decision with one
-plain single-choice question its options; anything else opens the card. Free
+single-choice question its fixed options; free text, "Sonstiges" and several
+questions open the card. Free
 text does not answer them.
 The form is a port of `web/app.js` (`paperclipForm`, `submitPaperclipForm`,
 `paperclipDetailLinks`) in `core/.../PaperclipForm.kt`, gated by
