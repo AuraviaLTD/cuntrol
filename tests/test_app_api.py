@@ -5,6 +5,7 @@ import unittest
 import urllib.error
 import uuid
 from pathlib import Path
+import unittest.mock
 from unittest.mock import Mock
 
 from cuntrol.app_api import CRYPTO, AppApi
@@ -146,6 +147,141 @@ class AppApiTests(unittest.TestCase):
                 self.api.execute_reply(str(uuid.uuid4()), 'task:app', dict(card, **{field: value}), revision, [], {'text': 'Ja'})
         self.assertEqual(self.app.desktop.send.call_count, 0)
         self.assertEqual(self.replies(), [])
+
+    # ---------------------------------------------------------------- paperclip form
+
+    def paperclip_card(self, **form):
+        """A private native Paperclip decision; [form] is paperclip_confirmation or paperclip_questions."""
+        private = self.root / 'private-records'
+        private.mkdir(exist_ok=True)
+        if not any(s['path'] == str(private) for s in self.app.config['sources']):
+            self.app.config['sources'].append({'path': str(private), 'visibility': 'private'})
+        interaction, issue = '11111111-2222-4333-8444-555555555555', '99999999-2222-4333-8444-555555555555'
+        record = dict(id='paperclip-attention-issue_thread_interaction-' + interaction, title='Paperclip decision',
+                      project='Paperclip', kind='Execution', status='Waiting', outcome='Waiting', next='Decide',
+                      visibility='private', team_safe=False, needs_owner=True,
+                      source_url='https://paperclip.auravia.ltd/AUR/issues/AUR-1#interaction-' + interaction,
+                      evidence=f'Paperclip issue={issue}; interaction/decision={interaction}; sourceKind=issue_thread_interaction',
+                      **form)
+        (private / 'decision.json').write_text(json.dumps(record))
+        self.app.refresh()
+        card, revision = self.app.store.get(record['id'])
+        return card, revision
+
+    def confirmation(self, requires_reason=True):
+        return self.paperclip_card(paperclip_confirmation=dict(prompt='Continue?', accept='Yes', reject='No',
+                                                               reject_requires_reason=requires_reason))
+
+    def native_replies(self, card_id):
+        with self.app.store.db() as db:
+            return [dict(r) for r in db.execute('SELECT id,state FROM replies WHERE card=?', (card_id,))]
+
+    def test_paperclip_answers_from_the_app_match_what_the_server_rebuilds(self):
+        # android/core/.../PaperclipFormTest builds exactly these from the form inputs.
+        fixture = Path(__file__).resolve().parents[1] / 'android/core/src/test/resources/paperclip-answers.json'
+        from cuntrol.paperclip_response import validate_response
+        checked = 0
+        for case in json.loads(fixture.read_text())['cases']:
+            if 'text' not in case:
+                continue
+            self.assertEqual(validate_response(case['card'], case['response'], case['text']), case['response'], case['name'])
+            checked += 1
+        self.assertEqual(checked, 6)
+
+    def test_paperclip_form_answer_resolves_the_decision_once(self):
+        card, revision = self.confirmation()
+        body = op('reply', card['id'], revision, text='Continue?\nAntwort: Yes', known_replies=[],
+                  paperclip_response={'decision': 'accept', 'reason': ''})
+        with unittest.mock.patch('cuntrol.app_api.deliver_paperclip_reply', return_value='Paperclip-Entscheidung bestätigt') as deliver:
+            first = self.api.submit(body)
+            again = self.api.submit(body)
+        self.assertEqual((first['state'], first['result']), ('done', 'delivered'), first)
+        self.assertEqual(again, first)
+        deliver.assert_called_once()
+        self.assertEqual(deliver.call_args.kwargs['response'], {'decision': 'accept', 'reason': ''})
+        self.assertEqual(self.native_replies(card['id']), [{'id': body['op_id'], 'state': 'delivered'}])
+        saved = next(c for c in self.app.store.snapshot() if c['id'] == card['id'])['replies'][0]
+        self.assertEqual(saved['paperclip_response'], {'decision': 'accept', 'reason': ''})
+
+    def test_same_op_id_with_another_selection_is_refused(self):
+        card, revision = self.confirmation(requires_reason=False)
+        body = op('reply', card['id'], revision, text='Continue?\nAntwort: Yes', known_replies=[],
+                  paperclip_response={'decision': 'accept', 'reason': ''})
+        with unittest.mock.patch('cuntrol.app_api.deliver_paperclip_reply', return_value='ok') as deliver:
+            self.api.submit(body)
+            other = self.api.submit(dict(body, text='Continue?\nAntwort: No', paperclip_response={'decision': 'reject', 'reason': ''}))
+        self.assertEqual((other['state'], other['result']), ('failed', 'mismatch'))
+        deliver.assert_called_once()
+
+    def test_plain_ops_keep_their_fingerprint(self):
+        body = op('reply', 'task:app', self.revision, text='Bitte so', known_replies=[])
+        self.api.submit(body)
+        with self.api.db() as db:
+            fingerprint = db.execute('SELECT fingerprint FROM ops WHERE id=?', (body['op_id'],)).fetchone()[0]
+        self.assertNotIn('paperclip_response', fingerprint)
+
+    def test_changed_decision_or_mismatched_text_sends_nothing(self):
+        card, revision = self.confirmation()
+        accept = {'decision': 'accept', 'reason': ''}
+        with unittest.mock.patch('cuntrol.app_api.deliver_paperclip_reply', return_value='ok') as deliver:
+            wrong = self.api.submit(op('reply', card['id'], revision, text='Continue?\nAntwort: No', known_replies=[],
+                                       paperclip_response=accept))
+            self.assertEqual((wrong['state'], wrong['result']), ('failed', 'rejected'), wrong)
+            missing = self.api.submit(op('reply', card['id'], revision, text='Continue?\nAntwort: No', known_replies=[],
+                                         paperclip_response={'decision': 'reject', 'reason': ''}))
+            self.assertEqual(missing['state'], 'failed', 'the reason is required')
+            bad = self.api.post('/app/api/op', op('reply', card['id'], revision, text='x', paperclip_response=['accept']))
+            self.assertEqual((bad['state'], bad['result']), ('failed', 'invalid'))
+            stale = op('reply', card['id'], revision, text='Continue?\nAntwort: Yes', known_replies=[], paperclip_response=accept)
+            self.confirmation(requires_reason=False)  # Paperclip changed the decision meanwhile
+            changed = self.api.submit(stale)
+            self.assertEqual((changed['state'], changed['result']), ('conflict', 'changed'))
+        deliver.assert_not_called()
+        self.assertEqual(self.native_replies(card['id']), [])
+
+    def test_paperclip_answer_given_elsewhere_is_a_conflict(self):
+        card, revision = self.confirmation()
+        self.app.store.begin_reply(str(uuid.uuid4()), card['id'], revision, 'Continue?\nAntwort: Yes',
+                                   request={'decision': 'accept', 'reason': ''})
+        with unittest.mock.patch('cuntrol.app_api.deliver_paperclip_reply', return_value='ok') as deliver:
+            result = self.api.submit(op('reply', card['id'], revision, text='Continue?\nAntwort: Yes', known_replies=[],
+                                        paperclip_response={'decision': 'accept', 'reason': ''}))
+        self.assertEqual((result['state'], result['result']), ('conflict', 'answered'))
+        deliver.assert_not_called()
+
+    def test_unclear_paperclip_answer_is_never_sent_again(self):
+        from cuntrol.paperclip_reply import ReplyError
+        card, revision = self.paperclip_card(paperclip_questions=[
+            {'prompt': 'Which?', 'required': True, 'options': [{'label': 'A'}, {'label': 'B', 'free_text': True}]}])
+        response = {'answers': [{'selections': [{'option': 1, 'text': 'details'}], 'other': ''}]}
+        body = op('reply', card['id'], revision, text='Which?\nAntwort: B: details', known_replies=[], paperclip_response=response)
+        with unittest.mock.patch('cuntrol.app_api.deliver_paperclip_reply', side_effect=ReplyError('Timeout', True)) as deliver:
+            first = self.api.submit(body)
+            self.assertEqual((first['state'], first['result']), ('unknown', 'unknown'))
+            self.assertEqual(self.api.submit(body)['state'], 'unknown')
+            # A new op from the phone after a restart: still refused while the first may arrive.
+            later = self.api.submit(dict(body, op_id=str(uuid.uuid4()), known_replies=[body['op_id']]))
+            self.assertEqual((later['state'], later['result']), ('conflict', 'answered'), later)
+        deliver.assert_called_once()
+
+    def test_paperclip_card_is_archived_in_cuntrol_only(self):
+        card, revision = self.confirmation()
+        with unittest.mock.patch('cuntrol.app_api.deliver_paperclip_reply') as deliver:
+            result = self.api.submit(op('archive', card['id'], revision, flag=True))
+            self.assertEqual((result['state'], result['result']), ('done', 'archived'), result)
+            self.assertTrue(next(c for c in self.app.store.snapshot() if c['id'] == card['id'])['archived'])
+            restored = self.api.submit(op('archive', card['id'], revision, flag=False))
+            self.assertEqual(restored['result'], 'restored')
+        deliver.assert_not_called()
+
+    def test_failure_after_dispatch_is_recorded_as_unknown(self):
+        card, revision = self.confirmation()
+        body = op('reply', card['id'], revision, text='Continue?\nAntwort: Yes', known_replies=[],
+                  paperclip_response={'decision': 'accept', 'reason': ''})
+        with unittest.mock.patch('cuntrol.app_api.deliver_paperclip_reply', side_effect=RuntimeError('socket closed')):
+            result = self.api.submit(body)
+        self.assertEqual(result['state'], 'unknown')
+        self.assertEqual(self.native_replies(card['id']), [{'id': body['op_id'], 'state': 'unknown'}])
 
     def test_unclear_codex_delivery_is_unknown_and_never_repeated(self):
         from cuntrol.desktop import DeliveryError

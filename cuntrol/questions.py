@@ -335,12 +335,28 @@ class Attention:
     def replies(c):
         return [r for r in c.get('replies') or [] if isinstance(r, dict)]
 
-    def current_reply(self, c):
+    def unresolved_native_reply(self, c):
+        """An earlier answer to the same native Paperclip decision still on its way or unclear."""
         if str(c.get('id', '')).startswith('paperclip-attention-issue_thread_interaction-'):
             for r in self.replies(c):
                 if r.get('state') in ('sending', 'queued', 'unknown'):
                     return r
+        return None
+
+    def current_reply(self, c):
+        unresolved = self.unresolved_native_reply(c)
+        if unresolved is not None:
+            return unresolved
         return next((r for r in self.replies(c) if r.get('revision') == c.get('revision')), None)
+
+    def paperclip_form_open(self, c):
+        """The Paperclip form is offered (web: paperclipForm, Android: Attention.paperclipFormOpen)."""
+        questions = c.get('paperclip_questions')
+        return (self.paperclip_form(c) and not c.get('source_error')
+                and (c.get('reply_delivery') or {}).get('available') is True
+                and str(c.get('id', '')).startswith('paperclip-attention-') and c.get('needs_owner') is True
+                and self.unresolved_native_reply(c) is None and not self.answer_was_submitted(c)
+                and (isinstance(c.get('paperclip_confirmation'), dict) or (isinstance(questions, list) and bool(questions))))
 
     def is_answered(self, c):
         state = (self.current_reply(c) or {}).get('state')

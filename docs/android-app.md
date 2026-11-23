@@ -28,7 +28,11 @@ readable and answerable without a connection. It lives in `android/`.
   picture through a non-exported provider that decrypts it per read. No cloud backup, no analytics.
   Dependencies: AndroidX, Compose, OkHttp, and Firebase Messaging (Google Play
   services) for push; see "Push" for what Google sees.
-- **German UI** in Cuntrol's palette: light, and "Violett" in dark mode.
+- **German UI** in Cuntrol's palette: light, and "Violett" in dark mode. Agents'
+  texts (outcome, next step, details, chat messages, questions) are rendered as
+  Markdown: paragraphs, headings, lists, quotes, code, bold, italic and links
+  (https only; relative links only on the card's own source). The card view always
+  offers "Gesehen" and "Archivieren"/"Wiederherstellen".
 
 ## Answers: exactly once, never onto a changed card
 
@@ -50,6 +54,30 @@ acts on an op id at most once. Before acting it checks:
 Cuntrol's own rule stays: a delivery whose result is unclear (Codex, Paperclip or
 the Phantasia decision page did not confirm) is recorded as `unknown` and never
 repeated. The app shows it as "Zustellung unklar".
+
+### Paperclip decisions
+
+Paperclip decision cards with a confirmation (`paperclip_confirmation`) or
+questions (`paperclip_questions`) get the cockpit's form in the card view:
+accept or reject (with a reason where Paperclip asks for one), or tick the
+options, fill in their details and "Sonstiges". On the list cards ("Für mich",
+"Alle") a confirmation offers its two decisions directly, a decision with one
+plain single-choice question its options; anything else opens the card. Free
+text does not answer them.
+The form is a port of `web/app.js` (`paperclipForm`, `submitPaperclipForm`,
+`paperclipDetailLinks`) in `core/.../PaperclipForm.kt`, gated by
+`Attention.paperclipFormOpen`; `cuntrol/questions.py` mirrors the gate.
+
+The answer travels as a `reply` op carrying `paperclip_response`, the structured
+selection, next to `text`, the receipt the owner confirmed. The ledger's rules
+above hold unchanged, and the response is part of the op's fingerprint. The
+server rebuilds the receipt from the selection (`validate_response`) and refuses
+the op unless both match, then resolves the interaction in Paperclip after a
+fresh read of it, as the cockpit's `/api/reply` does. Paperclip stays the source
+of truth: archiving a Paperclip card hides it in Cuntrol only. One
+decision takes one answer: while an earlier one is on its way or unclear (here
+or in the cockpit), the form is held back. Both sides test the same cases
+(`core/src/test/resources/paperclip-answers.json`).
 
 Between phone and server the app distinguishes:
 
@@ -248,6 +276,10 @@ Bitwarden entries, and paste the new pair into the app.
   restarts and two parallel drains, follow-up token, changed revision, answered
   elsewhere, unclear delivery, CSRF refresh, Cloudflare Access rejection, the
   "Für mich" rules, notification planning, chat timeline, FCM registration.
+  Paperclip form answers against the shared fixture, the form gate, detail links,
+  and one answer per decision in the outbox.
+- `android/app` (Robolectric): screenshots of every screen including both
+  Paperclip forms; `PaperclipFormUiTest` fills them in and checks the outbox op.
 - `LiveDemoTest`: the airplane test against a real demo cockpit (fictional data,
   own port and state, stub decision page). Run with
   `CUNTROL_E2E_URL=http://127.0.0.1:18899 CUNTROL_E2E_DIR=<demo dir>`; it is

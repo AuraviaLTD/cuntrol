@@ -56,9 +56,20 @@ class Attention(
 
     fun isOpen(c: CockpitCard): Boolean = c.status != "Done"
 
-    private fun unresolvedNativeReply(c: CockpitCard): Reply? =
-        if (c.id.startsWith("paperclip-attention-issue_thread_interaction-"))
+    /** An earlier answer to the same native Paperclip decision that is still on its way or unclear (web: unresolvedNativeReply). */
+    fun unresolvedNativeReply(c: CockpitCard): Reply? =
+        if (c.id.startsWith(PAPERCLIP_DECISION))
             c.replies.firstOrNull { it.state in setOf("sending", "queued", "unknown") } else null
+
+    /**
+     * The Paperclip form is offered (web: paperclipForm): an open decision with a
+     * confirmation or questions, readable source, delivery set up, and no answer that
+     * was sent or may still arrive. An unresolved one holds the form back instead.
+     */
+    fun paperclipFormOpen(c: CockpitCard): Boolean =
+        c.paperclipForm && c.sourceError == null && c.replyAvailable && c.id.startsWith("paperclip-attention-") &&
+            c.needsOwner && unresolvedNativeReply(c) == null && !answerWasSubmitted(c) &&
+            (c.paperclipConfirmation != null || c.paperclipQuestions.isNotEmpty())
 
     fun currentReply(c: CockpitCard): Reply? = unresolvedNativeReply(c) ?: c.replies.firstOrNull { it.revision == c.revision }
 

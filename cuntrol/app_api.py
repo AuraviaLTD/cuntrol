@@ -14,6 +14,9 @@ connection. This module gives it three things:
   instance and the replies the owner had seen. A change is a conflict: nothing is
   sent. Cuntrol's own rule stays: a delivery with an unclear result is recorded
   as unknown and never repeated.
+  A `reply` op may carry `paperclip_response`: the cockpit form's structured answer
+  to a native Paperclip decision, bound to the receipt in `text` and sent to
+  Paperclip itself (`execute_paperclip_answer`).
 * Push through Google FCM (`/app/api/push/register`): a wake-up without
   content. It says how many questions are new, never which; the phone syncs and
   builds the notification itself. The Firebase project comes from two files the
@@ -48,6 +51,7 @@ except ImportError:  # pragma: no cover - depends on the host
 from .desktop import DeliveryError
 from .inbox import InstanceChanged
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
+from .paperclip_response import validate_response as validate_paperclip_response
 
 KINDS = ('reply', 'archive', 'seen', 'inbox_answer', 'inbox_open', 'inbox_dismiss')
 # Push goes only to these fixed Google endpoints, whatever the stored files say.
@@ -194,9 +198,16 @@ class AppApi:
                 or not isinstance(expected, str) or not 0 < len(expected) <= 200
                 or not isinstance(known, list) or len(known) > 500 or not all(isinstance(k, str) for k in known)):
             raise ValueError('Ungültige Anfrage.')
-        fingerprint = json.dumps({'kind': kind, 'card': card, 'expected': expected, 'known': sorted(known),
-                                  'text': body.get('text'), 'option': body.get('option'), 'flag': body.get('flag')},
-                                 sort_keys=True, ensure_ascii=False)
+        response = body.get('paperclip_response')
+        if response is not None and (kind != 'reply' or not isinstance(response, dict)
+                                     or len(json.dumps(response, ensure_ascii=False)) > 20000):
+            raise ValueError('Ungültige Anfrage.')
+        identity = {'kind': kind, 'card': card, 'expected': expected, 'known': sorted(known),
+                    'text': body.get('text'), 'option': body.get('option'), 'flag': body.get('flag')}
+        if response is not None:
+            # Only structured Paperclip answers carry it: every other op keeps the fingerprint it always had.
+            identity['paperclip_response'] = response
+        fingerprint = json.dumps(identity, sort_keys=True, ensure_ascii=False)
         with self.lock_for(card):
             with self.db() as db:
                 db.execute('BEGIN IMMEDIATE')
@@ -259,12 +270,15 @@ class AppApi:
         text = body.get('text')
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise ValueError('Bitte eine Antwort mit höchstens 8.000 Zeichen eingeben.')
+        response = body.get('paperclip_response')
+        if response is not None:
+            return self.execute_paperclip_answer(op_id, card_id, card, expected, known, text, response)
         text = text.strip()
         if self.answered_elsewhere(card_id, known, op_id):
             raise Conflict('answered', 'Diese Karte wurde inzwischen anderswo beantwortet. Deine Antwort wurde nicht gesendet.')
         if card.get('paperclip_questions') or card.get('paperclip_confirmation'):
-            # The cockpit answers these with a structured form; free text would not resolve them.
-            raise ValueError('Diese Paperclip-Entscheidung beantwortest du im Cockpit mit dem Formular.')
+            # These are answered with the structured form (web and app); free text would not resolve them.
+            raise ValueError('Diese Paperclip-Entscheidung beantwortest du mit dem Formular auf der Karte.')
         if card_id.startswith('paperclip-'):
             if app.config.get('demo'):
                 raise ValueError('Demo: keine Paperclip-Zustellung.')
@@ -303,6 +317,53 @@ class AppApi:
         if state == 'blocked':
             return 'failed', 'blocked', receipt or 'Nicht zugestellt.'
         return 'unknown', 'unknown', receipt or 'Zustellung unklar. Bitte die Aufgabe prüfen.'
+
+    def execute_paperclip_answer(self, op_id, card_id, card, expected, known, text, response):
+        """The cockpit form's answer to a native Paperclip decision (server.py, /api/reply with paperclip_response).
+
+        It resolves the interaction in Paperclip itself. The selection is bound to the
+        exact receipt text the owner confirmed, checked against a fresh read of the
+        interaction, and a POST with an unclear result is never sent again.
+        """
+        app = self.app
+        if not (card.get('paperclip_questions') or card.get('paperclip_confirmation')):
+            raise ValueError('Diese Karte hat kein Paperclip-Formular.')
+        if card.get('needs_owner') is not True or card.get('status') == 'Done':
+            raise Conflict('answered', 'Diese Paperclip-Entscheidung ist nicht mehr offen. Nichts gesendet.')
+        if app.config.get('demo'):
+            raise ValueError('Demo: keine Paperclip-Zustellung.')
+        try:
+            validate_local_card(card)
+            response = validate_paperclip_response(card, response, text)
+        except PaperclipReplyError as exc:
+            raise ValueError(str(exc))
+        if self.answered_elsewhere(card_id, known, op_id):
+            raise Conflict('answered', 'Diese Entscheidung wurde inzwischen anderswo beantwortet. Deine Antwort wurde nicht gesendet.')
+        try:
+            existing, fresh = app.store.begin_reply(op_id, card_id, expected, text, request=response)
+        except ValueError as exc:
+            # A second answer to the same decision, or an earlier one still unclear.
+            raise Conflict('answered', str(exc))
+        if not fresh:
+            # The native POST carries no request id: never send it twice.
+            state = (existing or {}).get('state')
+            if state == 'delivered':
+                return 'done', 'delivered', 'Paperclip hat deine Entscheidung übernommen.'
+            return 'unknown', 'unknown', (existing or {}).get('receipt') or 'Zustellung unklar. Bitte den Stand in Paperclip prüfen.'
+        try:
+            receipt = deliver_paperclip_reply(card, op_id, text, response=response)
+        except PaperclipReplyError as exc:
+            app.store.finish_reply(op_id, 'unknown' if exc.ambiguous else 'blocked', str(exc))
+            app.changed()
+            return ('unknown', 'unknown', str(exc)) if exc.ambiguous else ('failed', 'blocked', str(exc))
+        except Exception:
+            message = 'Paperclip-Zustellung unklar; aktuellen Stand prüfen.'
+            app.store.finish_reply(op_id, 'unknown', message)
+            app.changed()
+            return 'unknown', 'unknown', message
+        app.store.finish_reply(op_id, 'delivered', receipt)
+        app.changed()
+        return 'done', 'delivered', 'Paperclip hat deine Entscheidung übernommen.'
 
     def answered_elsewhere(self, card_id, known, op_id):
         """A reply the owner had not seen when answering: newer than every reply the phone knew.

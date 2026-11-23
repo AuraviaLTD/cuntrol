@@ -404,6 +404,8 @@ function cardAnswerReceipt(c){
  return `<div class="card-answer-receipt ${esc(answer.state)}" role="status"><strong>Deine Antwort · ${esc(delivery[answer.state]||answer.state)}</strong><p><span aria-hidden="true">☑</span> ${esc(text.length>250?text.slice(0,249)+'…':text)}</p>${answer.revision!==c.revision?'<small>Antwort auf den vorherigen Kartenstand</small>':''}</div>`;
 }
 function sourceWarning(c){return c.source_error?`<p class="source-warning" role="status">${esc(c.source_error)} Dieser Stand ist möglicherweise veraltet; Antworten warten auf aktuelle Daten.</p>`:'';}
+// Ported to the Android app (android/core/.../PaperclipForm.kt, Attention.paperclipFormOpen) and cuntrol/questions.py:
+// keep the gate, the receipt texts and the response shape in step; the server checks both against validate_response.
 function paperclipForm(c){
  if(c.source_error||!replyDeliveryAvailable(c)||!c.id?.startsWith('paperclip-attention-')||!c.needs_owner)return '';
  const unresolved=unresolvedNativeReply(c);

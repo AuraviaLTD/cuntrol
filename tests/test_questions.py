@@ -75,6 +75,25 @@ class RuleTests(unittest.TestCase):
                                           cockpit('b', paperclip_questions=[{'id': 1}], attention_group='g2')]))
         self.assertEqual((a['answer'], a['options'], b['answer']), (None, [], None))
 
+    def test_paperclip_form_is_offered_like_in_the_app(self):
+        # Attention.paperclipFormOpen in Attention.kt; PaperclipFormTest covers the same cases.
+        decision = 'paperclip-attention-issue_thread_interaction-11111111-2222-4333-8444-555555555555'
+        form = {'paperclip_confirmation': {'prompt': 'Go?', 'accept': 'Yes', 'reject': 'No', 'reject_requires_reason': False}}
+        a = Q.Attention([])
+        reply = lambda state, revision='rev1': {'id': 'x', 'revision': revision, 'state': state}
+        self.assertTrue(a.paperclip_form_open(cockpit(decision, **form)))
+        self.assertFalse(a.paperclip_form_open(cockpit(decision, reply_delivery={'available': False}, **form)))
+        self.assertFalse(a.paperclip_form_open(cockpit(decision, source_error='stale', **form)))
+        self.assertFalse(a.paperclip_form_open(cockpit(decision, paperclip_questions=[])))
+        self.assertFalse(a.paperclip_form_open(cockpit(decision)))
+        self.assertFalse(a.paperclip_form_open(cockpit(decision, replies=[reply('delivered')], **form)))
+        unclear = cockpit(decision, revision='rev2', replies=[reply('unknown')], **form)
+        self.assertFalse(a.paperclip_form_open(unclear))
+        self.assertIsNotNone(a.unresolved_native_reply(unclear))
+        self.assertTrue(a.paperclip_form_open(cockpit(decision, replies=[reply('blocked')], **form)))
+        # Rung but not answerable from the desktop: the answer field stays closed.
+        self.assertFalse(a.can_reply(cockpit(decision, **form)))
+
     def test_group_at_work_and_due_critical_ranking(self):
         cards = [cockpit('busy', attention_group='g'), cockpit('worker', needs_owner=False, attention_group='g', codex={'state': 'active'}),
                  cockpit('later', attention_group='g3'),

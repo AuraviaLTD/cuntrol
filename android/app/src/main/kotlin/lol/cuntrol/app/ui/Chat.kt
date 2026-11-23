@@ -93,7 +93,7 @@ fun ChatScreen(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, 
                 Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
                     Column(Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(14.dp))
                         .background(if (mine) p.soft else p.surface).padding(horizontal = 12.dp, vertical = 9.dp)) {
-                        Text(m.text, color = p.ink)
+                        Md(m.text, source = c.sourceUrl)
                         val caption = listOf(m.caption, if (m.at in 1 until Long.MAX_VALUE - 1) ago(m.at) else "").filter { it.isNotBlank() }.joinToString(" · ")
                         Text(caption, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp),
                             color = when (m.tone) { "ok" -> p.ok; "warn" -> p.warn; "pending" -> p.inboxAccent; else -> p.muted })

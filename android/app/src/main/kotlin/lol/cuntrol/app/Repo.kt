@@ -16,6 +16,7 @@ import lol.cuntrol.core.OkHttpHttp
 import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.Outbox
+import lol.cuntrol.core.PaperclipAnswer
 import lol.cuntrol.core.SyncData
 import lol.cuntrol.core.SyncResult
 import lol.cuntrol.core.answeredHereKeys
@@ -197,6 +198,7 @@ object Repo {
     }
 
     fun reply(card: CockpitCard, text: String) = queued { outbox.reply(card, text) }
+    fun paperclipAnswer(card: CockpitCard, answer: PaperclipAnswer) = queued { outbox.paperclipAnswer(card, answer) }
     fun archive(card: CockpitCard, archived: Boolean) = queued { outbox.archive(card, archived) }
     fun seen(card: CockpitCard) = queued { outbox.seen(card) }
     fun answer(card: InboxCard, option: Int?, text: String?) = queued { outbox.inboxAnswer(card, option, text) }
