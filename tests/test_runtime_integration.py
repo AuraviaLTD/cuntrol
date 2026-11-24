@@ -155,6 +155,22 @@ class RuntimeIntegrationTests(unittest.TestCase):
         self.desktop.open_thread.assert_not_called()
         self.desktop.respond.assert_not_called()
 
+    def test_card_without_codex_thread_gets_no_runtime_placeholder(self):
+        # A `cuntrol notify` card has no thread. The observer could only report
+        # "unknown", and the clients would then label it with its status
+        # ("Wartet") instead of "Braucht dich".
+        record = dict(id='notify-question', title='Synthetic owner question', project='Test', status='Waiting',
+                      outcome='Question for the owner', next='Answer in the chat', kind='Execution',
+                      visibility='private', needs_owner=True)
+        (self.root / 'private' / 'notify-question.json').write_text(json.dumps(record))
+        self.app.refresh()
+        notify = self.card('notify-question')
+        self.assertIsNone(notify.get('thread_id'))
+        self.assertNotIn('codex', notify)
+        self.assertTrue(notify['needs_owner'])
+        self.assertEqual('waiting_input', self.card('private-card')['codex']['state'])
+        self.assertEqual('waiting_input', self.card('team-main')['codex']['state'])
+
     def test_archived_cards_and_owner_lifecycle_are_not_observed(self):
         private = self.card('private-card')
         self.app.store.set_archived(private['id'], private['revision'], True)

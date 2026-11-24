@@ -566,7 +566,10 @@ class App:
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
             if parked.get(card['id'], {}).get('state') in ('parked', 'kept'):
                 card['parked'] = {k: parked[card['id']][k] for k in ('state', 'reason', 'at')}
-            if self.runtime and not card['archived'] and card.get('host_id', 'local') == 'local':
+            # Only a card bound to a Codex thread has a runtime. Without a thread the
+            # observer can only say "unknown", and the clients would then show the
+            # card's status ("Wartet") instead of "Braucht dich" (cuntrol notify).
+            if self.runtime and not card['archived'] and card.get('host_id', 'local') == 'local' and card.get('thread_id'):
                 card['codex'] = scope_runtime(self.runtime.project([card])[0].get('codex'), feedback_turns.get(card['id'], set()))
                 if card['codex']:
                     for request in card['codex'].get('requests', []) + card['codex'].get('owner_requests', []):
