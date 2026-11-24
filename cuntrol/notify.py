@@ -1,0 +1,306 @@
+"""`cuntrol notify`: put one question for the owner into Cuntrol and ring the phone.
+
+    cuntrol notify -t <Projekt> -p <Frage> [--url https://…] [--details TEXT] [--key KEY]
+    cuntrol notify --done KEY
+    cuntrol notify --list
+
+Writes one private checkpoint record into the notify source (a folder that
+Cuntrol's config lists with `"replies": false`, so a card never inherits the
+Codex intake thread). The cockpit imports it within a second; its FCM loop then
+wakes the Android app, which shows the card under "Für mich" and opens exactly
+this card on a tap. No content goes through Google.
+
+Unlike `happy notify`, it reports failure: the record is checked alone with the
+cockpit's own reader before it is written (one invalid file would stop the whole
+source), it is written atomically, and by default the command waits until the
+cockpit has imported the card and its push loop has taken it up. Exit codes:
+0 delivered to the cockpit and push loop, 1 error (nothing written), 3 written
+but not confirmed in time (the card stays; check `systemctl --user status cuntrol`).
+
+`--key` makes a card idempotent: the same key updates the same card, and only a
+changed question rings again. Without a key every call is a new card.
+
+Runs with the cockpit's venv; standard library plus `cuntrol.sources`.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HOME = Path.home()
+TREE = Path(os.environ.get('CUNTROL_TREE', HOME / 'git/cuntrol'))
+RECORDS = Path(os.environ.get('CUNTROL_NOTIFY_RECORDS', HOME / '.local/state/cuntrol-notify/records'))
+STATE = Path(os.environ.get('CUNTROL_STATE', HOME / '.local/state/cuntrol'))
+PREFIX = 'notify-'
+KEEP_DONE_DAYS = 7
+URGENCIES = ('normal', 'urgent', 'critical')
+
+try:
+    from cuntrol.sources import read_records
+except ImportError:  # installed as a single file next to the live tree
+    sys.path.insert(0, str(TREE))
+    from cuntrol.sources import read_records
+
+
+def now_iso(ts=None):
+    return datetime.fromtimestamp(ts or time.time(), timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def slug(text, limit=60):
+    value = re.sub(r'[^a-z0-9]+', '-', str(text).lower()).strip('-')
+    return value[:limit].strip('-') or 'karte'
+
+
+def clip(text, limit):
+    text = str(text or '').strip()
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + '…'
+
+
+def one_line(text, limit):
+    return clip(' '.join(str(text or '').split()), limit)
+
+
+def card_id(key=None, project='', at=None):
+    if key:
+        return PREFIX + slug(key, 100)
+    stamp = datetime.fromtimestamp(at or time.time(), timezone.utc).strftime('%Y%m%d-%H%M%S')
+    return f'{PREFIX}{slug(project, 30)}-{stamp}-{secrets.token_hex(2)}'
+
+
+def claude_chat():
+    """The Claude Desktop chat this command runs in, if any: (id, title)."""
+    chat = os.environ.get('CLAUDE_CODE_HOST_SESSION_ID', '')
+    if not re.fullmatch(r'local_[0-9a-f-]{36}', chat):
+        return None, None
+    for meta in HOME.glob(f'.config/Claude/claude-code-sessions/*/*/{chat}.json'):
+        try:
+            return chat, one_line(json.loads(meta.read_text()).get('title'), 120) or None
+        except (OSError, ValueError):
+            break
+    return chat, None
+
+
+def build(project, question, url=None, details=None, key=None, urgency='normal', next_step=None,
+          source='cuntrol notify', at=None):
+    at = at or time.time()
+    chat, chat_title = claude_chat() if source == 'cuntrol notify' else (None, None)
+    lines = [clip(details, 9000)] if details else []
+    if chat:
+        lines.append(f'Gefragt im Claude-Desktop-Chat „{chat_title or chat}“ ({chat}). '
+                     'Antwort im Chat geben; im Posteingang öffnet „Auf srv0 öffnen“ ihn auf srv0.')
+    record = {
+        'id': card_id(key, project, at), 'kind': 'Execution', 'visibility': 'private',
+        'title': one_line(question, 200), 'project': one_line(project, 80) or 'Cuntrol',
+        'status': 'Waiting', 'needs_owner': True,
+        'outcome': clip(question, 4000),
+        'waiting_on': 'Veit',
+        'next': one_line(next_step, 300) if next_step else ('Link öffnen und dort antworten.' if url else
+                                                           'Im Chat antworten; danach diese Karte archivieren.' if chat else
+                                                           'Ansehen, erledigen, dann archivieren.'),
+        'verified_at': now_iso(at),
+        'evidence': f'Quelle: {one_line(source, 80)}; angelegt {now_iso(at)}' + (f'; chat={chat}' if chat else ''),
+    }
+    if url:
+        record['source_url'] = url
+    if lines:
+        record['details'] = '\n\n'.join(lines)
+    if urgency and urgency != 'normal':
+        record['urgency'] = urgency
+    return record
+
+
+def check(record):
+    """The cockpit rejects a whole source for one bad record: check this one alone first."""
+    if not record.get('id', '').startswith(PREFIX):
+        raise ValueError('Eine Notify-Karte braucht eine ID mit dem Präfix notify-.')
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, 'r.json').write_text(json.dumps(record, ensure_ascii=False))
+        cards = read_records({'sources': [{'name': 'check', 'path': tmp, 'visibility': 'private', 'replies': False}]})
+    if len(cards) != 1 or cards[0].get('thread_id') or cards[0].get('choices'):
+        raise ValueError('Die Karte würde nicht als reine Meldung ankommen.')
+    return cards[0]
+
+
+def write_atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.tmp-', suffix='.part')  # not *.json: never read half-written
+    try:
+        with os.fdopen(fd, 'w') as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def log(action, record):
+    entry = {'at': now_iso(), 'action': action, 'id': record['id'], 'project': record.get('project')}
+    try:
+        with open(RECORDS.parent / 'log.jsonl', 'a') as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
+def tidy(records_dir, now=None):
+    """Drop done cards after a week, so the folder stays small."""
+    now = now or time.time()
+    for path in records_dir.glob(PREFIX + '*.json'):
+        try:
+            record = json.loads(path.read_text())
+            if record.get('status') == 'Done' and now - path.stat().st_mtime > KEEP_DONE_DAYS * 86400:
+                path.unlink()
+        except (OSError, ValueError):
+            continue
+
+
+def save(record, records_dir=None):
+    records_dir = Path(records_dir or RECORDS)
+    check(record)
+    path = records_dir / (record['id'] + '.json')
+    data = json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True)
+    try:
+        if path.read_text() == data:
+            return path, False
+    except OSError:
+        pass
+    write_atomic(path, data)
+    os.chmod(records_dir, 0o700)
+    tidy(records_dir)
+    return path, True
+
+
+def done(key, records_dir=None, outcome=None):
+    records_dir = Path(records_dir or RECORDS)
+    rid = key if key.startswith(PREFIX) else card_id(key)
+    path = records_dir / (rid + '.json')
+    record = json.loads(path.read_text())
+    record.update(status='Done', needs_owner=False, next='Erledigt.', verified_at=now_iso())
+    if outcome:
+        record['outcome'] = clip(outcome, 4000)
+    save(record, records_dir)
+    return record
+
+
+def push_key(card):
+    """The key Cuntrol's FCM loop uses for an open cockpit question (app_api.AppPush.open_questions)."""
+    return 'c:' + hashlib.sha256('\0'.join([card['id'], card.get('title', ''), card.get('next', ''),
+                                             '\1'.join(card.get('choices') or [])]).encode()).hexdigest()[:32]
+
+
+def confirm(card, timeout=45, state=None):
+    """Wait until the cockpit imported the card and its push loop noted it. Returns (imported, pushed)."""
+    state = Path(state or STATE)
+    key = push_key(card)
+    imported = pushed = False
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not imported:
+            try:
+                with sqlite3.connect(f'file:{state / "cuntrol.sqlite3"}?mode=ro', uri=True, timeout=2) as db:
+                    imported = db.execute('SELECT 1 FROM cards WHERE id=?', (card['id'],)).fetchone() is not None
+            except sqlite3.Error:
+                pass
+        if imported and not pushed:
+            try:
+                data = json.loads((state / 'app-push.json').read_text())
+                pushed = key in data.get('notified', {})
+                if not data.get('devices'):
+                    return imported, None  # no phone registered: nothing to push to
+            except (OSError, ValueError):
+                pass
+        if imported and pushed:
+            break
+        time.sleep(1)
+    return imported, pushed
+
+
+def push_errors(since):
+    """FCM failures the cockpit logged since `since` (it logs only failures, never content)."""
+    import subprocess
+    try:
+        out = subprocess.run(['journalctl', '--user', '-u', 'cuntrol.service', '--since', f'@{int(since)}', '-o', 'cat',
+                              '--no-pager'], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line for line in out.splitlines() if line.startswith('app push:')]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='cuntrol notify', description=__doc__.splitlines()[0])
+    parser.add_argument('-t', '--project', help='Projekt, z. B. helio-web')
+    parser.add_argument('-p', '--question', help='die konkrete Frage samt Empfehlung')
+    parser.add_argument('-u', '--url', help='HTTPS-Link, den die Karte als „Quelle öffnen“ zeigt')
+    parser.add_argument('-d', '--details', help='längerer Text auf der Karte; "-" liest von stdin')
+    parser.add_argument('-k', '--key', help='feste Kennung: dieselbe Kennung aktualisiert dieselbe Karte')
+    parser.add_argument('-n', '--next', dest='next_step', help='nächster Schritt (Standard passend zum Link)')
+    parser.add_argument('--urgency', choices=URGENCIES, default='normal')
+    parser.add_argument('--source', default='cuntrol notify', help='wer die Karte anlegt (für den Nachweis)')
+    parser.add_argument('--done', metavar='KEY', help='Karte mit dieser Kennung (oder ID) als erledigt markieren')
+    parser.add_argument('--list', action='store_true', help='offene Notify-Karten zeigen')
+    parser.add_argument('--no-wait', action='store_true', help='nicht auf Cockpit und Push warten')
+    parser.add_argument('--json', action='store_true', help='Ergebnis als JSON ausgeben')
+    args = parser.parse_args(argv)
+
+    if args.list:
+        for path in sorted(RECORDS.glob(PREFIX + '*.json')):
+            try:
+                record = json.loads(path.read_text())
+            except (OSError, ValueError):
+                print(f'{path.name}: nicht lesbar', file=sys.stderr)
+                continue
+            if record.get('status') != 'Done':
+                print(f"{record['id']}\t{record.get('project')}\t{record.get('title')}")
+        return 0
+    try:
+        if args.done:
+            record = done(args.done)
+            log('done', record)
+            print(f"Erledigt: {record['id']}")
+            return 0
+        if not args.project or not args.question:
+            parser.error('-t/--project und -p/--question sind nötig.')
+        details = sys.stdin.read() if args.details == '-' else args.details
+        record = build(args.project, args.question, args.url, details, args.key, args.urgency, args.next_step, args.source)
+        _, changed = save(record)
+    except (ValueError, OSError) as exc:
+        print(f'cuntrol notify: nicht angelegt: {exc}', file=sys.stderr)
+        return 1
+    log('notify' if changed else 'unchanged', record)
+    started = time.time() - 2
+    imported, pushed = (None, None) if args.no_wait or not changed else confirm(record)
+    errors = push_errors(started) if pushed else []
+    if errors:
+        pushed = False
+    result = {'id': record['id'], 'written': changed, 'imported': imported, 'pushed': pushed, 'push_errors': errors}
+    if args.json:
+        print(json.dumps(result))
+    elif not changed:
+        print(f"Unverändert: {record['id']} (kein neuer Push)")
+    elif args.no_wait:
+        print(f"Angelegt: {record['id']}")
+    elif imported and pushed:
+        print(f"Zugestellt an Cuntrol, Push ausgelöst: {record['id']}")
+    elif imported and pushed is None:
+        print(f"Im Cockpit, aber kein Telefon registriert: {record['id']}", file=sys.stderr)
+        return 3
+    else:
+        print(f"Angelegt, aber nicht bestätigt (Cockpit {'ja' if imported else 'nein'}, Push nein): {record['id']}"
+              + (f" · {'; '.join(errors)}" if errors else ''), file=sys.stderr)
+        return 3
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
