@@ -144,6 +144,12 @@ let browser;
   const box = await page.locator('#priority-filter').boundingBox();
   assert.ok(box && box.width > 80 && box.x + box.width <= 375, 'Priority filter does not fit a phone');
   await page.screenshot({path: path.join(root, 'output/priority-forme-phone.png'), fullPage: true});
+  // The detail's priority picker must not widen the dialog on a phone.
+  await page.locator('[data-card-id="gmail:refund"] .open').click();
+  await page.locator('#priority-detail').waitFor();
+  assert.equal(await page.locator('#detail').evaluate(d => d.scrollWidth > d.clientWidth + 1), false, 'Priority picker widens the detail on a phone');
+  await page.screenshot({path: path.join(root, 'output/priority-detail-phone.png')});
+  await page.keyboard.press('Escape');
 
   // Inbox page search.
   await page.setViewportSize({width: 1000, height: 900});

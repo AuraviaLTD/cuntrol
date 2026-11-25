@@ -565,5 +565,7 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 .low-fold>summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:4px}
 .low-fold .card{opacity:.82}
 #priority-filter{min-width:150px}
+/* Phones: the detail head wraps, so the priority picker never widens the dialog. */
+@media(max-width:740px){.detail-head{flex-wrap:wrap}.detail-actions{margin-left:auto;flex-wrap:wrap;justify-content:flex-end;flex-shrink:1;min-width:0;row-gap:6px}.detail-actions .priority-select{order:2;min-height:44px;margin-right:0}}
 /* Phones: both selects share a row, the search gets its own. */
 @media(max-width:740px){.scope-filter-bar .toolbar .filters{flex-wrap:wrap}.scope-filter-bar .toolbar select#project-filter,.scope-filter-bar .toolbar select#priority-filter{flex:1 1 140px;max-width:none;width:auto}.scope-filter-bar .toolbar .search{flex:1 1 100%}.card-actions{flex-wrap:wrap}}
