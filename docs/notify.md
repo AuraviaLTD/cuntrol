@@ -7,6 +7,7 @@ app, which shows it under "Für mich" and opens exactly that card on a tap.
 ```sh
 cuntrol notify -t helio-web -p "Migration löscht Spalte X – ok? Empfehlung: ja"
 cuntrol notify -t HELIO -p "Antwort von …" --url https://mail.google.com/… --details - --key sellbird-…
+cuntrol notify -t Cuntrol -p "Nice to know …" --priority low   # Egal: folded away, no push
 cuntrol notify --done KEY        # close a card
 cuntrol notify --list            # open notify cards
 ```
@@ -23,6 +24,10 @@ cuntrol notify --list            # open notify cards
 - By default the command waits up to 45 s until the cockpit imported the card
   and the push loop noted it, and checks the cockpit journal for `app push:`
   failures (exit 3). `--no-wait` for scripts that write several cards.
+- `--priority urgent|normal|low` (also `--prio`): Dringend on top, Normal (default),
+  Egal folded away at the bottom of "Für mich" without a push. A low card waits
+  only for the import (exit 0 once the cockpit has it). `--urgency` still works and
+  also takes `critical`.
 - `--key` makes a card idempotent: same key, same card; only a changed title or
   next step rings again (`AppPush` key: id, title, next, choices).
 - A card from a Claude Desktop session names its chat (`CLAUDE_CODE_HOST_SESSION_ID`).

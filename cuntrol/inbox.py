@@ -35,6 +35,7 @@ from . import webpush
 WEB = Path(__file__).with_name('web')
 STATIC = {
     '/inbox/': ('inbox/index.html', 'text/html'), '/inbox/app.js': ('inbox/app.js', 'text/javascript'),
+    '/inbox/cardfilter.js': ('cardfilter.js', 'text/javascript'),  # search, shared with the cockpit
     '/inbox/style.css': ('inbox/style.css', 'text/css'), '/inbox/sw.js': ('inbox/sw.js', 'text/javascript'),
     '/inbox/manifest.webmanifest': ('inbox/manifest.webmanifest', 'application/manifest+json'),
     '/inbox/icon-192.png': ('icon-192.png', 'image/png'), '/inbox/icon-512.png': ('icon-512.png', 'image/png'),

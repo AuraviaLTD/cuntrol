@@ -13,7 +13,7 @@ FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waitin
           'urgency', 'due_at', 'due_on', 'source_url', 'details', 'mail_preview', 'mail_from', 'mail_to', 'mail_subject', 'mail_status',
           'paperclip_confirmation', 'paperclip_questions', 'paperclip_execution')
 STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done', 'Failed'}
-URGENCIES = {'normal', 'urgent', 'critical'}
+URGENCIES = {'normal', 'urgent', 'critical', 'low'}
 MAIL_STATUSES = {'draft', 'approved', 'sending', 'sent', 'failed', 'unknown'}
 DUE_PATTERN = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$')
 
@@ -88,7 +88,7 @@ def read_records(config, attachments=None):
                 continue
             card = {k: raw[k] for k in FIELDS if k in raw}
             if 'urgency' in card and (not isinstance(card['urgency'], str) or card['urgency'] not in URGENCIES):
-                raise RecordFieldError('Die Dringlichkeit urgency muss normal, urgent oder critical sein.')
+                raise RecordFieldError('Die Dringlichkeit urgency muss normal, urgent, critical oder low sein.')
             # Omitted urgency stays absent in storage, preserving existing revisions/read state.
             # Read bounded legacy dates without inventing a time or overriding canonical fields.
             if card.get('due_at') is None and card.get('due_on') is None and raw.get('due') is not None:

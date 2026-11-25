@@ -27,6 +27,8 @@ import json
 import re
 from datetime import date, datetime, timedelta, timezone
 
+from . import priority
+
 GRACE_DAYS = 14
 IN_FLIGHT = ('sending', 'queued', 'unknown')
 MONTHS = {name: i + 1 for i, name in enumerate(
@@ -95,7 +97,7 @@ def stale_reason(card, now, days, grace=GRACE_DAYS, since=None):
     `since`: when the writer last changed the card (a timestamp), if later than `verified_at`."""
     if card.get('needs_owner') is not True or card.get('status') == 'Done' or card.get('archived'):
         return None
-    if str(card.get('id', '')).startswith('paperclip-') or card.get('urgency') in ('urgent', 'critical'):
+    if str(card.get('id', '')).startswith('paperclip-') or priority.effective(card) == 'urgent':
         return None
     if any(isinstance(r, dict) and r.get('state') in IN_FLIGHT for r in card.get('replies') or []):
         return None

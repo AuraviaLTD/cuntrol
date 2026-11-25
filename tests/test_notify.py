@@ -77,6 +77,60 @@ class NotifyTest(unittest.TestCase):
         push.app = app
         self.assertEqual(push.open_questions(), {notify.push_key(card)})
 
+    def test_priority_option_writes_the_level_the_cockpit_reads(self):
+        for level, urgency in (('urgent', 'urgent'), ('low', 'low'), ('normal', None)):
+            with self.subTest(level=level):
+                record = notify.build('p', 'Frage', key='prio-' + level, urgency=level)
+                self.assertEqual(urgency, record.get('urgency'))
+                notify.save(record, self.dir)
+        cards = {c['id']: c for c in read_records(self.source())}
+        self.assertEqual('low', cards['notify-prio-low']['urgency'])
+        self.assertNotIn('urgency', cards['notify-prio-normal'])
+
+    def run_main(self, *args, confirm=(True, True)):
+        out = []
+        with mock.patch.object(notify, 'RECORDS', self.dir), mock.patch.object(notify, 'confirm', return_value=confirm) as wait, \
+                mock.patch.object(notify, 'push_errors', return_value=[]), mock.patch.object(notify, 'log'), \
+                mock.patch('builtins.print', side_effect=lambda *a, **k: out.append(' '.join(map(str, a)))):
+            code = notify.main(['-t', 'p', '-p', 'Frage', '--json', *args])
+        return code, wait, json.loads(out[-1]) if out else None
+
+    def test_low_priority_waits_for_the_import_only(self):
+        code, wait, result = self.run_main('--priority', 'low', '-k', 'quiet', confirm=(True, False))
+        self.assertEqual(0, code)
+        self.assertEqual({'push': False}, wait.call_args.kwargs)
+        self.assertEqual(('low', True, False), (result['priority'], result['imported'], result['pushed']))
+        self.assertEqual('low', json.loads((self.dir / 'notify-quiet.json').read_text())['urgency'])
+        code, wait, result = self.run_main('--prio', 'urgent', '-k', 'loud')
+        self.assertEqual({'push': True}, wait.call_args.kwargs)
+        self.assertEqual('urgent', result['priority'])
+        code, wait, result = self.run_main('--urgency', 'critical', '-k', 'old')  # older callers keep working
+        self.assertEqual('urgent', result['priority'])
+        self.assertEqual('critical', json.loads((self.dir / 'notify-old.json').read_text())['urgency'])
+
+    def test_low_without_wait_flag_prints_a_quiet_confirmation(self):
+        out = []
+        with mock.patch.object(notify, 'RECORDS', self.dir), mock.patch.object(notify, 'confirm', return_value=(True, False)), \
+                mock.patch.object(notify, 'log'), mock.patch('builtins.print', side_effect=lambda *a, **k: out.append(' '.join(map(str, a)))):
+            self.assertEqual(0, notify.main(['-t', 'p', '-p', 'Frage', '--priority', 'low', '-k', 'q2']))
+        self.assertIn('Priorität Egal (kein Push)', out[-1])
+
+    def test_conflicting_priority_and_urgency_are_refused(self):
+        with mock.patch.object(notify, 'RECORDS', self.dir), mock.patch('sys.stderr'), self.assertRaises(SystemExit):
+            notify.main(['-t', 'p', '-p', 'Frage', '--priority', 'low', '--urgency', 'urgent'])
+        self.assertFalse(self.dir.exists() and list(self.dir.glob('*.json')))
+
+    def test_confirm_without_push_returns_after_the_import(self):
+        state = Path(self.tmp.name) / 'state'
+        state.mkdir()
+        import sqlite3
+        db = sqlite3.connect(state / 'cuntrol.sqlite3')
+        db.execute('CREATE TABLE cards(id TEXT PRIMARY KEY)')
+        db.execute("INSERT INTO cards VALUES('notify-x')")
+        db.commit()
+        db.close()
+        self.assertEqual((True, False), notify.confirm({'id': 'notify-x', 'title': 't'}, timeout=5, state=state, push=False))
+
 
 if __name__ == '__main__':
     unittest.main()

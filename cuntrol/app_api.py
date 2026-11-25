@@ -45,11 +45,12 @@ try:
 except ImportError:  # pragma: no cover - depends on the host
     CRYPTO = False
 
+from . import priority
 from .desktop import DeliveryError
 from .inbox import InstanceChanged
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
 
-KINDS = ('reply', 'archive', 'seen', 'inbox_answer', 'inbox_open', 'inbox_dismiss')
+KINDS = ('reply', 'archive', 'seen', 'priority', 'inbox_answer', 'inbox_open', 'inbox_dismiss')
 # Push goes only to these fixed Google endpoints, whatever the stored files say.
 GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 FCM_SEND_URL = 'https://fcm.googleapis.com/v1/projects/{}/messages:send'
@@ -243,6 +244,12 @@ class AppApi:
             (app.store.mark_seen if body.get('flag', True) is not False else app.store.unmark_seen)(card_id, expected)
             app.changed()
             return 'done', 'seen', 'Als gesehen markiert.'
+        if kind == 'priority':
+            # The level travels in `text` (covered by the op fingerprint); "" = as the source says.
+            level = priority.parse(body.get('text'))
+            app.store.set_priority(card_id, expected, level, also=app.attention_peers(card_id))
+            app.changed()
+            return 'done', level or 'source', 'Priorität: ' + priority.LABELS[level] if level else 'Priorität wie die Quelle.'
         if not card_id.startswith('paperclip-'):
             app.require_owner(card.get('thread_id'))
         if kind == 'archive':
@@ -590,7 +597,9 @@ class AppPush:
                 if inbox.is_open(record):
                     out.add('i:' + inbox.instance_key(record))
         for card in self.app.store.snapshot():
+            # Priority "Egal" (low) is shown in the app but never rings.
             if (card.get('needs_owner') is not True or card.get('status') == 'Done' or card.get('archived')
+                    or priority.is_low(card)
                     or any(r['revision'] == card['revision'] and r['state'] in ('delivered', 'sending', 'queued', 'demo')
                            for r in card.get('replies', []))):
                 continue

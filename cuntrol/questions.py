@@ -33,6 +33,7 @@ from urllib.parse import quote, urlsplit
 
 DEFAULT_URL = 'http://127.0.0.1:18882'
 DEFAULT_TOKEN = Path.home() / '.local/state/cuntrol/access-token'
+PRIORITIES = ('urgent', 'normal', 'low')  # cuntrol/priority.py; this file also runs alone
 
 SUPPORT, CLAUDE, COCKPIT = 'support', 'claude', 'cockpit'
 
@@ -353,8 +354,17 @@ class Attention:
         state = (self.current_reply(c) or {}).get('state')
         return state in ('sending', 'queued', 'unknown', 'delivered') or (self.demo and state == 'demo')
 
+    @staticmethod
+    def priority(c):
+        """urgent, normal or low: the cockpit's `priority` (hand-set or from the source), else
+        derived from `urgency` like cuntrol/priority.py does for an older cockpit."""
+        if c.get('priority') in PRIORITIES:
+            return c['priority']
+        urgency = c.get('urgency')
+        return 'urgent' if urgency in ('urgent', 'critical') else 'low' if urgency == 'low' else 'normal'
+
     def is_due_critical(self, c):
-        if not self.is_open(c) or c.get('urgency') != 'critical':
+        if not self.is_open(c) or c.get('urgency') != 'critical' or self.priority(c) != 'urgent':
             return False
         try:
             if isinstance(c.get('due_at'), str):
@@ -368,11 +378,17 @@ class Attention:
         return not due > self.today
 
     def urgency_rank(self, c):
+        """Sort key of "Für mich": 3 today critical, 2 critical, 1 urgent, 0 normal, -1 low."""
+        if not self.is_open(c):
+            return 0
+        level = self.priority(c)
+        if level == 'low':
+            return -1
+        if level == 'normal':
+            return 0
         if self.is_due_critical(c):
             return 3
-        if self.is_open(c) and c.get('urgency') == 'critical':
-            return 2
-        return 1 if self.is_open(c) and c.get('urgency') == 'urgent' else 0
+        return 2 if c.get('urgency') == 'critical' else 1
 
     def card_choices(self, c):
         if (self.paperclip(c) or not self.is_open(c) or self.owner_unavailable(c) or self.has_runtime_request(c)
@@ -463,6 +479,8 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
     attention = Attention(cards, demo=cockpit.get('demo') is True, today=today)
     answered_cards = {card for card, _ in answered_here}
     for c in attention.attention_cards([c for c in cards if c.get('archived') is not True], answered_cards):
+        if attention.priority(c) == 'low':
+            continue  # priority "Egal": shown in "Für mich", never rung
         choices = attention.card_choices(c)
         private = c.get('visibility') == 'private'
         reply = attention.can_reply(c)

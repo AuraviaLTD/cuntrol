@@ -65,11 +65,23 @@ viewer identifiers, but the local alpha only authenticates one owner.
 
 ## Urgency and explicit deadline
 
-`urgency` is optional and accepts exactly `normal`, `urgent` or `critical`, shown
-as **Normal**, **Dringend** and **Kritisch**. Missing urgency means normal. The
-importer does not infer it from `status`, `needs_owner`, an existing `priority`
-field or the card's prose. It does not rewrite existing records. Snapshots supply
-the normal default without changing an existing stored revision or read state.
+`urgency` is optional and accepts exactly `normal`, `urgent`, `critical` or `low`.
+Missing urgency means normal. The importer does not infer it from `status`,
+`needs_owner`, an existing `priority` field or the card's prose. It does not
+rewrite existing records. Snapshots supply the normal default without changing an
+existing stored revision or read state.
+
+Cuntrol shows three priorities (`cuntrol/priority.py`): `critical` and `urgent`
+are **Dringend** (on top; `critical` alone can become **Heute kritisch** with a
+deadline), `normal` is **Normal**, `low` is **Egal**. "Für mich" folds Egal cards
+away at the bottom; they are not counted in badges and never ring the phone or
+the desktop. The owner can set a card's priority by hand (`POST /api/priority`
+with `card`, `revision`, `priority`; app op `priority` with the level in `text`).
+That is viewer state like archived and seen: it survives source rewrites, leaves
+the card's revision alone and applies to the card's whole attention group.
+Choosing the source's level removes it. Snapshots carry `priority` (shown),
+`priority_source` and `priority_manual` (the hand-set level or null).
+A server older than this rejects a whole source that contains `urgency: low`.
 
 `due_at` is an optional explicit deadline, for example
 `"2026-09-09T18:00:00+03:00"` or `"2026-09-09T15:00:00Z"`. Include a calendar

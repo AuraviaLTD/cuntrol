@@ -1,6 +1,6 @@
 """`cuntrol notify`: put one question for the owner into Cuntrol and ring the phone.
 
-    cuntrol notify -t <Projekt> -p <Frage> [--url https://…] [--details TEXT] [--key KEY]
+    cuntrol notify -t <Projekt> -p <Frage> [--url https://…] [--details TEXT] [--key KEY] [--priority urgent|normal|low]
     cuntrol notify --done KEY
     cuntrol notify --list
 
@@ -19,6 +19,11 @@ but not confirmed in time (the card stays; check `systemctl --user status cuntro
 
 `--key` makes a card idempotent: the same key updates the same card, and only a
 changed question rings again. Without a key every call is a new card.
+
+`--priority` sets one of Cuntrol's three levels: `urgent` (Dringend, on top),
+`normal` (the default) or `low` (Egal: folded away at the bottom of "Für mich",
+not counted and never rung). A low card therefore waits only for the import, not
+for a push. `--urgency` stays for older callers and also accepts `critical`.
 
 Runs with the cockpit's venv; standard library plus `cuntrol.sources`.
 """
@@ -41,7 +46,8 @@ RECORDS = Path(os.environ.get('CUNTROL_NOTIFY_RECORDS', HOME / '.local/state/cun
 STATE = Path(os.environ.get('CUNTROL_STATE', HOME / '.local/state/cuntrol'))
 PREFIX = 'notify-'
 KEEP_DONE_DAYS = 7
-URGENCIES = ('normal', 'urgent', 'critical')
+URGENCIES = ('normal', 'urgent', 'critical', 'low')
+PRIORITIES = ('urgent', 'normal', 'low')
 
 try:
     from cuntrol.sources import read_records
@@ -199,8 +205,9 @@ def push_key(card):
                                              '\1'.join(card.get('choices') or [])]).encode()).hexdigest()[:32]
 
 
-def confirm(card, timeout=45, state=None):
-    """Wait until the cockpit imported the card and its push loop noted it. Returns (imported, pushed)."""
+def confirm(card, timeout=45, state=None, push=True):
+    """Wait until the cockpit imported the card and its push loop noted it. Returns (imported, pushed).
+    With push=False (priority low: never rung) it waits for the import only; pushed is then False."""
     state = Path(state or STATE)
     key = push_key(card)
     imported = pushed = False
@@ -212,6 +219,8 @@ def confirm(card, timeout=45, state=None):
                     imported = db.execute('SELECT 1 FROM cards WHERE id=?', (card['id'],)).fetchone() is not None
             except sqlite3.Error:
                 pass
+        if imported and not push:
+            return True, False
         if imported and not pushed:
             try:
                 data = json.loads((state / 'app-push.json').read_text())
@@ -245,7 +254,9 @@ def main(argv=None):
     parser.add_argument('-d', '--details', help='längerer Text auf der Karte; "-" liest von stdin')
     parser.add_argument('-k', '--key', help='feste Kennung: dieselbe Kennung aktualisiert dieselbe Karte')
     parser.add_argument('-n', '--next', dest='next_step', help='nächster Schritt (Standard passend zum Link)')
-    parser.add_argument('--urgency', choices=URGENCIES, default='normal')
+    parser.add_argument('--priority', '--prio', choices=PRIORITIES,
+                        help='urgent (Dringend), normal (Standard) oder low (Egal: eingeklappt, kein Push)')
+    parser.add_argument('--urgency', choices=URGENCIES, help='älterer Name; critical = dringend mit Frist')
     parser.add_argument('--source', default='cuntrol notify', help='wer die Karte anlegt (für den Nachweis)')
     parser.add_argument('--done', metavar='KEY', help='Karte mit dieser Kennung (oder ID) als erledigt markieren')
     parser.add_argument('--list', action='store_true', help='offene Notify-Karten zeigen')
@@ -271,25 +282,33 @@ def main(argv=None):
             return 0
         if not args.project or not args.question:
             parser.error('-t/--project und -p/--question sind nötig.')
+        if args.priority and args.urgency and args.urgency != args.priority:
+            parser.error('--priority und --urgency widersprechen sich; bitte nur eins angeben.')
+        urgency = args.priority or args.urgency or 'normal'
         details = sys.stdin.read() if args.details == '-' else args.details
-        record = build(args.project, args.question, args.url, details, args.key, args.urgency, args.next_step, args.source)
+        record = build(args.project, args.question, args.url, details, args.key, urgency, args.next_step, args.source)
         _, changed = save(record)
     except (ValueError, OSError) as exc:
         print(f'cuntrol notify: nicht angelegt: {exc}', file=sys.stderr)
         return 1
     log('notify' if changed else 'unchanged', record)
     started = time.time() - 2
-    imported, pushed = (None, None) if args.no_wait or not changed else confirm(record)
+    quiet = urgency == 'low'
+    imported, pushed = (None, None) if args.no_wait or not changed else confirm(record, push=not quiet)
     errors = push_errors(started) if pushed else []
     if errors:
         pushed = False
-    result = {'id': record['id'], 'written': changed, 'imported': imported, 'pushed': pushed, 'push_errors': errors}
+    level = 'urgent' if urgency in ('urgent', 'critical') else urgency
+    result = {'id': record['id'], 'written': changed, 'imported': imported, 'pushed': pushed, 'push_errors': errors,
+              'priority': level}
     if args.json:
         print(json.dumps(result))
     elif not changed:
         print(f"Unverändert: {record['id']} (kein neuer Push)")
     elif args.no_wait:
         print(f"Angelegt: {record['id']}")
+    elif quiet and imported:
+        print(f"Im Cockpit, Priorität Egal (kein Push): {record['id']}")
     elif imported and pushed:
         print(f"Zugestellt an Cuntrol, Push ausgelöst: {record['id']}")
     elif imported and pushed is None:

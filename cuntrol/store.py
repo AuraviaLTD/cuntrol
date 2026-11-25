@@ -6,6 +6,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import priority
+
 
 def revision(record):
     return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -32,6 +34,7 @@ class Store:
               CREATE TABLE IF NOT EXISTS seen(viewer TEXT, card TEXT, revision TEXT, seq INTEGER, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS archived(viewer TEXT, card TEXT, at REAL, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS parked(viewer TEXT, card TEXT, fingerprint TEXT, state TEXT, reason TEXT, at REAL, PRIMARY KEY(viewer,card));
+              CREATE TABLE IF NOT EXISTS priority(viewer TEXT, card TEXT, level TEXT, at REAL, PRIMARY KEY(viewer,card));
               CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, body TEXT, state TEXT, receipt TEXT, at REAL);
               CREATE TABLE IF NOT EXISTS reply_requests(id TEXT PRIMARY KEY, body TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS reply_queue(id TEXT PRIMARY KEY, thread TEXT, attempts INTEGER, next_at REAL);
@@ -107,14 +110,16 @@ class Store:
 
     def snapshot(self, viewer='owner'):
         with self.db() as db:
-            rows = db.execute('''SELECT c.*,s.revision AS seen_revision,s.seq AS seen_seq,a.at AS archived_at FROM cards c
+            rows = db.execute('''SELECT c.*,s.revision AS seen_revision,s.seq AS seen_seq,a.at AS archived_at,p.level AS priority_level FROM cards c
                 LEFT JOIN seen s ON s.card=c.id AND s.viewer=?
-                LEFT JOIN archived a ON a.card=c.id AND a.viewer=?''', (viewer, viewer)).fetchall()
+                LEFT JOIN archived a ON a.card=c.id AND a.viewer=?
+                LEFT JOIN priority p ON p.card=c.id AND p.viewer=?''', (viewer, viewer, viewer)).fetchall()
             cards = []
             for row in rows:
                 card = json.loads(row['body'])
                 card.update(revision=row['revision'], unread=row['revision'] != row['seen_revision'],
-                            archived=row['archived_at'] is not None, archived_at=row['archived_at'])
+                            archived=row['archived_at'] is not None, archived_at=row['archived_at'],
+                            priority_manual=row['priority_level'] if row['priority_level'] in priority.LEVELS else None)
                 changes = db.execute('SELECT body,at FROM changes WHERE card=? AND seq>? ORDER BY seq DESC LIMIT 8',
                                      (card['id'], row['seen_seq'] or 0)).fetchall()
                 card['changes'] = [dict(summary=json.loads(c['body']).get('outcome', ''), at=c['at']) for c in changes]
@@ -198,6 +203,29 @@ class Store:
                 db.execute('DELETE FROM archived WHERE viewer=? AND card=?', (viewer, card_id))
                 # Restored after the tidy rule parked it: stays until its writer changes it.
                 db.execute("UPDATE parked SET state='kept' WHERE viewer=? AND card=? AND state='parked'", (viewer, card_id))
+
+    def set_priority(self, card_id, expected, level, also=(), viewer='owner'):
+        """Set the owner's priority for a card (and for `also`, its duplicates in one attention
+        group). None, or the level its source already gives, removes the hand-set value.
+        Viewer state like archived: the card body, its revision and history stay untouched."""
+        level = priority.parse(level)
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            current = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
+            if not current or current['revision'] != expected:
+                raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+            changed = []
+            for target in dict.fromkeys([card_id, *also]):
+                row = db.execute('SELECT body FROM cards WHERE id=?', (target,)).fetchone()
+                if not row:
+                    continue
+                source = priority.source_level(json.loads(row['body']).get('urgency'))
+                if level is None or level == source:
+                    db.execute('DELETE FROM priority WHERE viewer=? AND card=?', (viewer, target))
+                else:
+                    db.execute('INSERT OR REPLACE INTO priority VALUES(?,?,?,?)', (viewer, target, level, time.time()))
+                changed.append(target)
+            return changed
 
     # The tidy rule (cuntrol/tidy.py) parks a card as a real archive row, so every
     # client shows it in the archive, plus a `parked` row that remembers what the

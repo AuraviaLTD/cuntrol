@@ -39,7 +39,7 @@ from .cluster_metrics import collect_cluster
 from .usage import UsageSnapshot
 from .usage_control import UsageControl
 from .goal_state import GoalState
-from . import tidy
+from . import priority, tidy
 from .telegram_groups import TelegramGroupStore
 from .telegram_runtime import public_status as telegram_runtime_status, connect_configured_group, configured_members
 from .deployments import DeploymentSnapshot
@@ -52,7 +52,7 @@ from .coding_gpu import CodingGPU
 from .coding_ide import CodingIDE
 
 WEB = Path(__file__).resolve().parent / 'web'
-FRONTEND_ASSETS = ('index.html', 'i18n.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'deployments.js', 'orchestrator.js', 'style.css', 'manifest.webmanifest', 'sw.js')
+FRONTEND_ASSETS = ('index.html', 'i18n.js', 'cardfilter.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'deployments.js', 'orchestrator.js', 'style.css', 'manifest.webmanifest', 'sw.js')
 LANE_HEALTH_SECONDS = 30
 
 
@@ -531,6 +531,21 @@ class App:
             message = 'Direkte Antworten sind für diese Karte noch nicht eingerichtet.'
         return dict(available=available, message='' if available else message)
 
+    def attention_peers(self, card_id):
+        """Other cards that "Für mich" shows as one with this card: the same attention group
+        (configured, or identical Paperclip requests) and the same visibility. A priority set
+        on one of them applies to all, or the list would just show a duplicate instead."""
+        configured = self.config.get('attention_groups', {})
+        cards = [dict(c, attention_group=configured.get(c['id'])) for c in self.store.snapshot() if not c['archived']]
+        groups = {c['id']: c['attention_group'] for c in cards if c['attention_group']}
+        groups.update(tidy.duplicate_groups(cards))
+        visibility = {c['id']: c.get('visibility') for c in cards}
+        key = groups.get(card_id)
+        if not key:
+            return []
+        return [other for other, group in groups.items()
+                if group == key and other != card_id and visibility.get(other) == visibility.get(card_id)]
+
     def snapshot(self):
         # Capture the revision before reading content. If a writer commits while
         # these queries run, its newer SSE revision still forces a follow-up read.
@@ -559,6 +574,8 @@ class App:
                 card['archived_at'] = card['archived_at'] or card['owner_archived_at']
                 card['choices'] = []
             card.setdefault('urgency', 'normal')
+            card['priority_source'] = priority.source_level(card['urgency'])
+            card['priority'] = priority.effective(card)
             card['actions'] = [] if card['owner_state'] == 'archived' or card['source_error'] else public_actions(card, self.config)
             if card['source_error']:
                 card['choices'] = []
@@ -722,7 +739,7 @@ def handler_for(app):
                 self.security_headers()
                 self.end_headers()
                 return
-            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/telegram.js': ('telegram.js', 'text/javascript'), '/deployments.js': ('deployments.js', 'text/javascript'), '/orchestrator.js': ('orchestrator.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
+            static = {'/': ('index.html', 'text/html'), '/i18n.js': ('i18n.js', 'text/javascript'), '/cardfilter.js': ('cardfilter.js', 'text/javascript'), '/app.js': ('app.js', 'text/javascript'), '/machines.js': ('machines.js', 'text/javascript'), '/usage.js': ('usage.js', 'text/javascript'), '/telegram.js': ('telegram.js', 'text/javascript'), '/deployments.js': ('deployments.js', 'text/javascript'), '/orchestrator.js': ('orchestrator.js', 'text/javascript'), '/graph.js': ('graph.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
             static.update({'/coding-gpu': ('coding-gpu.html', 'text/html'), '/coding-gpu-wait': ('coding-gpu-wait.html', 'text/html'), '/coding-gpu.js': ('coding-gpu.js', 'text/javascript'), '/coding-gpu.css': ('coding-gpu.css', 'text/css')})
             static.update({'/manifest.webmanifest':('manifest.webmanifest','application/manifest+json'),'/sw.js':('sw.js','text/javascript'),'/icon-192.png':('icon-192.png','image/png'),'/icon-512.png':('icon-512.png','image/png')})
             if app.inbox and route == '/inbox':
@@ -991,6 +1008,13 @@ def handler_for(app):
                     raise ValueError('Karte oder Stand fehlt.')
                 if app.source_error_for(card_id):
                     return self.json(409, {'error': 'Diese Quelle ist nicht aktuell lesbar. Bitte noch keine Antwort senden.'})
+                if route == '/api/priority':
+                    # Viewer state like "seen": any card, Paperclip included, no Codex owner check.
+                    if 'priority' not in body:
+                        raise ValueError('Die Priorität fehlt.')
+                    app.store.set_priority(card_id, expected, body['priority'], also=app.attention_peers(card_id))
+                    app.changed()
+                    return self.json(200, {'ok': True})
                 if route == '/api/reply' and card_id.startswith('paperclip-'):
                     if app.config.get('demo'):
                         return self.json(409, {'error': 'Demo: keine Paperclip-Zustellung.'})
