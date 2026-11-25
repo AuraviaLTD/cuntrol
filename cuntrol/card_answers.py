@@ -147,7 +147,7 @@ def offer(card, codex_available, demo=False):
         choices = _own_choices(card) if needs else []
         if needs and is_gmail(card):
             known = {c['label'].casefold() for c in choices}
-            choices += [_choice(cid, label, tone='neutral' if cid == 'gmail:draft' else None)
+            choices += [_choice(cid, label, tone={'gmail:done': 'positive', 'gmail:draft': 'neutral'}.get(cid))
                         for cid, label, _ in GMAIL_CHOICES if label.casefold() not in known]
         target, placeholder = 'die zuständige Codex-Aufgabe', 'Anweisung an die zuständige Aufgabe …'
         note = ('Geht als Anweisung an die Mail-Assistenz. Es wird keine Mail gesendet, '
@@ -176,7 +176,8 @@ def offer(card, codex_available, demo=False):
                 'Nur Text geht als Kommentar an die Freigabe.')
         delivered = 'In Paperclip entschieden'
     else:  # notify
-        choices = [_choice(cid, label) for cid, label, _ in NOTIFY_CHOICES] if needs else []
+        choices = [_choice(cid, label, tone='positive' if cid == 'notify:done' else None)
+                   for cid, label, _ in NOTIFY_CHOICES] if needs else []
         key = str(card['id'])[len(NOTIFY_PREFIX):]
         target, placeholder = 'die fragende Session', 'Deine Antwort an die fragende Session …'
         note = (f'Wird auf der Karte gespeichert. Die fragende Session liest sie mit „cuntrol notify --answer {key}“. '
@@ -212,7 +213,9 @@ def resolve(card, current_offer, choice_id, text):
     if choice_id.startswith('own:'):
         result['text'] = card['choices'][int(choice_id[4:])]
     elif choice_id.startswith('gmail:'):
-        result['text'] = next(body for cid, _, body in GMAIL_CHOICES if cid == choice_id)
+        # Text typed with the choice (detail view) goes along, e.g. what the draft should say.
+        result['text'] = (next(body for cid, _, body in GMAIL_CHOICES if cid == choice_id)
+                          + (f'\n\nDazu von mir: {text}' if text and text != label else ''))
         result['archive'] = choice_id == 'gmail:ignore'
     elif choice_id.startswith('notify:'):
         result['text'] = (next(body for cid, _, body in NOTIFY_CHOICES if cid == choice_id)

@@ -393,6 +393,7 @@ async function runDirectAction(id,action){
 function replyDeliveryAvailable(c){return c?.reply_delivery?.available??Boolean(data.demo||c?.id?.startsWith('paperclip-')||(c?.thread_id&&data.delivery_enabled));}
 function replyDeliveryWarning(c){return !c.source_error&&!ownerUnavailable(c)&&c.needs_owner&&!replyDeliveryAvailable(c)?`<p class="reply-delivery-warning hint" role="status">${esc(c.reply_delivery?.message||'Direkte Antworten sind für diese Karte noch nicht eingerichtet.')}</p>`:'';}
 function cardChoices(c){
+ if(answerOffer(c))return cardAnswer(c);
  if(c.id?.startsWith('paperclip-'))return '';
  const available=actionableChoices(c);if(!isOpen(c)||ownerUnavailable(c)||hasRuntimeRequest(c)||answerWasSubmitted(c)||!(c.thread_id||data.demo)||!available.length)return '';
  const choices=orderedChoices(available).map(choice=>choiceButton(choice,`title="Diese Antwort sofort senden" ${sending||!replyDeliveryAvailable(c)?'disabled':''} data-id="${esc(c.id)}"`,'card-choice'));
@@ -401,7 +402,47 @@ function cardChoices(c){
 function cardAnswerReceipt(c){
  const answer=c.replies?.[0];if(!answer)return '';
  const text=String(answer.body||'');
- return `<div class="card-answer-receipt ${esc(answer.state)}" role="status"><strong>Deine Antwort · ${esc(delivery[answer.state]||answer.state)}</strong><p><span aria-hidden="true">☑</span> ${esc(text.length>250?text.slice(0,249)+'…':text)}</p>${answer.revision!==c.revision?'<small>Antwort auf den vorherigen Kartenstand</small>':''}</div>`;
+ return `<div class="card-answer-receipt ${esc(answer.state)}" role="status"><strong>Deine Antwort · ${esc(deliveryLabel(c,answer.state))}</strong><p><span aria-hidden="true">☑</span> ${esc(text.length>250?text.slice(0,249)+'…':text)}</p>${answer.revision!==c.revision?'<small>Antwort auf den vorherigen Kartenstand</small>':''}</div>`;
+}
+// Answers on every card. The server publishes what a card can take (answer_offer,
+// cuntrol/card_answers.py): route, choices with ids and free text. A choice is sent
+// by its id, so a tap means the same here, in the app and in the desktop notifier.
+function answerOffer(c){const o=c?.answer_offer;return o&&typeof o==='object'&&Array.isArray(o.choices)?o:null;}
+function deliveryLabel(c,state){return (state==='delivered'&&answerOffer(c)?.delivered_label)||delivery[state]||state;}
+function canAnswerOnCard(c){return !!answerOffer(c)&&isOpen(c)&&!ownerUnavailable(c)&&!hasRuntimeRequest(c)&&!answerWasSubmitted(c)&&!c.source_error&&replyDeliveryAvailable(c)&&!unresolvedNativeReply(c);}
+const cardDrafts=new Map();
+function offerChoiceButton(c,choice,extraClass=''){const icon={positive:'✓',neutral:'•',negative:'×'}[choice.tone]||'•';return `<button type="button" class="choice-button ${esc(choice.tone||'neutral')} offer-choice ${extraClass}" data-id="${esc(c.id)}" data-offer-choice="${esc(choice.id)}" ${choice.confirm?'data-confirm="true"':''} title="${choice.confirm?'Fragt vor dem Senden nach':'Diese Antwort sofort senden'}" ${sending?'disabled':''}><span class="choice-symbol" aria-hidden="true">${icon}</span><span>${esc(choice.label)}</span>${choice.confirm?'<small class="choice-confirm-mark" title="mit Rückfrage">?</small>':''}</button>`;}
+function cardAnswer(c){
+ const o=answerOffer(c);if(!c.needs_owner||!canAnswerOnCard(c))return '';
+ const choices=o.choices.map(choice=>offerChoiceButton(c,choice,'card-offer-choice'));
+ const row=choices.length?`<div class="choices choice-row card-choices" aria-label="Antwortvorschläge">${choices.slice(0,3).join('')}${choices.length>3?`<details><summary>Weitere ${choices.length-3} Antworten</summary><div class="choices choice-row">${choices.slice(3).join('')}</div></details>`:''}</div>`:'';
+ const draft=cardDrafts.get(c.id)||'';
+ const form=o.free_text?`<details class="card-reply"${draft?' open':''}><summary>${choices.length?'Andere Antwort schreiben':'Antwort schreiben'}</summary><form class="card-reply-form" data-card-reply="${esc(c.id)}"><textarea name="text" rows="3" maxlength="8000" placeholder="${esc(o.placeholder)}" aria-label="${esc(c.title)}: Antwort an ${esc(o.target)}">${esc(draft)}</textarea><p class="hint">${esc(o.note)}</p><button type="submit" class="primary" ${sending?'disabled':''}>Senden ↗</button></form></details>`:'';
+ return row||form?`<div class="card-answer">${row}${form}</div>`:'';
+}
+// `extra`: text typed in the detail; it becomes the reason or addition to the choice.
+function sendOfferChoice(id,choiceId,extra=''){
+ const c=data.cards.find(c=>c.id===id),o=answerOffer(c),choice=o?.choices.find(x=>x.id===choiceId);
+ if(!c||!choice||!canAnswerOnCard(c))return;
+ extra=String(extra||'').trim();
+ if(choice.confirm&&!confirm(`„${choice.label}“ an ${o.target} senden?${extra?`\n\nMit deinem Text: ${extra.slice(0,300)}`:''}\n\n${c.title}`))return;
+ sendAnswer(c.id,c.revision,extra||choice.label,false,null,null,choice.id).then(()=>{if(extra&&selected===c.id&&answerWasSubmitted(data.cards.find(x=>x.id===c.id))){$('#reply').value='';sessionStorage.removeItem('draft:'+c.id);}});
+}
+function forgetCardDraft(id){cardDrafts.delete(id);sessionStorage.removeItem('carddraft:'+id);}
+$('#board').addEventListener('click',e=>{const b=e.target.closest('button[data-offer-choice]');if(b){e.stopPropagation();sendOfferChoice(b.dataset.id,b.dataset.offerChoice);}});
+$('#board').addEventListener('submit',e=>{const form=e.target.closest('form[data-card-reply]');if(!form)return;e.preventDefault();const c=data.cards.find(c=>c.id===form.dataset.cardReply),text=form.elements.text.value.trim();if(!c||!text||!canAnswerOnCard(c))return;sendAnswer(c.id,c.revision,text,false).then(()=>{if(answerWasSubmitted(data.cards.find(x=>x.id===c.id)))forgetCardDraft(c.id);});});
+$('#board').addEventListener('input',e=>{const form=e.target.closest('form[data-card-reply]');if(!form)return;cardDrafts.set(form.dataset.cardReply,e.target.value);sessionStorage.setItem('carddraft:'+form.dataset.cardReply,e.target.value);});
+$('#board').addEventListener('keydown',e=>{if(e.key!=='Enter'||!(e.ctrlKey||e.metaKey)||e.isComposing)return;const form=e.target.closest('form[data-card-reply]');if(form){e.preventDefault();form.requestSubmit();}});
+// The board is re-rendered on every update: keep a half-written card answer and its cursor.
+for(let i=0;i<sessionStorage.length;i++){const key=sessionStorage.key(i);if(key?.startsWith('carddraft:'))cardDrafts.set(key.slice(10),sessionStorage.getItem(key));}
+let cardFocus=null;
+document.addEventListener('selectionchange',()=>{const el=document.activeElement,form=el?.closest?.('#board form[data-card-reply]');if(form&&el.name==='text')cardFocus={id:form.dataset.cardReply,start:el.selectionStart,end:el.selectionEnd};});
+$('#board').addEventListener('focusout',e=>{if(e.target.closest?.('form[data-card-reply]')&&e.relatedTarget)cardFocus=null;});
+new MutationObserver(()=>{if(!cardFocus||(document.activeElement&&document.activeElement!==document.body))return;const form=[...$('#board').querySelectorAll('form[data-card-reply]')].find(f=>f.dataset.cardReply===cardFocus.id);if(!form)return;form.closest('details').open=true;const area=form.elements.text;area.focus({preventScroll:true});area.setSelectionRange(cardFocus.start,cardFocus.end);}).observe($('#board'),{childList:true,subtree:true});
+function detailOfferChoices(c){
+ // In the detail the card's own choices fill the answer field; the other server choices act at once.
+ const o=answerOffer(c);if(!o||!canAnswerOnCard(c)||!c.needs_owner||paperclipForm(c))return '';
+ return o.choices.filter(choice=>!choice.id.startsWith('own:')).map(choice=>offerChoiceButton(c,choice,'detail-offer-choice')).join('');
 }
 function sourceWarning(c){return c.source_error?`<p class="source-warning" role="status">${esc(c.source_error)} Dieser Stand ist möglicherweise veraltet; Antworten warten auf aktuelle Daten.</p>`:'';}
 function paperclipForm(c){
@@ -630,7 +671,7 @@ function renderDetail(c){
  if($('#detail-status').innerHTML!==status)$('#detail-status').innerHTML=status;
  const changed=updatedBlocks.get(c.id)||new Set(),flash=key=>changed.has(key)?' card-update-highlight':'';
  const ownerForm=paperclipForm(c),showSummary=!ownerForm||c.outcome!==c.paperclip_confirmation?.prompt;
- const template=document.createElement('template');template.innerHTML=`<div data-detail-block="heading">${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}</div><div data-detail-block="summary">${sourceWarning(c)}${replyDeliveryWarning(c)}${showSummary?`${codexRuntime(c)?'<h3>Projektmeldung</h3>':''}<p class="detail-summary${flash('outcome')}">${esc(c.outcome)}</p>`:''}</div><div data-detail-block="linked-work">${linkedWorkStatus(c)}</div><div data-detail-block="owner-requests">${ownerForm}</div><div data-detail-block="mail">${mailPreview(c,true)}${ownerForm&&c.paperclip_confirmation?'':recordDetails(c,true)}</div><div data-detail-block="results">${cardResults(c)}</div><div data-detail-block="next"><div class="next${flash('next')}"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div></div><div data-detail-block="waiting">${c.waiting_on?`<h3>Worauf es wartet</h3><p class="${flash('waiting').trim()}">${esc(c.waiting_on)}</p>`:''}</div><div data-detail-block="codex-requests"></div><div data-detail-block="runtime">${codexRuntimeMarkup(c)}</div><div data-detail-block="actions">${directActions(c)}</div><div data-detail-block="dependencies">${dependencyLinks(c)}</div><div data-detail-block="meta"><p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p></div><div data-detail-block="history">${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}</div><div data-detail-block="replies">${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(delivery[r.state]||r.state)}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p>${r.progress?`<p class="reply-progress" data-progress="${esc(r.progress.state)}">${esc(r.progress.label)}</p>`:''}<p class="hint">${r.state==='delivered'&&!r.progress?(c.id?.startsWith('paperclip-')?(r.paperclip_response?'Paperclip hat deine Entscheidung übernommen. Der weitere Aufgabenstand folgt nach der Synchronisierung.':'Deine Antwort ist als Paperclip-Kommentar angekommen. Der neue Aufgabenstand folgt nach der Synchronisierung.'):'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.'):esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" ${sending||c.source_error||!replyDeliveryAvailable(c)?'disabled':''} data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}</div><div data-detail-block="original">${c.original?`<details data-detail-section="original"><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}</div><div data-detail-block="evidence"><details data-detail-section="evidence"><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${sourceLink(c)}${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details></div>`;
+ const template=document.createElement('template');template.innerHTML=`<div data-detail-block="heading">${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${deadline(c)}</div><div data-detail-block="summary">${sourceWarning(c)}${replyDeliveryWarning(c)}${showSummary?`${codexRuntime(c)?'<h3>Projektmeldung</h3>':''}<p class="detail-summary${flash('outcome')}">${esc(c.outcome)}</p>`:''}</div><div data-detail-block="linked-work">${linkedWorkStatus(c)}</div><div data-detail-block="owner-requests">${ownerForm}</div><div data-detail-block="mail">${mailPreview(c,true)}${ownerForm&&c.paperclip_confirmation?'':recordDetails(c,true)}</div><div data-detail-block="results">${cardResults(c)}</div><div data-detail-block="next"><div class="next${flash('next')}"><strong>Was als Nächstes ansteht</strong>${esc(c.next||'Noch kein nächster Schritt angegeben.')}</div></div><div data-detail-block="waiting">${c.waiting_on?`<h3>Worauf es wartet</h3><p class="${flash('waiting').trim()}">${esc(c.waiting_on)}</p>`:''}</div><div data-detail-block="codex-requests"></div><div data-detail-block="runtime">${codexRuntimeMarkup(c)}</div><div data-detail-block="actions">${directActions(c)}</div><div data-detail-block="dependencies">${dependencyLinks(c)}</div><div data-detail-block="meta"><p class="meta">Stand: ${timeTag(c.verified_at)} · ${esc(c.source)}</p></div><div data-detail-block="history">${c.unread&&c.changes.length>1?`<h3>Seit deinem letzten Check</h3><div class="history">${c.changes.map(h=>`<p><span class="meta">${timeTag(h.at)}</span><br>${esc(h.summary)}</p>`).join('')}</div>`:''}</div><div data-detail-block="replies">${c.replies.length?`<h3>Deine Antworten</h3>${c.replies.map(r=>`<div class="receipt ${esc(r.state)}"><strong>${esc(deliveryLabel(c,r.state))}</strong> <span class="meta">${timeTag(r.at)}</span><p>${esc(r.body)}</p>${r.progress?`<p class="reply-progress" data-progress="${esc(r.progress.state)}">${esc(r.progress.label)}</p>`:''}<p class="hint">${r.state==='delivered'&&!r.progress?(answerOffer(c)?.route==='notify'?esc(r.receipt):c.id?.startsWith('paperclip-')?(r.paperclip_response?'Paperclip hat deine Entscheidung übernommen. Der weitere Aufgabenstand folgt nach der Synchronisierung.':'Deine Antwort ist als Paperclip-Kommentar angekommen. Der neue Aufgabenstand folgt nach der Synchronisierung.'):'Der Arbeitsauftrag ist angekommen. Das Ergebnis folgt als neue Projektmeldung.'):esc(r.receipt)}</p>${r.state==='blocked'&&r.revision===c.revision&&r.id===c.replies.find(x=>x.revision===c.revision)?.id?`<button type="button" class="retry-reply" ${sending||c.source_error||!replyDeliveryAvailable(c)?'disabled':''} data-reply="${esc(r.id)}">Erneut zustellen</button>`:''}</div>`).join('')}`:''}</div><div data-detail-block="original">${c.original?`<details data-detail-section="original"><summary class="hint">Original-Projektmeldung</summary><p>${esc(c.original.outcome)}</p><p>${esc(c.original.next)}</p>${c.original.waiting_on?`<p>${esc(c.original.waiting_on)}</p>`:''}</details>`:''}</div><div data-detail-block="evidence"><details data-detail-section="evidence"><summary class="hint">Herkunft und Nachweis</summary><p class="meta">${esc(c.evidence||'Kein zusätzlicher Nachweis hinterlegt.')}</p>${sourceLink(c)}${c.thread_id?`<a class="hint" href="codex://threads/${encodeURIComponent(c.thread_id)}">Zuständige Aufgabe in Codex öffnen ↗</a>`:''}</details></div>`;
  for(const fresh of template.content.children){
   const key=fresh.dataset.detailBlock,html=fresh.innerHTML,old=$('#detail-body [data-detail-block="'+key+'"]');
   if(old&&(key==='codex-requests'||(key==='owner-requests'&&old.querySelector('.paperclip-answer')&&detailMarkup.get('owner-requests-revision')===`${c.revision}|${Boolean(c.source_error)}`&&!answerWasSubmitted(c))||detailMarkup.get(key)===html))continue;
@@ -644,10 +685,12 @@ function renderDetail(c){
   if(key==='owner-requests')detailMarkup.set('owner-requests-revision',`${c.revision}|${Boolean(c.source_error)}`);
  }
  renderCodexRequests(c);
- const choices=orderedChoices(hasRuntimeRequest(c)?[]:actionableChoices(c)).map(choice=>choiceButton(choice,!replyDeliveryAvailable(c)?'disabled':'')).join('');
+ const choices=orderedChoices(hasRuntimeRequest(c)?[]:actionableChoices(c)).map(choice=>choiceButton(choice,!replyDeliveryAvailable(c)?'disabled':'')).join('')+detailOfferChoices(c);
  if($('#choices').innerHTML!==choices){const focused=document.activeElement?.closest('#choices [data-choice]')?.dataset.choice;$('#choices').innerHTML=choices;if(focused)[...$('#choices').children].find(b=>b.dataset.choice===focused)?.focus({preventScroll:true});}
- $('#reply-form').hidden=Boolean(c.source_error)||ownerUnavailable(c)||(!c.id?.startsWith('paperclip-')&&!c.thread_id&&!data.demo);
- $('label[for="reply"]').textContent=hasRuntimeRequest(c)?'Weitere Anweisung an die zuständige Aufgabe':c.id?.startsWith('paperclip-')?'Freitext-Antwort an Paperclip':'Deine Antwort oder nächste Anweisung';
+ $('#reply-form').hidden=Boolean(c.source_error)||ownerUnavailable(c)||(!answerOffer(c)&&!c.id?.startsWith('paperclip-')&&!c.thread_id&&!data.demo);
+ const route=answerOffer(c)?.route;
+ $('label[for="reply"]').textContent=hasRuntimeRequest(c)?'Weitere Anweisung an die zuständige Aufgabe':route==='notify'?'Deine Antwort an die fragende Session':route==='paperclip_issue'?'Kommentar an das Paperclip-Ticket':route==='paperclip_approval'?'Kommentar zur Paperclip-Freigabe':c.id?.startsWith('paperclip-')?'Freitext-Antwort an Paperclip':'Deine Antwort oder nächste Anweisung';
+ $('#reply').placeholder=answerOffer(c)?.placeholder||'Was soll als Nächstes passieren?';$('#reply').title=answerOffer(c)?.note||'';
  $('#send').disabled=sending||Boolean(unresolvedNativeReply(c))||!replyDeliveryAvailable(c);
  $('#detail-update').hidden=selectedRevision===c.revision;
  $('#detail').classList.toggle('has-results',!!c.attachments?.length);
@@ -679,18 +722,18 @@ $('#reply-form').addEventListener('keydown',e=>{
  if(e.repeat||sending||$('#send').disabled||$('#reply-form').hidden)return;
  $('#reply-form').requestSubmit($('#send'));
 });
-async function sendAnswer(id,revision,text,fromForm=true,retryId=null,paperclipResponse=null){
+async function sendAnswer(id,revision,text,fromForm=true,retryId=null,paperclipResponse=null,choice=null){
  if(sending)return;
  const target=data.cards.find(c=>c.id===id);
  if(!target||!replyDeliveryAvailable(target)){notify(target?.reply_delivery?.message||'Für diese Karte ist noch keine Zustellung eingerichtet.');return;}
  text=text.trim();if(!text){notify('Bitte eine Antwort eingeben.');return;}
  sending=true;notify('Antwort wird zugestellt …');$('#send').disabled=true;$('#send').textContent='Wird zugestellt …';$('#reply-error').hidden=true;
- document.querySelectorAll('.card-choice,.retry-reply').forEach(b=>b.disabled=true);
+ document.querySelectorAll('.card-choice,.retry-reply,.offer-choice,.card-reply-form button').forEach(b=>b.disabled=true);
  const draft=sessionStorage.getItem('draft:'+id);
  let rid=retryId||crypto.randomUUID();
  if(fromForm){if(text!==sentText){messageId=rid;sentText=text;}else if(messageId){rid=messageId;}}
  try{
-  await api('reply',{card:id,revision,text,id:rid,...(paperclipResponse?{paperclip_response:paperclipResponse}:{})});await refresh();
+  await api('reply',{card:id,revision,text,id:rid,...(paperclipResponse?{paperclip_response:paperclipResponse}:{}),...(choice?{choice}:{})});await refresh();
   const c=data.cards.find(c=>c.id===id),receipt=c?.replies.find(r=>r.id===rid);
   const confirmed=receipt?.state==='delivered'||(data.demo&&receipt?.state==='demo');
   if(confirmed){
@@ -699,7 +742,7 @@ async function sendAnswer(id,revision,text,fromForm=true,retryId=null,paperclipR
   }else if(fromForm&&selected===id){
    if(c)renderDetail(c);
   }
-  notify(delivery[receipt?.state]||'Antwort gespeichert.');
+  notify(receipt?.state?deliveryLabel(c,receipt.state):'Antwort gespeichert.');
  }catch(err){
   if(paperclipResponse)await refresh().catch(()=>{});
   if(fromForm&&selected===id){$('#reply-error').textContent=err.message;$('#reply-error').hidden=false;}
@@ -707,6 +750,7 @@ async function sendAnswer(id,revision,text,fromForm=true,retryId=null,paperclipR
  }finally{
   sending=false;$('#send').disabled=Boolean(unresolvedNativeReply(data.cards.find(c=>c.id===selected)))||!replyDeliveryAvailable(data.cards.find(c=>c.id===selected));$('#send').textContent='Antwort senden ↗';
   document.querySelectorAll('.card-choice').forEach(b=>b.disabled=!replyDeliveryAvailable(data.cards.find(c=>c.id===b.dataset.id)));
+  document.querySelectorAll('.offer-choice,.card-reply-form button').forEach(b=>{const id=b.dataset.id||b.closest('form')?.dataset.cardReply;b.disabled=!canAnswerOnCard(data.cards.find(c=>c.id===id));});
   document.querySelectorAll('.retry-reply').forEach(b=>b.disabled=!replyDeliveryAvailable(data.cards.find(c=>c.id===selected)));
  }
 }
@@ -745,6 +789,7 @@ function submitPaperclipForm(form,submitter){
  if(!answer||answer.length>8000){error.textContent='Die Antwort muss zwischen 1 und 8000 Zeichen enthalten.';error.hidden=false;return;}
  sendAnswer(c.id,c.revision,answer,false,null,response);
 }
+$('#choices').addEventListener('click',e=>{const b=e.target.closest('button[data-offer-choice]');if(b){e.preventDefault();e.stopPropagation();sendOfferChoice(b.dataset.id,b.dataset.offerChoice,$('#reply').value);}},true);
 $('#detail-body').addEventListener('submit',e=>{const paperclip=e.target.closest('.paperclip-answer');if(paperclip){e.preventDefault();submitPaperclipForm(paperclip,e.submitter);return;}const form=e.target.closest('.codex-request');if(form){e.preventDefault();sendCodexRequest(form);}});
 $('#detail-body').addEventListener('click',e=>{const button=e.target.closest('[data-paperclip-decision]');if(button)submitPaperclipForm(button.closest('.paperclip-answer'),button);});
 $('#detail-body').addEventListener('click',e=>{const native=e.target.closest('[data-native-decision]');if(native){sendCodexRequest(native.closest('.codex-request'),native.dataset.nativeDecision);return;}const dep=e.target.closest('.dependency-link');if(dep){openDetail(dep.dataset.id);return;}const retry=e.target.closest('button[data-action-retry]');if(retry){retryActionResult(retry.dataset.id,retry.dataset.actionRetry);return;}const action=e.target.closest('button[data-action]');if(action){runDirectAction(action.dataset.id,action.dataset.action);return;}const b=e.target.closest('.retry-reply');if(!b)return;const c=data.cards.find(c=>c.id===selected),r=c?.replies.find(r=>r.id===b.dataset.reply);if(r?.state==='blocked'&&r.revision===c.revision)sendAnswer(c.id,c.revision,r.body,false,r.id,r.paperclip_response);});
