@@ -177,6 +177,9 @@ object Repo {
     fun answer(card: InboxCard, option: Int?, text: String?) = queued { outbox.inboxAnswer(card, option, text) }
     fun openOnHost(card: InboxCard) = queued { outbox.inboxOpen(card) }
     fun dismiss(card: InboxCard, undo: Boolean) = queued { outbox.inboxDismiss(card, undo) }
+    /** A server choice on the card; `text` carries what Veit typed with it, else the label. */
+    fun replyChoice(card: CockpitCard, text: String, choice: lol.cuntrol.core.OfferChoice) =
+        queued { outbox.reply(card, text, label = choice.label, choice = choice.id) }
 
     fun discard(op: Op): Boolean = outbox.discard(op.opId).also { refreshOps() }
 }

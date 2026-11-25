@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import lol.cuntrol.app.Repo
+import lol.cuntrol.core.Answers
 import lol.cuntrol.core.Attention
 import lol.cuntrol.core.CockpitCard
 import lol.cuntrol.core.InboxCard
@@ -73,6 +74,9 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
     val waitingHere = mine.any { it.state.active || it.state == OpState.UNCLEAR }
     var confirm by rememberSaveable(c.id) { mutableStateOf<String?>(null) }
     var more by rememberSaveable(c.id + ":more") { mutableStateOf(false) }
+    var confirmChoice by rememberSaveable(c.id + ":choice") { mutableStateOf<String?>(null) }
+    var writing by rememberSaveable(c.id + ":writing") { mutableStateOf(false) }
+    var cardDraft by rememberSaveable(c.id + ":carddraft") { mutableStateOf("") }
     Surface(accentTop = if (needs && !waitingHere) p.warn else null, onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(c.project + if (c.visibility == "private") " · PRIVAT" else "", color = p.muted, style = MaterialTheme.typography.bodySmall,
@@ -87,7 +91,26 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         if (c.waitingOn.isNotBlank() && c.waitingOn != c.next) Text("Wartet auf: " + c.waitingOn, color = p.muted, maxLines = 2,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
         c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet.", color = p.warn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-        val choices = if (waitingHere || !c.replyAvailable) emptyList() else a.cardChoices(c)
+        // The server's offer (cuntrol/card_answers.py): choices and an own answer on every card that needs Veit.
+        val offer = c.answerOffer
+        if (offer != null && !waitingHere && c.needsOwner && Answers.canAnswer(a, c)) {
+            Column(Modifier.padding(top = 10.dp)) {
+                (if (more) offer.choices else offer.choices.take(3)).forEach { ch ->
+                    ChoiceButton(ch.label + if (ch.confirm) "  ?" else "", enabled = true) { confirmChoice = ch.id }
+                }
+                if (offer.choices.size > 3 && !more) QuietButton("Weitere ${offer.choices.size - 3} Antworten") { more = true }
+                if (offer.freeText) {
+                    if (!writing) QuietButton(if (offer.choices.isEmpty()) "Antwort schreiben" else "Andere Antwort schreiben") { writing = true }
+                    else {
+                        OutlinedTextField(cardDraft, { if (it.length <= 8000) cardDraft = it }, Modifier.fillMaxWidth().padding(top = 6.dp),
+                            placeholder = { Text(Answers.placeholder(c)) }, minLines = 2)
+                        if (offer.note.isNotBlank()) Muted(offer.note)
+                        Outline("Senden", enabled = cardDraft.isNotBlank()) { confirm = cardDraft.trim() }
+                    }
+                }
+            }
+        }
+        val choices = if (offer != null || waitingHere || !c.replyAvailable) emptyList() else a.cardChoices(c)
         if (choices.isNotEmpty()) {
             Column(Modifier.padding(top = 10.dp)) {
                 (if (more) choices else choices.take(3)).forEach { ChoiceButton(it, enabled = true) { confirm = it } }
@@ -96,7 +119,7 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         }
         c.replies.firstOrNull()?.let { r ->
             Column(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(p.soft).padding(10.dp)) {
-                Text("Deine Antwort · " + (Attention.DELIVERY_LABELS[r.state] ?: r.state), color = p.accent, fontWeight = FontWeight.SemiBold,
+                Text("Deine Antwort · " + Answers.deliveryLabel(c, r.state), color = p.accent, fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.bodySmall)
                 Text(r.body.take(250), color = p.ink, style = MaterialTheme.typography.bodySmall)
                 if (r.revision != c.revision) Muted("Antwort auf den vorherigen Kartenstand")
@@ -112,7 +135,16 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
     }
     confirm?.let { choice ->
         ConfirmSend("Antwort senden?", "„$choice“\n\nan: ${c.title}" + if (online) "" else "\n\nOhne Netz wartet die Antwort im Ausgang.",
-            onConfirm = { queue(toast, online, "Antwort wird gesendet.") { Repo.reply(c, choice) } }, onDismiss = { confirm = null })
+            onConfirm = { queue(toast, online, "Antwort wird gesendet.") { Repo.reply(c, choice).also { if (choice == cardDraft.trim()) { cardDraft = ""; writing = false } } } },
+            onDismiss = { confirm = null })
+    }
+    confirmChoice?.let { id ->
+        val offer = c.answerOffer
+        val ch = offer?.choices?.firstOrNull { it.id == id }
+        if (offer != null && ch != null) ConfirmSend(if (ch.confirm) "${ch.label}?" else "Antwort senden?",
+            "„${ch.label}“\n\nan: ${offer.target} · ${c.title}" + (if (offer.note.isNotBlank()) "\n\n${offer.note}" else "") +
+                if (online) "" else "\n\nOhne Netz wartet die Antwort im Ausgang.",
+            onConfirm = { queue(toast, online, "Antwort wird gesendet.") { Repo.replyChoice(c, ch.label, ch) } }, onDismiss = { confirmChoice = null })
     }
 }
 
