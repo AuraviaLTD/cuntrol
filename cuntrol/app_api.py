@@ -48,6 +48,7 @@ except ImportError:  # pragma: no cover - depends on the host
 from .desktop import DeliveryError
 from .inbox import InstanceChanged
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
+from .paperclip_response import validate_response
 
 KINDS = ('reply', 'archive', 'seen', 'inbox_answer', 'inbox_open', 'inbox_dismiss')
 # Push goes only to these fixed Google endpoints, whatever the stored files say.
@@ -194,9 +195,11 @@ class AppApi:
                 or not isinstance(expected, str) or not 0 < len(expected) <= 200
                 or not isinstance(known, list) or len(known) > 500 or not all(isinstance(k, str) for k in known)):
             raise ValueError('Ungültige Anfrage.')
-        fingerprint = json.dumps({'kind': kind, 'card': card, 'expected': expected, 'known': sorted(known),
-                                  'text': body.get('text'), 'option': body.get('option'), 'flag': body.get('flag')},
-                                 sort_keys=True, ensure_ascii=False)
+        fields = {'kind': kind, 'card': card, 'expected': expected, 'known': sorted(known),
+                  'text': body.get('text'), 'option': body.get('option'), 'flag': body.get('flag')}
+        if body.get('choice') is not None:  # only then: ops from before card choices keep their fingerprint
+            fields['choice'] = body.get('choice')
+        fingerprint = json.dumps(fields, sort_keys=True, ensure_ascii=False)
         with self.lock_for(card):
             with self.db() as db:
                 db.execute('BEGIN IMMEDIATE')
@@ -262,8 +265,18 @@ class AppApi:
         text = text.strip()
         if self.answered_elsewhere(card_id, known, op_id):
             raise Conflict('answered', 'Diese Karte wurde inzwischen anderswo beantwortet. Deine Antwort wurde nicht gesendet.')
-        if card.get('paperclip_questions') or card.get('paperclip_confirmation'):
-            # The cockpit answers these with a structured form; free text would not resolve them.
+        # A card choice (cuntrol/card_answers.py) means the same here as in the cockpit.
+        resolved, response = app.resolve_answer(card, body.get('choice'), text)
+        archive_after = False
+        if resolved:
+            if resolved['kind'] != 'reply':
+                state, message = app.deliver_answer(card, expected, op_id, resolved)
+                if state == 'delivered':
+                    return 'done', 'delivered', message
+                return ('unknown', 'unknown', message) if state == 'unknown' else ('failed', state, message)
+            text, archive_after = resolved['text'], resolved['archive']
+        if not card_id.startswith('paperclip-') and (card.get('paperclip_questions') or card.get('paperclip_confirmation')):
+            # Form fields on a card that is not a Paperclip one: nothing here would resolve them.
             raise ValueError('Diese Paperclip-Entscheidung beantwortest du im Cockpit mit dem Formular.')
         if card_id.startswith('paperclip-'):
             if app.config.get('demo'):
@@ -272,9 +285,15 @@ class AppApi:
                 validate_local_card(card)
             except PaperclipReplyError as exc:
                 raise ValueError(str(exc))
-            self._begin(op_id, card_id, expected, text)
+            if response is not None:
+                try:
+                    response = validate_response(card, response, text)
+                except PaperclipReplyError as exc:
+                    raise ValueError(str(exc))
+            # Free text on a Paperclip question goes as a comment on its task, as in the cockpit.
+            self._begin(op_id, card_id, expected, text, request=response)
             try:
-                receipt = deliver_paperclip_reply(card, op_id, text, response=None)
+                receipt = deliver_paperclip_reply(card, op_id, text, response=response)
             except PaperclipReplyError as exc:
                 app.store.finish_reply(op_id, 'unknown' if exc.ambiguous else 'blocked', str(exc))
                 app.changed()
@@ -291,6 +310,8 @@ class AppApi:
                 app.store.finish_reply(op_id, 'demo', 'Demo: lokal gespeichert. Es läuft kein Agent.')
             else:
                 app.deliver_reply(card, expected, text, op_id)
+            if archive_after and app.store.reply_state(op_id) == 'delivered':
+                app.archive_after_answer(card_id, expected)
             app.changed()
         with app.store.db() as db:
             row = db.execute('SELECT state,receipt FROM replies WHERE id=?', (op_id,)).fetchone()
@@ -318,9 +339,9 @@ class AppApi:
         return any(r['state'] != 'blocked' and r['id'] not in known and r['id'] != op_id
                    and (since is None or r['at'] > since) for r in rows)
 
-    def _begin(self, op_id, card_id, expected, text):
+    def _begin(self, op_id, card_id, expected, text, request=None):
         try:
-            _, fresh = self.app.store.begin_reply(op_id, card_id, expected, text)
+            _, fresh = self.app.store.begin_reply(op_id, card_id, expected, text, request=request)
         except ValueError as exc:
             # The store refuses a second answer to an exclusive decision or a changed card.
             raise Conflict('answered', str(exc))

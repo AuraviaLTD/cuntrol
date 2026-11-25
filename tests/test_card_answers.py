@@ -1,0 +1,299 @@
+"""Answers on every card: one offer per card and one router (cuntrol/card_answers.py)."""
+import copy
+import json
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from cuntrol import card_answers, notify
+from cuntrol import paperclip_reply as transport
+from cuntrol.app_api import AppApi
+from cuntrol.paperclip_response import validate_response
+from cuntrol.server import App
+
+ISSUE, INTERACTION, APPROVAL = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+
+
+def gmail_card(**extra):
+    return dict(id='gmail:adobe', title='Adobe: Nutzung oder Ausstieg', project='personal-admin', status='Waiting',
+                outcome='Mail', next='Entscheiden', thread_id='mail', visibility='private', needs_owner=True,
+                source_url='https://mail.google.com/mail/u/0/#all/1a1ed90a02563147', **extra)
+
+
+def notify_card(**extra):
+    return dict(id='notify-cuntrol-test', kind='Execution', title='Migration löscht Spalte X – ok?', project='Cuntrol',
+                status='Waiting', needs_owner=True, outcome='Frage', next='Ansehen', visibility='private',
+                verified_at='2026-11-25T03:00:00Z', evidence='Quelle: cuntrol notify', **extra)
+
+
+def owner_issue_card():
+    return dict(id='paperclip-attention-owner_issue-' + ISSUE, title='AUR-7 · Ticket', status='Waiting', needs_owner=True,
+                visibility='private', source_url=transport.ORIGIN + '/AUR/issues/AUR-7',
+                evidence=f'Paperclip issue={ISSUE}; status=blocked; assigneeUserId=local-board; owner_issue')
+
+
+def approval_card():
+    return dict(id='paperclip-attention-approval-' + APPROVAL, title='Stapel freigeben', status='Waiting', needs_owner=True,
+                visibility='private', source_url=transport.ORIGIN + '/AUR/approvals/' + APPROVAL,
+                evidence=f'Paperclip issue={ISSUE}; interaction/decision={APPROVAL}; sourceKind=approval')
+
+
+def interaction_card(**extra):
+    return dict(id='paperclip-attention-issue_thread_interaction-' + INTERACTION, title='Frage', status='Waiting',
+                needs_owner=True, visibility='private',
+                source_url=transport.ORIGIN + '/AUR/issues/AUR-1#interaction-' + INTERACTION,
+                evidence=f'Paperclip issue={ISSUE}; interaction/decision={INTERACTION}; sourceKind=issue_thread_interaction',
+                **extra)
+
+
+QUESTION = dict(prompt='Status?', help_text='', required=True, selection_mode='single', allow_other=True,
+                options=[dict(label='Erledigt', free_text=False), dict(label='Mache ich noch', free_text=False),
+                         dict(label='Anders', free_text=True)])
+
+
+class OfferTests(unittest.TestCase):
+    def test_gmail_card_gets_standing_choices_that_never_send(self):
+        offer = card_answers.offer(gmail_card(choices=['Komplett kündigen']), codex_available=True)
+        self.assertEqual(offer['route'], 'codex')
+        self.assertEqual([c['id'] for c in offer['choices']], ['own:0', 'gmail:done', 'gmail:draft', 'gmail:ignore'])
+        draft = card_answers.resolve(gmail_card(), offer, 'gmail:draft', '')
+        self.assertIn('nichts senden', draft['text'])
+        self.assertIn('Entwurf', draft['text'])
+        ignore = card_answers.resolve(gmail_card(), offer, 'gmail:ignore', '')
+        self.assertTrue(ignore['archive'])
+
+    def test_codex_card_without_desktop_has_no_offer(self):
+        self.assertIsNone(card_answers.offer(gmail_card(), codex_available=False))
+
+    def test_notify_card_is_answered_on_the_card(self):
+        offer = card_answers.offer(notify_card(), codex_available=False)
+        self.assertEqual(offer['route'], 'notify')
+        self.assertTrue(offer['free_text'])
+        self.assertIn('cuntrol notify --answer cuntrol-test', offer['note'])
+        self.assertEqual([c['id'] for c in offer['choices']], ['notify:yes', 'notify:no', 'notify:done'])
+
+    def test_owner_ticket_and_approval_choices_need_confirmation(self):
+        for card, ids in ((owner_issue_card(), ['issue:done', 'issue:cancel']),
+                          (approval_card(), ['approval:approve', 'approval:reject'])):
+            offer = card_answers.offer(card, codex_available=False)
+            self.assertEqual([c['id'] for c in offer['choices']], ids)
+            self.assertTrue(all(c['confirm'] for c in offer['choices']))
+
+    def test_paperclip_question_quick_picks_skip_free_text_options(self):
+        offer = card_answers.offer(interaction_card(paperclip_questions=[QUESTION]), codex_available=False)
+        self.assertEqual([c['label'] for c in offer['choices']], ['Erledigt', 'Mache ich noch'])
+        two_required = [QUESTION, dict(QUESTION, prompt='Wann?')]
+        self.assertEqual(card_answers.offer(interaction_card(paperclip_questions=two_required), False)['choices'], [])
+        optional_second = [QUESTION, dict(QUESTION, prompt='Notiz?', required=False, selection_mode='multiple')]
+        self.assertEqual(len(card_answers.offer(interaction_card(paperclip_questions=optional_second), False)['choices']), 2)
+
+    def test_quick_picks_resolve_to_a_response_the_validator_accepts(self):
+        for questions in ([QUESTION], [QUESTION, dict(QUESTION, prompt='Notiz?', required=False)]):
+            card = interaction_card(paperclip_questions=questions)
+            offer = card_answers.offer(card, False)
+            resolved = card_answers.resolve(card, offer, offer['choices'][1]['id'], 'Mache ich noch')
+            self.assertEqual(validate_response(card, resolved['response'], resolved['text']), resolved['response'])
+        confirm = interaction_card(paperclip_confirmation=dict(prompt='Ausrollen?', accept='r2 ausrollen',
+                                                               reject='Nicht ausrollen', reject_requires_reason=False))
+        offer = card_answers.offer(confirm, False)
+        self.assertEqual([c['id'] for c in offer['choices']], ['pc:accept', 'pc:reject'])
+        self.assertTrue(all(c['confirm'] for c in offer['choices']))
+        for choice in offer['choices']:
+            resolved = card_answers.resolve(confirm, offer, choice['id'], choice['label'])
+            validate_response(confirm, resolved['response'], resolved['text'])
+        strict = interaction_card(paperclip_confirmation=dict(prompt='?', accept='Ja', reject='Nein', reject_requires_reason=True))
+        self.assertEqual([c['id'] for c in card_answers.offer(strict, False)['choices']], ['pc:accept'])
+
+    def test_closed_or_unreadable_cards_offer_nothing(self):
+        self.assertIsNone(card_answers.offer(dict(notify_card(), status='Done'), False))
+        self.assertIsNone(card_answers.offer(dict(notify_card(), source_error='Quelle fehlt'), False))
+        self.assertIsNone(card_answers.offer(dict(gmail_card(), owner_state='archived'), True))
+
+    def test_unknown_choice_is_refused(self):
+        offer = card_answers.offer(notify_card(), False)
+        with self.assertRaises(card_answers.AnswerError):
+            card_answers.resolve(notify_card(), offer, 'gmail:draft', '')
+        with self.assertRaises(card_answers.AnswerError):
+            card_answers.resolve(notify_card(), offer, None, '  ')
+
+
+class RouterTests(unittest.TestCase):
+    """The web and the app share one router; a choice id means the same everywhere."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        for name in ('records', 'notify'):
+            (self.root / name).mkdir()
+        (self.root / 'records' / 'gmail.json').write_text(json.dumps(gmail_card()))
+        (self.root / 'notify' / 'notify-cuntrol-test.json').write_text(json.dumps(notify_card()))
+        self.app = App({'sources': [{'name': 'Mail', 'path': str(self.root / 'records'), 'visibility': 'private'},
+                                    {'name': 'Meldungen', 'path': str(self.root / 'notify'), 'visibility': 'private',
+                                     'replies': False}]},
+                       self.root / 'state')
+        self.app.desktop = Mock()
+        self.app.desktop.allowed = {'mail'}
+        self.app.desktop.send.return_value = '{"reply":{"result":{"turnId":"t1"}}}'
+        self.api = AppApi(self.app, start=False)
+
+    def tearDown(self):
+        self.app.close()
+        self.app.instance_lock.close()
+        self.tmp.cleanup()
+
+    def card(self, card_id):
+        return next(c for c in self.app.snapshot()['cards'] if c['id'] == card_id)
+
+    def op(self, card_id, **extra):
+        return dict(op_id=str(uuid.uuid4()), kind='reply', card=card_id, expected=self.card(card_id)['revision'],
+                    known_replies=[], **extra)
+
+    def test_snapshot_publishes_offer_and_notify_delivery(self):
+        card = self.card('notify-cuntrol-test')
+        self.assertTrue(card['reply_delivery']['available'])
+        self.assertEqual(card['answer_offer']['route'], 'notify')
+        self.assertEqual(card['choices'], [], 'Defaults stay out of choices, which key the push')
+        self.assertEqual(self.card('gmail:adobe')['answer_offer']['route'], 'codex')
+
+    def test_notify_answer_is_stored_and_readable_by_the_asker(self):
+        result = self.api.submit(self.op('notify-cuntrol-test', text='Ja, aber erst morgen'))
+        self.assertEqual((result['state'], result['result']), ('done', 'delivered'), result)
+        reply = self.card('notify-cuntrol-test')['replies'][0]
+        self.assertEqual((reply['body'], reply['state']), ('Ja, aber erst morgen', 'delivered'))
+        self.assertIn('cuntrol notify --answer', reply['receipt'])
+        self.assertEqual(notify.answer('cuntrol-test', state=self.root / 'state')['answer'], 'Ja, aber erst morgen')
+        self.assertIsNone(notify.answer('other', state=self.root / 'state'))
+        self.assertEqual(self.app.desktop.send.call_count, 0)
+
+    def test_notify_done_choice_archives(self):
+        result = self.api.submit(self.op('notify-cuntrol-test', text='Erledigt', choice='notify:done'))
+        self.assertEqual(result['state'], 'done', result)
+        self.assertTrue(self.card('notify-cuntrol-test')['archived'])
+
+    def test_gmail_ignore_instructs_the_task_and_archives(self):
+        result = self.api.submit(self.op('gmail:adobe', text='Ignorieren & archivieren', choice='gmail:ignore'))
+        self.assertEqual(result['state'], 'done', result)
+        sent = self.app.desktop.send.call_args[0][1]
+        self.assertIn('Ignorieren: Zu dieser Mail ist keine Antwort', sent)
+        self.assertTrue(self.card('gmail:adobe')['archived'])
+
+    def test_gmail_draft_choice_never_archives(self):
+        self.api.submit(self.op('gmail:adobe', text='Antwort entwerfen', choice='gmail:draft'))
+        self.assertIn('nichts senden', self.app.desktop.send.call_args[0][1])
+        self.assertFalse(self.card('gmail:adobe')['archived'])
+
+    def test_stale_choice_is_rejected_before_anything_is_sent(self):
+        result = self.api.submit(self.op('gmail:adobe', text='x', choice='own:7'))
+        self.assertEqual(result['state'], 'failed', result)
+        self.assertEqual(self.app.desktop.send.call_count, 0)
+
+    def test_ops_without_choice_keep_their_old_fingerprint(self):
+        body = self.op('gmail:adobe', text='Weiter so')
+        first = self.api.submit(body)
+        with self.api.db() as db:
+            stored = db.execute('SELECT fingerprint FROM ops WHERE id=?', (body['op_id'],)).fetchone()[0]
+        self.assertNotIn('choice', json.loads(stored))
+        self.assertEqual(self.api.submit(body)['state'], first['state'])
+
+
+class PaperclipTicketTests(unittest.TestCase):
+    """Owner tickets and approvals: written only as chosen, each verified by a fresh readback."""
+
+    def setUp(self):
+        self.issue = dict(id=ISSUE, companyId=transport.COMPANY, identifier='AUR-7', status='blocked',
+                          assigneeUserId='local-board', statusVersion=2)
+        self.comments = []
+        self.approval = dict(id=APPROVAL, companyId=transport.COMPANY, status='pending', decidedByUserId=None)
+        self.approval_comments = []
+        self.calls = []
+
+    def request(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if method == 'GET' and path == f'/issues/{ISSUE}':
+            return copy.deepcopy(self.issue)
+        if method == 'GET' and path == f'/issues/{ISSUE}/comments':
+            return copy.deepcopy(self.comments)
+        if method == 'POST' and path == f'/issues/{ISSUE}/comments':
+            self.comments.append(dict(id='c1', clientRequestId=body['clientRequestId'], authorUserId='local-board', body=body['body']))
+            return self.comments[-1]
+        if method == 'PATCH' and path == f'/issues/{ISSUE}':
+            self.issue['status'] = body['status']
+            self.comments.append(dict(id='c2', clientRequestId=body['commentClientRequestId'], authorUserId='local-board',
+                                      body=body['comment']))
+            return copy.deepcopy(self.issue)
+        if method == 'GET' and path == f'/approvals/{APPROVAL}':
+            return copy.deepcopy(self.approval)
+        if method == 'GET' and path == f'/approvals/{APPROVAL}/comments':
+            return copy.deepcopy(self.approval_comments)
+        if method == 'POST' and path == f'/approvals/{APPROVAL}/comments':
+            self.approval_comments.append(dict(id='a1', body=body['body']))
+            return self.approval_comments[-1]
+        if method == 'POST' and path in (f'/approvals/{APPROVAL}/approve', f'/approvals/{APPROVAL}/reject'):
+            self.approval.update(status='approved' if path.endswith('approve') else 'rejected', decidedByUserId='local-board',
+                                 decisionNote=body['decisionNote'])
+            return copy.deepcopy(self.approval)
+        self.fail(f'Unexpected {method} {path}')
+
+    def run_transport(self, fn, *args):
+        with patch.object(transport, '_request', side_effect=self.request), \
+                patch.object(transport, 'load_board_credential', return_value=None):
+            return fn(*args)
+
+    def test_owner_ticket_comment_is_now_a_valid_target(self):
+        self.assertEqual(transport.validate_local_card(owner_issue_card()), (ISSUE, None))
+        receipt = self.run_transport(transport.deliver, owner_issue_card(), str(uuid.uuid4()), 'Bitte warten')
+        self.assertEqual(receipt, 'c1')
+        self.assertEqual(self.issue['status'], 'blocked', 'A comment never changes the ticket status')
+
+    def test_owner_ticket_evidence_must_match_the_card(self):
+        card = owner_issue_card()
+        card['evidence'] = card['evidence'].replace(ISSUE, str(uuid.uuid4()))
+        with self.assertRaises(transport.ReplyError):
+            transport.validate_local_card(card)
+
+    def test_close_ticket_patches_status_with_comment_and_reads_back(self):
+        rid = str(uuid.uuid4())
+        receipt = self.run_transport(transport.deliver_issue_status, owner_issue_card(), rid, 'Erledigt.', 'done')
+        self.assertEqual(receipt, 'c2')
+        patch_call = next(c for c in self.calls if c[0] == 'PATCH')
+        self.assertEqual(patch_call[2], {'status': 'done', 'comment': 'Erledigt.', 'commentClientRequestId': rid,
+                                         'expectedStatusVersion': 2})
+        self.assertEqual(self.calls[-1][:2], ('GET', f'/issues/{ISSUE}'))
+        # The same request again: the readback finds it, nothing is written twice.
+        self.assertEqual(self.run_transport(transport.deliver_issue_status, owner_issue_card(), rid, 'Erledigt.', 'done'), 'c2')
+        self.assertEqual(sum(c[0] == 'PATCH' for c in self.calls), 1)
+
+    def test_close_refused_when_ticket_no_longer_with_owner(self):
+        self.issue.update(status='todo', assigneeUserId=None)
+        with self.assertRaises(transport.ReplyError):
+            self.run_transport(transport.deliver_issue_status, owner_issue_card(), str(uuid.uuid4()), 'x', 'done')
+        self.assertFalse(any(c[0] == 'PATCH' for c in self.calls))
+        with self.assertRaises(transport.ReplyError):
+            self.run_transport(transport.deliver_issue_status, owner_issue_card(), str(uuid.uuid4()), 'x', 'in_progress')
+
+    def test_approval_decision_and_comment(self):
+        receipt = self.run_transport(transport.deliver_approval, approval_card(), str(uuid.uuid4()), 'Passt.', 'approve')
+        self.assertEqual(receipt, f'approval:{APPROVAL}:approved')
+        self.assertEqual(self.approval['decisionNote'], 'Passt.')
+        with self.assertRaises(transport.ReplyError):  # decided: no second decision
+            self.run_transport(transport.deliver_approval, approval_card(), str(uuid.uuid4()), 'Doch nicht', 'reject')
+        self.approval.update(status='pending')
+        self.assertEqual(self.run_transport(transport.deliver_approval, approval_card(), str(uuid.uuid4()), 'Frage dazu', None), 'a1')
+
+    def test_approval_card_must_match_its_link(self):
+        card = approval_card()
+        card['source_url'] = transport.ORIGIN + '/AUR/approvals/' + str(uuid.uuid4())
+        with self.assertRaises(transport.ReplyError):
+            transport.validate_approval_card(card)
+
+    def test_patch_is_allowed_only_on_an_issue(self):
+        for method, path in (('PATCH', f'/approvals/{APPROVAL}'), ('PATCH', f'/issues/{ISSUE}/comments'),
+                             ('DELETE', f'/issues/{ISSUE}'), ('POST', f'/approvals/{APPROVAL}/resubmit')):
+            with self.assertRaises(transport.ReplyError):
+                transport._request(method, path, {})
+
+
+if __name__ == '__main__':
+    unittest.main()

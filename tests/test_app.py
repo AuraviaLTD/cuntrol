@@ -122,6 +122,78 @@ class HTTPTests(unittest.TestCase):
         return dict(card=current['id'], revision=current['revision'], id=str(uuid.uuid4()),
                     text='Continue?\nAntwort: Yes', paperclip_response=dict(decision='accept', reason=''))
 
+    def private_card(self, record):
+        self.login()
+        self.app.config['demo'] = False
+        self.app.config['sources'][0]['visibility'] = 'private'
+        self.file.write_text(json.dumps(record))
+        self.app.refresh()
+        return self.app.snapshot()['cards'][0]
+
+    def test_card_choice_answers_a_paperclip_question_in_one_tap(self):
+        interaction, issue = str(uuid.uuid4()), str(uuid.uuid4())
+        record = card()
+        record.pop('thread_id')
+        record.update(id='paperclip-attention-issue_thread_interaction-' + interaction, visibility='private', team_safe=False,
+                      needs_owner=True, source_url='https://paperclip.auravia.ltd/AUR/issues/AUR-1#interaction-' + interaction,
+                      evidence=f'Paperclip issue={issue}; interaction/decision={interaction}; sourceKind=issue_thread_interaction',
+                      paperclip_questions=[dict(prompt='Status?', help_text='', required=True, selection_mode='single',
+                                                allow_other=False, options=[dict(label='Erledigt', free_text=False),
+                                                                            dict(label='Später', free_text=False)])])
+        current = self.private_card(record)
+        self.assertEqual(['Erledigt', 'Später'], [c['label'] for c in current['answer_offer']['choices']])
+        choice = current['answer_offer']['choices'][1]['id']
+        with patch('cuntrol.server.deliver_paperclip_reply', return_value='native receipt') as deliver:
+            status, result, _ = self.request('/api/reply', {'card': current['id'], 'revision': current['revision'],
+                                                            'id': str(uuid.uuid4()), 'text': 'Später', 'choice': choice})
+        self.assertEqual((200, 'delivered'), (status, result['state']), result)
+        self.assertEqual('Status?\nAntwort: Später', deliver.call_args.args[2])
+        self.assertEqual({'answers': [{'selections': [{'option': 1, 'text': ''}], 'other': ''}]},
+                         deliver.call_args.kwargs['response'])
+
+    def test_owner_ticket_close_keeps_its_choice_for_a_retry(self):
+        from cuntrol.paperclip_reply import ReplyError
+        issue = str(uuid.uuid4())
+        record = card()
+        record.pop('thread_id')
+        record.update(id='paperclip-attention-owner_issue-' + issue, visibility='private', team_safe=False, needs_owner=True,
+                      source_url='https://paperclip.auravia.ltd/AUR/issues/AUR-9',
+                      evidence=f'Paperclip issue={issue}; status=blocked; assigneeUserId=local-board; owner_issue')
+        current = self.private_card(record)
+        request = {'card': current['id'], 'revision': current['revision'], 'id': str(uuid.uuid4()),
+                   'text': 'Erledigt – Ticket schließen', 'choice': 'issue:done'}
+        with patch('cuntrol.server.deliver_issue_status', side_effect=[ReplyError('HTTP 422'), 'c1']) as deliver, \
+                patch('cuntrol.server.deliver_paperclip_reply', return_value='c2') as comment:
+            status, result, _ = self.request('/api/reply', request)
+            self.assertEqual((409, 'blocked'), (status, result['state']))
+            saved = self.app.store.snapshot()[0]['replies'][0]
+            self.assertEqual({'choice': 'issue:done'}, saved['paperclip_response'])
+            # "Erneut zustellen" sends the stored request back instead of the choice.
+            retry = dict(request, paperclip_response=saved['paperclip_response'])
+            retry.pop('choice')
+            status, result, _ = self.request('/api/reply', retry)
+            self.assertEqual((200, 'delivered'), (status, result['state']), result)
+            self.assertEqual('done', deliver.call_args.args[3])
+            comment.assert_not_called()
+            # Free text on the same ticket is a comment, never a status change.
+            status, result, _ = self.request('/api/reply', {'card': current['id'], 'revision': current['revision'],
+                                                            'id': str(uuid.uuid4()), 'text': 'Bitte warten'})
+        self.assertEqual(200, status, result)
+        comment.assert_called_once()
+        self.assertEqual(2, deliver.call_count)
+
+    def test_notify_card_answer_through_the_cockpit(self):
+        record = card()
+        record.pop('thread_id')
+        record.update(id='notify-web-test', visibility='private', team_safe=False, needs_owner=True)
+        self.app.config['sources'][0]['replies'] = False
+        current = self.private_card(record)
+        self.assertEqual('notify', current['answer_offer']['route'])
+        status, result, _ = self.request('/api/reply', {'card': current['id'], 'revision': current['revision'],
+                                                        'id': str(uuid.uuid4()), 'text': 'Nein', 'choice': 'notify:no'})
+        self.assertEqual((200, 'delivered'), (status, result['state']), result)
+        self.assertEqual('Nein.', self.app.store.snapshot()[0]['replies'][0]['body'])
+
     def test_native_reply_intent_survives_confirmed_blocked_retry(self):
         from cuntrol.paperclip_reply import ReplyError
         request = self.native_reply_request()

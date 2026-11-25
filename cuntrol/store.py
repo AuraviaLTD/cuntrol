@@ -294,6 +294,11 @@ class Store:
                 db.execute('INSERT INTO reply_requests VALUES(?,?)', (reply_id, encoded))
             return None, True
 
+    def reply_state(self, reply_id):
+        with self.db() as db:
+            row = db.execute('SELECT state FROM replies WHERE id=?', (reply_id,)).fetchone()
+        return row['state'] if row else None
+
     def finish_reply(self, reply_id, state, receipt):
         with self.db() as db:
             db.execute('UPDATE replies SET state=?,receipt=? WHERE id=?', (state, receipt, reply_id))

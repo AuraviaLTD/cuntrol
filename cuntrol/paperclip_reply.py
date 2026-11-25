@@ -24,6 +24,14 @@ ORIGIN = "https://paperclip.auravia.ltd"
 ISSUE_RE = re.compile(r"^paperclip-issue-([0-9a-f-]{36})$")
 ATTENTION_RE = re.compile(r"^paperclip-attention-issue_thread_interaction-([0-9a-f-]{36})$")
 EVIDENCE_RE = re.compile(r"^Paperclip issue=([0-9a-f-]{36}); interaction/decision=([0-9a-f-]{36}); sourceKind=issue_thread_interaction$")
+# A ticket blocked or in review at the board: the projection names the issue in the card id.
+OWNER_ISSUE_RE = re.compile(r"^paperclip-attention-owner_issue-([0-9a-f-]{36})$")
+OWNER_EVIDENCE_RE = re.compile(r"^Paperclip issue=([0-9a-f-]{36}); status=[a-z_]+; assigneeUserId=[^;]+; owner_issue$")
+APPROVAL_RE = re.compile(r"^paperclip-attention-approval-([0-9a-f-]{36})$")
+APPROVAL_EVIDENCE_RE = re.compile(r"^Paperclip issue=([0-9a-f-]{36}|none); interaction/decision=([0-9a-f-]{36}); sourceKind=approval$")
+# Statuses a card may close an owner ticket to, and the ones it may close from.
+CLOSE_STATUSES = ("done", "cancelled")
+OWNER_OPEN_STATUSES = ("blocked", "in_review")
 
 
 class ReplyError(Exception):
@@ -45,10 +53,14 @@ def _uuid(value):
 
 
 def _request(method, path, body=None):
-    reads = path in ("/health", "/cli-auth/me") or re.fullmatch(r"/issues/[0-9a-f-]{36}(?:/interactions|/comments)?", path)
+    reads = (path in ("/health", "/cli-auth/me") or re.fullmatch(r"/issues/[0-9a-f-]{36}(?:/interactions|/comments)?", path)
+             or re.fullmatch(r"/approvals/[0-9a-f-]{36}(?:/comments)?", path))
     response = re.fullmatch(r"/issues/[0-9a-f-]{36}/interactions/[0-9a-f-]{36}/(?:accept|reject|respond)", path)
+    approval = re.fullmatch(r"/approvals/[0-9a-f-]{36}/(?:approve|reject|comments)", path)
     if not ((method == "GET" and reads) or
-            (method == "POST" and (response or re.fullmatch(r"/issues/[0-9a-f-]{36}/comments", path)))):
+            (method == "POST" and (response or approval or re.fullmatch(r"/issues/[0-9a-f-]{36}/comments", path))) or
+            # Only a status change with its comment (deliver_issue_status checks the body).
+            (method == "PATCH" and re.fullmatch(r"/issues/[0-9a-f-]{36}", path))):
         raise ReplyError("Ungültiger Paperclip-Pfad.")
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
@@ -75,8 +87,14 @@ def _target(card):
     card_id = card.get("id") or ""
     issue_match = ISSUE_RE.fullmatch(card_id)
     attention_match = ATTENTION_RE.fullmatch(card_id)
+    owner_match = OWNER_ISSUE_RE.fullmatch(card_id)
     if issue_match:
         issue_id, interaction_id = _uuid(issue_match.group(1)), None
+    elif owner_match:
+        evidence = OWNER_EVIDENCE_RE.search(card.get("evidence") or "")
+        if not evidence or _uuid(evidence.group(1)) != _uuid(owner_match.group(1)):
+            raise ReplyError("Das Ticket hat keinen verifizierten Aufgabenbezug.")
+        issue_id, interaction_id = _uuid(owner_match.group(1)), None
     elif attention_match:
         interaction_id = _uuid(attention_match.group(1))
         evidence = EVIDENCE_RE.search(card.get("evidence") or "")
@@ -172,9 +190,8 @@ def _deliver(card, request_id, text, response, board_user_id):
     return receipt
 
 
-def deliver(card, request_id, text, response=None):
-    """Use one verified board identity; never replay an ambiguous native write."""
-    validate_local_card(card)
+def _board(work):
+    """Run `work(board_user_id)` under one verified board identity."""
     try:
         credential = load_board_credential()
     except (OSError, ValueError):
@@ -194,6 +211,127 @@ def deliver(card, request_id, text, response=None):
                     or COMPANY not in identity["companyIds"]):
                 raise ReplyError("Paperclip-Anmeldung passt nicht zum vorgesehenen Nutzer und Projekt.")
             board_user_id = identity["userId"]
-        return _deliver(card, request_id, text, response, board_user_id)
+        return work(board_user_id)
     finally:
         _CREDENTIAL.reset(context)
+
+
+def deliver(card, request_id, text, response=None):
+    """Use one verified board identity; never replay an ambiguous native write."""
+    validate_local_card(card)
+    return _board(lambda board_user_id: _deliver(card, request_id, text, response, board_user_id))
+
+
+def _owner_issue(card):
+    """The owner ticket behind an owner_issue card, read back fresh."""
+    if not OWNER_ISSUE_RE.fullmatch(card.get("id") or ""):
+        raise ReplyError("Keine Paperclip-Ticketkarte.")
+    issue_id, _ = validate_local_card(card)
+    issue = _request("GET", f"/issues/{issue_id}")
+    if issue.get("id") != issue_id or issue.get("companyId") != COMPANY:
+        raise ReplyError("Paperclip-Aufgabe gehört nicht zur privaten Firma.")
+    identifier = issue.get("identifier")
+    if (not isinstance(identifier, str) or not re.fullmatch(r"AUR-\d+", identifier)
+            or card.get("source_url") != f"{ORIGIN}/AUR/issues/{identifier}"):
+        raise ReplyError("Die Kartenquelle stimmt nicht mit Paperclip überein.")
+    return issue_id, issue
+
+
+def _issue_status(card, request_id, text, status, board_user_id):
+    request_id = _uuid(request_id)
+    if status not in CLOSE_STATUSES:
+        raise ReplyError("Dieser Ticketstatus ist über Cuntrol nicht vorgesehen.")
+    if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+        raise ReplyError("Die Antwort muss 1 bis 8000 Zeichen enthalten.")
+    issue_id, issue = _owner_issue(card)
+    existing = _receipt(issue_id, request_id, board_user_id)
+    if existing and issue.get("status") == status:
+        return existing
+    if issue.get("status") not in OWNER_OPEN_STATUSES or issue.get("assigneeUserId") != board_user_id:
+        raise ReplyError("Das Ticket liegt nicht mehr bei dir. Bitte den aktuellen Stand in Paperclip prüfen.")
+    payload = {"status": status, "comment": text.strip(), "commentClientRequestId": request_id}
+    if isinstance(issue.get("statusVersion"), int):
+        payload["expectedStatusVersion"] = issue["statusVersion"]
+    try:
+        _request("PATCH", f"/issues/{issue_id}", payload)
+    except ReplyError as exc:
+        if not exc.ambiguous:
+            raise
+    # Read back both: the comment with our request id and the new status.
+    try:
+        receipt = _receipt(issue_id, request_id, board_user_id)
+        current = _request("GET", f"/issues/{issue_id}")
+    except ReplyError as exc:
+        raise ReplyError(str(exc), True) from None
+    if receipt and current.get("status") == status:
+        return receipt
+    raise ReplyError("Paperclip hat die Statusänderung noch nicht eindeutig bestätigt; aktuellen Stand prüfen.", True)
+
+
+def deliver_issue_status(card, request_id, text, status):
+    """Close an owner ticket (done or cancelled) with the owner's comment, verified by readback."""
+    return _board(lambda board_user_id: _issue_status(card, request_id, text, status, board_user_id))
+
+
+def validate_approval_card(card):
+    if card.get("visibility") != "private":
+        raise ReplyError("Nur private Paperclip-Karten dürfen antworten.")
+    match = APPROVAL_RE.fullmatch(card.get("id") or "")
+    evidence = APPROVAL_EVIDENCE_RE.search(card.get("evidence") or "")
+    if not match or not evidence or _uuid(evidence.group(2)) != _uuid(match.group(1)):
+        raise ReplyError("Die Freigabe hat keinen verifizierten Bezug.")
+    approval_id = _uuid(match.group(1))
+    if card.get("source_url") != f"{ORIGIN}/AUR/approvals/{approval_id}":
+        raise ReplyError("Die Freigabe hat keinen passenden Paperclip-Link.")
+    return approval_id
+
+
+def _approval(card, request_id, text, decision, board_user_id):
+    _uuid(request_id)
+    if decision not in ("approve", "reject", None):
+        raise ReplyError("Diese Entscheidung ist über Cuntrol nicht vorgesehen.")
+    if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+        raise ReplyError("Die Antwort muss 1 bis 8000 Zeichen enthalten.")
+    approval_id = validate_approval_card(card)
+    approval = _request("GET", f"/approvals/{approval_id}")
+    if approval.get("id") != approval_id or approval.get("companyId") != COMPANY:
+        raise ReplyError("Die Freigabe gehört nicht zur privaten Firma.")
+    target = {"approve": "approved", "reject": "rejected"}.get(decision)
+    if approval.get("status") != "pending":
+        if target and approval.get("status") == target and approval.get("decidedByUserId") == board_user_id:
+            return f"approval:{approval_id}:{target}"
+        raise ReplyError("Diese Freigabe ist nicht mehr offen. Bitte den aktuellen Stand in Paperclip prüfen.")
+    if decision is None:
+        before = _request("GET", f"/approvals/{approval_id}/comments")
+        known = {c.get("id") for c in before} if isinstance(before, list) else set()
+        try:
+            created = _request("POST", f"/approvals/{approval_id}/comments", {"body": text.strip()})
+            if isinstance(created, dict) and created.get("id"):
+                return created["id"]
+        except ReplyError as exc:
+            if not exc.ambiguous:
+                raise
+        # No client request id on approval comments: find exactly our new comment.
+        after = _request("GET", f"/approvals/{approval_id}/comments")
+        mine = [c for c in after if isinstance(c, dict) and c.get("id") not in known
+                and c.get("body") == text.strip()] if isinstance(after, list) else []
+        if len(mine) == 1:
+            return mine[0]["id"]
+        raise ReplyError("Paperclip hat den Kommentar nicht eindeutig bestätigt; aktuellen Stand prüfen.", True)
+    try:
+        _request("POST", f"/approvals/{approval_id}/{decision}", {"decisionNote": text.strip()})
+    except ReplyError as exc:
+        if not exc.ambiguous:
+            raise
+    try:
+        current = _request("GET", f"/approvals/{approval_id}")
+    except ReplyError as exc:
+        raise ReplyError(str(exc), True) from None
+    if current.get("status") == target:
+        return f"approval:{approval_id}:{target}"
+    raise ReplyError("Paperclip hat die Entscheidung noch nicht eindeutig bestätigt; aktuellen Stand prüfen.", True)
+
+
+def deliver_approval(card, request_id, text, decision=None):
+    """Approve or reject a Paperclip approval (decision), or comment on it (None). Verified by readback."""
+    return _board(lambda board_user_id: _approval(card, request_id, text, decision, board_user_id))
