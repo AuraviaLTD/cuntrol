@@ -73,7 +73,7 @@ class Attention(
         currentReply(c)?.state in setOf("sending", "queued", "unknown", "delivered") || (demo && currentReply(c)?.state == "demo")
 
     fun isDueCritical(c: CockpitCard): Boolean {
-        if (!isOpen(c) || c.urgency != "critical") return false
+        if (!isOpen(c) || c.urgency != "critical" || c.priority != Priority.URGENT) return false
         val dueAt = c.dueAt
         if (dueAt == null) {
             val on = c.dueOn ?: return false
@@ -82,12 +82,18 @@ class Attention(
         return runCatching { !Instant.parse(dueAt).atZone(zone).toLocalDate().isAfter(today) }.getOrDefault(false)
     }
 
+    /** 3 today critical, 2 critical, 1 urgent, 0 normal, -1 low ("Egal", also when set by hand). */
     fun urgencyRank(c: CockpitCard): Int = when {
+        !isOpen(c) -> 0
+        c.priority == Priority.LOW -> -1
+        c.priority != Priority.URGENT -> 0
         isDueCritical(c) -> 3
-        isOpen(c) && c.urgency == "critical" -> 2
-        isOpen(c) && c.urgency == "urgent" -> 1
-        else -> 0
+        c.urgency == "critical" -> 2
+        else -> 1
     }
+
+    /** Priority "Egal": folded away at the bottom of "Für mich", not counted, never rung. */
+    fun isLow(c: CockpitCard): Boolean = c.priority == Priority.LOW
 
     /** Choices the card offers on its face (web: cardChoices). */
     fun cardChoices(c: CockpitCard): List<String> {

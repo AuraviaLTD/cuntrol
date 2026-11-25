@@ -34,6 +34,12 @@ class CockpitCard(val json: JSONObject) {
     val needsOwner: Boolean = json.bool("needs_owner") == true
     val choices: List<String> = json.arr("choices").strings()
     val urgency: String = json.str("urgency") ?: "normal"
+    /** urgent, normal or low (cuntrol/priority.py): the owner's hand-set value, else the source's. */
+    val prioritySource: String = json.str("priority_source")?.takeIf { it in Priority.LEVELS } ?: Priority.fromUrgency(urgency)
+    val priority: String = json.str("priority")?.takeIf { it in Priority.LEVELS } ?: prioritySource
+    /** True when the owner set the priority by hand. */
+    val priorityManual: Boolean = json.str("priority_manual") in Priority.LEVELS
+    val source: String = json.text("source")
     val dueAt: String? = json.str("due_at")
     val dueOn: String? = json.str("due_on")
     val verifiedAt: String = json.text("verified_at")

@@ -64,6 +64,7 @@ fun questionsOf(data: SyncData, outbox: List<Op>, attention: Attention = Attenti
     }
     val answeredCards = answeredHere.filter { it.kind == OpKind.REPLY }.map { it.cardId }.toSet()
     for (c in attention.attentionCards(data.cards.filter { !it.archived }, answeredCards)) {
+        if (attention.isLow(c)) continue // priority "Egal": shown in the app, never rung
         // A reworded question (new title, next step or choices) is a new question; a new outcome text is not.
         val key = "c:" + sha(c.id + "\u0000" + c.title + "\u0000" + c.next + "\u0000" + c.choices.joinToString("\u0001"))
         out += Question(

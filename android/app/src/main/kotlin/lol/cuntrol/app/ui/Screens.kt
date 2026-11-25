@@ -54,6 +54,8 @@ import lol.cuntrol.core.CockpitCard
 import lol.cuntrol.core.InboxCard
 import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpState
+import lol.cuntrol.core.Priority
+import lol.cuntrol.core.Search
 import lol.cuntrol.core.SyncData
 
 enum class Tab(val label: String) { ForMe("Für mich"), Inbox("Posteingang"), Chats("Chats"), All("Alle"), Outbox("Ausgang") }
@@ -145,9 +147,11 @@ fun MainScreen(
     onCockpit: (String) -> Unit, onInbox: (String) -> Unit, onChat: (String) -> Unit, snackbar: SnackbarHostState, toast: (String) -> Unit,
 ) {
     val p = palette
-    val a = remember(data) { Attention(data.cards, data.demo) }
+    // A priority queued on this phone moves the card at once, also offline.
+    val cards = remember(data, ops) { Priority.withPending(data.cards, ops) }
+    val a = remember(cards) { Attention(cards, data.demo) }
     val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
-    val forMe = remember(data, ops) { a.attentionCards(data.cards.filter { !it.archived }, local) }
+    val forMe = remember(cards, ops) { a.attentionCards(cards.filter { !it.archived }, local) }
     val openInbox = data.inboxCards.count { it.isOpen && !it.isChat && !it.isSmsWait && !answeredHere(it, ops) }
     val outboxCount = ops.count { it.state.active || it.state == OpState.CONFLICT || it.state == OpState.UNCLEAR || it.state == OpState.FAILED }
     val online = status.online == true
@@ -158,7 +162,7 @@ fun MainScreen(
         bottomBar = {
             NavigationBar(containerColor = p.nav) {
                 Tab.entries.forEach { t ->
-                    val count = when (t) { Tab.ForMe -> forMe.size; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All, Tab.Chats -> 0 }
+                    val count = when (t) { Tab.ForMe -> forMe.count { !a.isLow(it) }; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All, Tab.Chats -> 0 }
                     NavigationBarItem(selected = tab == t, onClick = { onTab(t) },
                         icon = { Text(if (count > 0) count.toString() else "·", fontWeight = FontWeight.Bold, color = if (tab == t) p.accent else p.muted) },
                         label = { Text(t.label) },
@@ -172,7 +176,7 @@ fun MainScreen(
                 Tab.ForMe -> ForMeTab(forMe, a, ops, online, toast, onCockpit, data.fetchedAt == 0L)
                 Tab.Inbox -> InboxTab(data, ops, online, focus, toast)
                 Tab.Chats -> ChatsTab(data, ops, onChat)
-                Tab.All -> AllTab(data, a, ops, online, toast, onCockpit)
+                Tab.All -> AllTab(cards, a, ops, online, toast, onCockpit)
                 Tab.Outbox -> OutboxTab(ops, data, onCockpit, onInbox, toast)
             }
         }
@@ -181,13 +185,52 @@ fun MainScreen(
 
 // ---------------------------------------------------------------- tabs
 
+/** Search over every card list; every word must appear (core/Search.kt). */
+@Composable
+fun SearchField(query: String, onQuery: (String) -> Unit, placeholder: String = "Suchen") {
+    OutlinedTextField(query, onQuery, Modifier.fillMaxWidth(), placeholder = { Text(placeholder) }, singleLine = true,
+        trailingIcon = if (query.isEmpty()) null else ({ TextButton(onClick = { onQuery("") }) { Text("×", color = palette.muted) } }))
+}
+
+/** Alle / Dringend / Normal / Egal. */
+@Composable
+fun PriorityFilter(selected: String, onSelect: (String) -> Unit) {
+    val p = palette
+    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        (listOf("all" to "Alle") + Priority.LEVELS.map { it to Priority.LABELS.getValue(it) }).forEach { (k, label) ->
+            Text(label, color = if (selected == k) p.surface else p.ink, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (selected == k) p.accent else p.nav)
+                    .clickable { onSelect(if (selected == k) "all" else k) }.padding(horizontal = 11.dp, vertical = 7.dp))
+        }
+    }
+}
+
 @Composable
 fun ForMeTab(cards: List<CockpitCard>, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
              onOpen: (String) -> Unit, loading: Boolean) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var prio by rememberSaveable { mutableStateOf("all") }
+    var lowOpen by rememberSaveable { mutableStateOf(false) }
+    val shown = Search.cockpit(cards, query, prio)
+    // Priority "Egal" folds away below, unless that is the filter.
+    val main = if (prio == Priority.LOW) shown else shown.filter { !a.isLow(it) }
+    val low = if (prio == Priority.LOW) emptyList() else shown.filter { a.isLow(it) }
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        if (cards.isNotEmpty()) item(key = "filters") {
+            SearchField(query, { query = it }, "Für mich durchsuchen")
+            PriorityFilter(prio) { prio = it }
+        }
         if (cards.isEmpty()) item { if (loading) Empty("Noch keine Daten.", "Die erste Synchronisation läuft.") else Empty("Gerade keine Aufgaben für dich.", "Projektmeldungen findest du unter „Alle“.") }
-        else item { SectionLabel("Hier braucht es einen nächsten Schritt", cards.size) }
-        items(cards, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id) } }
+        else if (shown.isEmpty()) item { Empty("Keine passenden Meldungen.", "Passe Suche oder Priorität an.") }
+        else if (main.isNotEmpty()) item { SectionLabel("Hier braucht es einen nächsten Schritt", main.size) }
+        items(main, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id) } }
+        if (low.isNotEmpty()) item(key = "low-fold") {
+            Column(Modifier.fillMaxWidth().clickable { lowOpen = !lowOpen }) {
+                SectionLabel((if (lowOpen) "▾ " else "▸ ") + "Egal", low.size)
+                Muted("Niedrige Priorität · nicht gezählt, kein Push")
+            }
+        }
+        if (lowOpen) items(low, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id) } }
     }
 }
 
@@ -195,12 +238,13 @@ fun ForMeTab(cards: List<CockpitCard>, a: Attention, ops: List<Op>, online: Bool
 fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toast: (String) -> Unit) {
     val p = palette
     var view by rememberSaveable { mutableStateOf("open") }
+    var query by rememberSaveable { mutableStateOf("") }
     fun open(c: InboxCard) = if (c.isSmsWait) c.status != "Done" else c.isOpen && !answeredHere(c, ops)
     fun inView(c: InboxCard) = (c.kind != "Project" || c.isSmsWait) && when (view) {
         "hidden" -> c.dismissed
         "done" -> !c.dismissed && !open(c)
         else -> !c.dismissed && open(c)
-    }
+    } && Search.matches(Search.inboxText(c), query)
     val byAge = compareBy<InboxCard> { parseTime(it.askedAt) ?: 0 }
     val alarms = data.inboxCards.filter { it.isAlarm && inView(it) }.sortedWith(byAge)
     val support = data.inboxCards.filter { it.isSupport && inView(it) }.sortedWith(byAge)
@@ -210,11 +254,21 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
     val parents = data.inboxCards.filter { it.isChat }.associateBy { it.chat }
     val chats = claude.groupBy { it.chat }.entries.sortedByDescending { e -> e.value.maxOf { parseTime(it.askedAt) ?: 0 } }
     val state = rememberLazyListState()
+    // A tapped notification picks the card's view and clears the search, so nothing hides the card;
+    // the scroll below then runs on the lists of that view.
+    var scrollTo by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(focus) {
-        // Scroll the notification's card into view: count rows the same way they are laid out below.
         if (focus == null) return@LaunchedEffect
         val target = data.inboxCard(focus) ?: return@LaunchedEffect
+        query = ""
         view = if (target.dismissed) "hidden" else if (open(target)) "open" else "done"
+        scrollTo = focus
+    }
+    LaunchedEffect(scrollTo, view, query) {
+        // Scroll the notification's card into view: count rows the same way they are laid out below.
+        val target = scrollTo?.let { data.inboxCard(it) } ?: return@LaunchedEffect
+        if (query.isNotEmpty()) return@LaunchedEffect
+        scrollTo = null
         // Rows: header item, then the sections in the order below.
         val order = listOf(alarms, support, todos, sms).flatMap { list -> if (list.isEmpty()) emptyList() else listOf<InboxCard?>(null) + list } +
             (if (chats.isEmpty()) emptyList() else listOf<InboxCard?>(null) + chats.map { it.value.first() })
@@ -229,6 +283,7 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
                         .background(if (view == k) p.inboxAccent else p.nav).clickable { view = k }.padding(horizontal = 12.dp, vertical = 8.dp))
                 }
             }
+            Box(Modifier.padding(top = 6.dp)) { SearchField(query, { query = it }, "Posteingang durchsuchen") }
             if (data.feederErrors.isNotEmpty()) Text("Achtung: " + data.feederErrors.joinToString(" · "), color = p.warn,
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
         }
@@ -243,23 +298,23 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
         if (chats.isNotEmpty()) item { SectionLabel("Claude-Chats", claude.size) }
         items(chats, key = { "c:" + it.key }) { (chat, list) -> ChatGroup(parents[chat], list, ops, online, focus, toast) }
         if (alarms.isEmpty() && support.isEmpty() && todos.isEmpty() && sms.isEmpty() && chats.isEmpty())
-            item { Empty(if (view == "open") "Nichts offen. 🎉" else "Hier ist nichts.") }
+            item { Empty(if (query.isNotBlank()) "Keine Treffer für „${query.trim()}“." else if (view == "open") "Nichts offen. 🎉" else "Hier ist nichts.") }
     }
 }
 
 @Composable
-fun AllTab(data: SyncData, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onOpen: (String) -> Unit) {
+fun AllTab(all: List<CockpitCard>, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onOpen: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    var prio by rememberSaveable { mutableStateOf("all") }
     var archived by rememberSaveable { mutableStateOf(false) }
-    val q = query.trim().lowercase()
-    val cards = data.cards.filter { it.archived == archived }
-        .filter { q.isEmpty() || listOf(it.title, it.project, it.outcome, it.next, it.waitingOn).joinToString(" ").lowercase().contains(q) }
+    val cards = Search.cockpit(all.filter { it.archived == archived }, query, prio)
         .sortedWith(compareByDescending<CockpitCard> { a.urgencyRank(it) }.thenByDescending { it.unread }.thenByDescending { it.verifiedAt })
     val lanes = Attention.STATUS_LABELS.keys.map { s -> s to cards.filter { it.status == s } } +
         listOf("?" to cards.filter { it.status !in Attention.STATUS_LABELS })
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
         item {
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Suchen") }, singleLine = true)
+            SearchField(query, { query = it })
+            PriorityFilter(prio) { prio = it }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Muted("${cards.size} Meldungen", Modifier.weight(1f))
                 QuietButton(if (archived) "Aktive zeigen" else "Archiv zeigen") { archived = !archived }

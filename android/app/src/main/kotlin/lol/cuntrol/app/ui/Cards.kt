@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,12 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +38,7 @@ import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpKind
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.OutboxRejected
+import lol.cuntrol.core.Priority
 
 /** Run an outbox action and turn a refusal into a message instead of a crash. */
 fun queue(toast: (String) -> Unit, online: Boolean, done: String, block: () -> Op?) {
@@ -45,12 +50,43 @@ fun queue(toast: (String) -> Unit, online: Boolean, done: String, block: () -> O
     }
 }
 
+/** The priority badge: Dringend (or Kritisch, Heute kritisch), Egal, none for Normal. ✋ = set by hand. */
 fun urgencyLabel(a: Attention, c: CockpitCard): String? = when {
     !a.isOpen(c) -> null
+    c.priority == Priority.LOW -> "Egal"
+    c.priority != Priority.URGENT -> null
     a.isDueCritical(c) -> "Heute kritisch"
     c.urgency == "critical" -> "Kritisch"
-    c.urgency == "urgent" -> "Dringend"
-    else -> null
+    else -> "Dringend"
+}?.let { if (c.priorityManual) "$it ✋" else it }
+
+fun urgencyTone(c: CockpitCard): String = if (c.priority == Priority.LOW) "plain" else "warn"
+
+/** Change the card's priority for every client; queued like every other action. */
+@Composable
+fun PriorityMenu(c: CockpitCard, online: Boolean, toast: (String) -> Unit, label: String = "Prio ▾") {
+    if (c.status == "Done" || c.archived) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        // Small, so it fits into the card's top row next to the status badge.
+        Text(label, color = palette.muted, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { open = true }.padding(horizontal = 8.dp, vertical = 6.dp))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Priority.LEVELS.forEach { level ->
+                val name = Priority.LABELS.getValue(level)
+                DropdownMenuItem(
+                    text = { Text((if (level == c.priority) "✓ " else "   ") + name + if (level == c.prioritySource) " (Quelle)" else "",
+                        fontWeight = if (level == c.priority) FontWeight.SemiBold else FontWeight.Normal) },
+                    onClick = {
+                        open = false
+                        queue(toast, online, "Priorität: $name" + if (level == Priority.LOW) " · liegt jetzt eingeklappt unten." else ".") {
+                            Repo.priority(c, level)
+                        }
+                    },
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -77,9 +113,10 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(c.project + if (c.visibility == "private") " · PRIVAT" else "", color = p.muted, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f), maxLines = 1)
+            PriorityMenu(c, online, toast)
             Badge(if (waitingHere) "Im Ausgang" else a.badge(c), if (waitingHere) "inbox" else if (needs) "warn" else if (c.unread) "new" else "plain")
         }
-        urgencyLabel(a, c)?.let { Spacer(Modifier.padding(top = 4.dp)); Badge(it, "warn") }
+        urgencyLabel(a, c)?.let { Spacer(Modifier.padding(top = 4.dp)); Badge(it, urgencyTone(c)) }
         Text(c.title, style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 6.dp))
         DeadlineLine(a, c)
         if (c.outcome.isNotBlank()) Text(c.outcome, color = p.ink, maxLines = 4, modifier = Modifier.padding(top = 6.dp))

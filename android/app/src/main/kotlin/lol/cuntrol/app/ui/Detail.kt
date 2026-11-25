@@ -35,6 +35,7 @@ import lol.cuntrol.core.InboxCard
 import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpKind
 import lol.cuntrol.core.OpState
+import lol.cuntrol.core.Priority
 import lol.cuntrol.core.SyncData
 import lol.cuntrol.core.arr
 import lol.cuntrol.core.objects
@@ -69,13 +70,14 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         Back(onBack, c?.project ?: "")
         if (c == null) { Empty("Diese Karte gibt es nicht mehr.", "Sie wurde im Cockpit entfernt."); return@Column }
         val a = Attention(data.cards, data.demo)
+        val shown = Priority.withPending(listOf(c), ops).first() // a queued priority shows at once
         val mine = ops.filter { it.cardId == c.id }
         val waitingHere = mine.any { it.kind == OpKind.REPLY && (it.state.active || it.state == OpState.UNCLEAR) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(c.project + if (c.visibility == "private") " · PRIVAT" else "", color = p.muted, modifier = Modifier.weight(1f))
             Badge(a.badge(c), if (a.needsMe(c)) "warn" else if (c.unread) "new" else "plain")
         }
-        urgencyLabel(a, c)?.let { Badge(it, "warn") }
+        urgencyLabel(a, shown)?.let { Badge(it, urgencyTone(shown)) }
         Text(c.title, style = MaterialTheme.typography.titleLarge, color = p.ink, modifier = Modifier.padding(top = 6.dp))
         DeadlineLine(a, c)
         c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet; Antworten warten auf aktuelle Daten.", color = p.warn,
@@ -150,6 +152,20 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
             c.changes.forEach { ch ->
                 Column(Modifier.padding(vertical = 4.dp)) { Muted(agoSeconds(ch.at)); Text(ch.summary, color = p.ink, style = MaterialTheme.typography.bodySmall) }
             }
+        }
+        if (a.isOpen(c) && !c.archived) {
+            Text("Priorität", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 18.dp))
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                Priority.LEVELS.forEach { level ->
+                    val name = Priority.LABELS.getValue(level)
+                    Text(name + if (level == shown.prioritySource) " (Quelle)" else "", color = if (shown.priority == level) p.surface else p.ink,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (shown.priority == level) p.accent else p.nav)
+                            .clickable { queue(toast, online, "Priorität: $name.") { Repo.priority(c, level) } }
+                            .padding(horizontal = 12.dp, vertical = 8.dp))
+                }
+            }
+            Muted(if (shown.priorityManual) "Von Hand gesetzt. Die Stufe der Quelle hebt das wieder auf." else "Wie die Quelle. Egal: eingeklappt unten in „Für mich“, kein Push.",
+                Modifier.padding(top = 4.dp))
         }
         Row(Modifier.padding(top = 14.dp, bottom = 24.dp)) {
             if (c.unread) Outline("Gesehen") { queue(toast, online, "Als gesehen markiert.") { Repo.seen(c) } }

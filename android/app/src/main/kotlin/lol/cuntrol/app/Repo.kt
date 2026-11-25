@@ -174,6 +174,7 @@ object Repo {
     fun reply(card: CockpitCard, text: String) = queued { outbox.reply(card, text) }
     fun archive(card: CockpitCard, archived: Boolean) = queued { outbox.archive(card, archived) }
     fun seen(card: CockpitCard) = queued { outbox.seen(card) }
+    fun priority(card: CockpitCard, level: String) = queued { outbox.priority(card, level) }
     fun answer(card: InboxCard, option: Int?, text: String?) = queued { outbox.inboxAnswer(card, option, text) }
     fun openOnHost(card: InboxCard) = queued { outbox.inboxOpen(card) }
     fun dismiss(card: InboxCard, undo: Boolean) = queued { outbox.inboxDismiss(card, undo) }

@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 enum class OpKind(val wire: String) {
-    REPLY("reply"), ARCHIVE("archive"), SEEN("seen"),
+    REPLY("reply"), ARCHIVE("archive"), SEEN("seen"), PRIORITY("priority"),
     INBOX_ANSWER("inbox_answer"), INBOX_OPEN("inbox_open"), INBOX_DISMISS("inbox_dismiss");
 
     val isAnswer: Boolean get() = this == REPLY || this == INBOX_ANSWER
@@ -202,6 +202,20 @@ class Outbox(
         if (forCard(card.id).any { it.kind == OpKind.SEEN && it.expected == card.revision && it.state.active }) return null
         return add(Op(newId(), OpKind.SEEN, card.id, card.revision, flag = true, label = "Gesehen",
             cardTitle = card.title, createdAt = clock()))
+    }
+
+    /**
+     * Set the card's priority (urgent, normal, low) for every client. The level travels in
+     * `text`, which the op ledger's fingerprint covers. The source's own level removes the
+     * hand-set value on the server. Null when the same change already waits in the outbox.
+     */
+    fun priority(card: CockpitCard, level: String): Op? {
+        if (level !in Priority.LEVELS) throw OutboxRejected("Diese Priorität gibt es nicht.")
+        val waiting = forCard(card.id).filter { it.kind == OpKind.PRIORITY && it.state.active }
+        if (waiting.maxByOrNull { it.createdAt }?.text == level) return null
+        if (waiting.isEmpty() && card.priority == level) return null
+        return add(Op(newId(), OpKind.PRIORITY, card.id, card.revision, text = level,
+            label = "Priorität: " + Priority.LABELS.getValue(level), cardTitle = card.title, createdAt = clock()))
     }
 
     fun inboxAnswer(card: InboxCard, option: Int? = null, text: String? = null): Op {
