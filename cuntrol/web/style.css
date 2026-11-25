@@ -550,3 +550,20 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 .card-long-step[open] summary .step-expand{display:none}
 .card-long-step[open] summary .step-collapse{display:block}
 .card-long-step .step-preview{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+
+/* Priorities: Dringend / Normal / Egal. Low cards fold away at the bottom of "Für mich". */
+.urgency-badge.low{color:var(--muted);background:var(--nav)}
+.priority-select{min-height:32px;padding:4px 8px;font-size:11px;border-radius:6px;max-width:150px;color:var(--muted)}
+.priority-select.priority-urgent{color:var(--warn);border-color:color-mix(in srgb,var(--warn),transparent 55%)}
+.priority-select.priority-low{opacity:.8}
+.detail-actions .priority-select{min-height:38px;margin-right:6px}
+.low-fold{margin-top:8px}
+.low-fold>summary{cursor:pointer;list-style:none;color:var(--muted)}
+.low-fold>summary::-webkit-details-marker{display:none}
+.low-fold>summary::before{content:'▸';display:inline-block;width:1em;color:var(--muted)}
+.low-fold[open]>summary::before{content:'▾'}
+.low-fold>summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:4px}
+.low-fold .card{opacity:.82}
+#priority-filter{min-width:150px}
+/* Phones: both selects share a row, the search gets its own. */
+@media(max-width:740px){.scope-filter-bar .toolbar .filters{flex-wrap:wrap}.scope-filter-bar .toolbar select#project-filter,.scope-filter-bar .toolbar select#priority-filter{flex:1 1 140px;max-width:none;width:auto}.scope-filter-bar .toolbar .search{flex:1 1 100%}.card-actions{flex-wrap:wrap}}

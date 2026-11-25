@@ -2,11 +2,11 @@
 const $ = s => document.querySelector(s);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let data = {cards: []}, view = 'inbox', selected = null, selectedRevision = null, stream, sending = false, messageId = null, sentText = null;
-let scope='all', statusFilter='all';
+let scope='all', statusFilter='all', priorityFilter='all', lowFoldOpen=false;
 const statusFilters={all:'Alle',attention:'Braucht mich',working:'In Arbeit',waiting:'Wartet',unread:'Ungesehen'};
 const viewNames={inbox:'inbox',kanban:'kanban',graph:'mindmap',mindmap:'mindmap',projects:'projects',telegram:'telegram',deployments:'deployments',orchestrator:'orchestrator',answered:'answered',changes:'changes',archived:'archived'};
-function readLocation(){const params=new URLSearchParams(location.search);view=Object.hasOwn(viewNames,params.get('view'))?viewNames[params.get('view')]:'inbox';scope=['private','team'].includes(params.get('scope'))?params.get('scope'):'all';statusFilter=Object.hasOwn(statusFilters,params.get('filter'))?params.get('filter'):'all';if(['answered','changes','archived'].includes(view))statusFilter='all';}
-function saveLocation(replace=false){const url=new URL(location.href);url.searchParams.set('view',view==='mindmap'?'graph':view);if(scope!=='all')url.searchParams.set('scope',scope);else url.searchParams.delete('scope');if(statusFilter!=='all')url.searchParams.set('filter',statusFilter);else url.searchParams.delete('filter');if(url.href!==location.href)history[replace?'replaceState':'pushState'](null,'',url);}
+function readLocation(){const params=new URLSearchParams(location.search);view=Object.hasOwn(viewNames,params.get('view'))?viewNames[params.get('view')]:'inbox';scope=['private','team'].includes(params.get('scope'))?params.get('scope'):'all';statusFilter=Object.hasOwn(statusFilters,params.get('filter'))?params.get('filter'):'all';if(['answered','changes','archived'].includes(view))statusFilter='all';priorityFilter=PRIORITY_LEVELS.includes(params.get('prio'))?params.get('prio'):'all';const prio=$('#priority-filter');if(prio)prio.value=priorityFilter;}
+function saveLocation(replace=false){const url=new URL(location.href);url.searchParams.set('view',view==='mindmap'?'graph':view);if(scope!=='all')url.searchParams.set('scope',scope);else url.searchParams.delete('scope');if(statusFilter!=='all')url.searchParams.set('filter',statusFilter);else url.searchParams.delete('filter');if(priorityFilter!=='all')url.searchParams.set('prio',priorityFilter);else url.searchParams.delete('prio');if(url.href!==location.href)history[replace?'replaceState':'pushState'](null,'',url);}
 function navigate(nextView,nextScope=scope){view=nextView;scope=nextScope;if(['answered','changes','archived'].includes(view))statusFilter='all';saveLocation();render();}
 function selectStatus(next){if(!Object.hasOwn(statusFilters,next))return;statusFilter=next===statusFilter?'all':next;if(['answered','changes','archived'].includes(view))view='inbox';saveLocation();render();$('#metrics [data-status-filter="'+next+'"]')?.focus({preventScroll:true});}
 readLocation();
@@ -82,10 +82,11 @@ function runtimeLine(c){
  return `<p class="codex-status ${esc(unbound?'owner-status':state)}" data-codex-state="${esc(state)}" title="${r.observed_at?'Codex beobachtet: '+esc(timestamp(r.observed_at).toLocaleString('de-DE')):'Noch kein bestätigter Laufzeitstand'}">${unbound?'':symbolSVG(nodeSymbol(c,c.kind==='Project'))}<span>${esc(label)}</span>${r.observed_at?timeTag(r.observed_at):''}</p>`;
 }
 function localDay(value=new Date()){const d=new Date(value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
-function isDueCritical(c){if(!isOpen(c)||c.urgency!=='critical')return false;if(!c.due_at)return Boolean(c.due_on&&c.due_on<=localDay());const due=new Date(c.due_at);return !Number.isNaN(due.getTime())&&localDay(due)<=localDay();}
-function urgencyBadge(c){if(!isOpen(c)||!['urgent','critical'].includes(c.urgency))return '';return `<span class="urgency-badge ${esc(c.urgency)} ${isDueCritical(c)?'today-critical':''}">${isDueCritical(c)?'Heute kritisch':c.urgency==='critical'?'Kritisch':'Dringend'}</span>`;}
+function isDueCritical(c){if(!isOpen(c)||c.urgency!=='critical'||cardPriority(c)!=='urgent')return false;if(!c.due_at)return Boolean(c.due_on&&c.due_on<=localDay());const due=new Date(c.due_at);return !Number.isNaN(due.getTime())&&localDay(due)<=localDay();}
+function urgencyBadge(c){if(!isOpen(c))return '';const level=cardPriority(c),hand=c.priority_manual?' · von Hand gesetzt':'';if(level==='low')return `<span class="urgency-badge low" title="Priorität Egal${hand}">Egal${c.priority_manual?' ✋':''}</span>`;if(level!=='urgent')return '';return `<span class="urgency-badge ${c.urgency==='critical'?'critical':'urgent'} ${isDueCritical(c)?'today-critical':''}" title="Priorität Dringend${hand}">${isDueCritical(c)?'Heute kritisch':c.urgency==='critical'?'Kritisch':'Dringend'}${c.priority_manual?' ✋':''}</span>`;}
 function deadline(c){if(!c.due_at){if(!c.due_on||!/^\d{4}-\d{2}-\d{2}$/.test(c.due_on))return '';const [year,month,day]=c.due_on.split('-').map(Number),due=new Date(year,month-1,day),overdue=isOpen(c)&&c.due_on<localDay();return `<p class="deadline ${overdue?'overdue':''}">${overdue?'Gemeldetes Fristdatum überschritten':'Gemeldetes Fristdatum'}: <time datetime="${esc(c.due_on)}" data-deadline>${esc(due.toLocaleDateString('de-DE'))}</time> · Uhrzeit nicht angegeben</p>`;}const due=new Date(c.due_at);if(Number.isNaN(due.getTime()))return '';const overdue=isOpen(c)&&due.getTime()<Date.now();return `<p class="deadline ${overdue?'overdue':''}">${overdue?'Frist überschritten':'Frist'}: <time datetime="${esc(c.due_at)}" data-deadline title="${esc(due.toLocaleString('de-DE',{dateStyle:'full',timeStyle:'long'}))}">${esc(due.toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'}))}</time></p>`;}
-function urgencyRank(c){return isDueCritical(c)?3:isOpen(c)&&c.urgency==='critical'?2:isOpen(c)&&c.urgency==='urgent'?1:0;}
+// 3 today critical, 2 critical, 1 urgent, 0 normal, -1 low ("Egal", also when set by hand).
+function urgencyRank(c){if(!isOpen(c))return 0;const level=cardPriority(c);return level==='low'?-1:level!=='urgent'?0:isDueCritical(c)?3:c.urgency==='critical'?2:1;}
 let lastLocalDay=localDay();
 // A native interaction stays the same question when its source context changes.
 function unresolvedNativeReply(c){return c?.id?.startsWith('paperclip-attention-issue_thread_interaction-')?(c.replies||[]).find(r=>['sending','queued','unknown'].includes(r.state)):null;}
@@ -288,7 +289,9 @@ for(const event of ['online','focus','pageshow'])window.addEventListener(event,(
 document.addEventListener('visibilitychange',()=>resync(true));
 $('#retry-connection').onclick=()=>{$('#retry-connection').disabled=true;resync(true);};
 setInterval(resync,15000);
-function baseFiltered(){ const q=$('#search').value.toLowerCase();return scopedCards().filter(c=>(!$('#project-filter').value||c.project===$('#project-filter').value)&&(!q||[c.title,c.project,c.outcome,c.next,c.waiting_on,...(c.attachments||[]).map(a=>[a.title,a.caption,...(a.rows||[]).flat(),...(a.items||[]).map(i=>[i.label,i.value,i.detail].join(' '))].join(' '))].join(' ').toLowerCase().includes(q))); }
+// Search: every word must appear in title, project, text, next step, source, id, mail or results (cardfilter.js).
+function baseFiltered(){const terms=searchTerms($('#search').value),project=$('#project-filter').value;return filterPriority(scopedCards(),priorityFilter).filter(c=>(!project||c.project===project)&&matchesSearch(cockpitSearchText(c),terms));}
+const filtersActive=()=>Boolean($('#search').value.trim()||$('#project-filter').value||priorityFilter!=='all');
 function filterStatus(cards,filter=statusFilter){
  if(filter==='attention')return attentionCards(cards);
  if(filter==='working')return cards.filter(isWorking);
@@ -443,14 +446,35 @@ function dependencyLinks(c){
  const links=(items,label)=>items.length?`<div class="dependency-links"><strong>${label}</strong>${items.map(x=>`<button class="open dependency-link" data-id="${esc(x.id)}">${x.status==='Done'?'✓':'→'} ${esc(x.title)}</button>`).join('')}</div>`:'';
  return links(before,'Braucht zuerst')+links(after,'Danach geht weiter');
 }
-function attentionGroups(cards){
+function attentionGroups(all){
+ // Priority "Egal" stays out of the way: folded below, unless that is the filter.
+ const {main:cards,low}=priorityFilter==='low'?{main:all,low:[]}:splitLowPriority(all);
  const groups=dependencyGroups(scopedCards().filter(isOpen));
  const ordered=[],used=new Set();
  for(const component of groups){const needs=cards.filter(c=>component.some(x=>x.id===c.id));if(!needs.length)continue;
   if(component.length>1){ordered.push(`<section class="blocker-group"><div class="section-label">Gemeinsames Hindernis <small>${component.length} verbundene Aufgaben</small></div><div class="grid">${needs.map(card).join('')}</div></section>`);needs.forEach(c=>used.add(c.id));}
  }
- const rest=cards.filter(c=>!used.has(c.id));return ordered.join('')+(rest.length?group('Hier braucht es einen nächsten Schritt',rest):'');
+ const rest=cards.filter(c=>!used.has(c.id));return ordered.join('')+(rest.length?group('Hier braucht es einen nächsten Schritt',rest):'')+lowFold(low);
 }
+function lowFold(cards){if(!cards.length)return '';return `<details class="low-fold"${lowFoldOpen?' open':''}><summary class="section-label">Egal <small>${cards.length} mit niedriger Priorität · nicht gezählt, kein Push</small></summary><div class="grid">${cards.map(card).join('')}</div></details>`;}
+// The owner's priority for one card. Choosing the source's level removes the hand-set value.
+function priorityOptions(c){const source=c.priority_source||sourcePriority(c),current=cardPriority(c);return PRIORITY_LEVELS.map(level=>`<option value="${level}"${level===current?' selected':''}>${priorityLabels[level]}${level===source?' (Quelle)':''}</option>`).join('');}
+function priorityPicker(c){if(!isOpen(c)||c.archived)return '';return `<select class="priority-select card-priority priority-${cardPriority(c)}" data-card-priority="${esc(c.id)}" aria-label="${esc(c.title)}: Priorität" title="Priorität${c.priority_manual?' · von Hand gesetzt':''}" ${prioritySaving.has(c.id)?'disabled':''}>${priorityOptions(c)}</select>`;}
+const prioritySaving=new Set();
+async function setPriority(id,level,undo=false){
+ const c=data.cards.find(c=>c.id===id);if(!c||prioritySaving.has(id)||!PRIORITY_LEVELS.includes(level))return;
+ const before=cardPriority(c);if(before===level&&!undo)return;
+ prioritySaving.add(id);
+ try{
+  await api('priority',{card:id,revision:c.revision,priority:level});
+  c.priority=level;c.priority_manual=level===(c.priority_source||sourcePriority(c))?null:level;
+  render();if(selected===id&&$('#detail').open)renderPriorityDetail(c);
+  if(!undo)notify(`Priorität: ${priorityLabels[level]}${level==='low'?' · liegt jetzt eingeklappt unten':''}.`,{label:window.cuntrolI18n.t('undo'),run:()=>setPriority(id,before,true)});
+  refresh().catch(e=>notify(e.message));
+ }catch(e){notify(e.message);render();}
+ finally{prioritySaving.delete(id);}
+}
+function renderPriorityDetail(c){const select=$('#priority-detail');if(!select)return;select.hidden=!isOpen(c)||c.archived;select.innerHTML=priorityOptions(c);select.className='priority-select priority-'+cardPriority(c);select.title='Priorität'+(c.priority_manual?' · von Hand gesetzt':'');select.disabled=prioritySaving.has(c.id);}
 function resultContent(a,preview=false){
  if(a.type==='image')return `<figure class="result-image"><img src="${esc(a.url)}" width="${Number(a.width)||1}" height="${Number(a.height)||1}" alt="${esc(a.alt)}" loading="lazy" decoding="async">${a.caption?`<figcaption>${esc(a.caption)}</figcaption>`:''}</figure>`;
  if(a.type==='video')return `<figure class="result-video"><video controls playsinline preload="metadata" aria-label="${esc(a.alt)}"><source src="${esc(a.url)}" type="video/mp4">Dein Browser kann dieses MP4-Video nicht wiedergeben.</video>${a.caption?`<figcaption>${esc(a.caption)}</figcaption>`:''}</figure>`;
@@ -544,7 +568,7 @@ function card(c){
  const masterWork=c.goal_primary?uiText(goalWorkKeys[c.goal.work_state]):'',badge=masterWork|| (isWorking(c)?'In Arbeit':pending?'Wartet auf Zustellung':codexRuntime(c)?labels[c.status]||c.status:answered?'Beantwortet':needs?(c.needs_owner?'Braucht dich':'Blockiert'):c.unread?'Neu':labels[c.status]);
  const progress=view==='inbox'?passiveProgress(c):null,passive=progress!==null;
  const step=passive?passiveStep(progress):null;
- return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''} ${passive?`passive-aging passive-age-${step}`:''}" data-card-id="${esc(c.id)}"${passive?` data-passive-since="${new Date(c.verified_at).getTime()}" data-passive-step="${step}"`:''}>${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${linkedWorkStatus(c)}${cardText(c)}${mailPreview(c)}${recordDetails(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}${replyDeliveryWarning(c)}${sourceWarning(c)}${cardAnswerReceipt(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${sourceLink(c,true)}${c.id?.startsWith('paperclip-')?'':archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${c.id?.startsWith('paperclip-attention-')&&needs?'Ansehen & antworten':c.id?.startsWith('paperclip-')?'Details':hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
+ return `<article class="card ${needs?'needs':''} ${c.unread?'new':''} ${isDueCritical(c)?'today-critical':''} ${isWorking(c)?'working':''} ${passive?`passive-aging passive-age-${step}`:''}" data-card-id="${esc(c.id)}"${passive?` data-passive-since="${new Date(c.verified_at).getTime()}" data-passive-step="${step}"`:''}>${workingIndicator(c)}<div class="card-top"><span class="project">${esc(c.project)}${c.visibility==='private'?' · PRIVAT':''}</span><span class="badge ${needs?'warn':c.unread?'new':''}"${codexRuntime(c)?` title="Projektstand: ${esc(badge)}"`:''}>${esc(badge)}</span></div>${urgencyBadge(c)}<h2>${esc(c.title)}</h2>${runtimeLine(c)}${deadline(c)}${linkedWorkStatus(c)}${cardText(c)}${mailPreview(c)}${recordDetails(c)}${cardResults(c,true)}${dependencyLinks(c)}${directActions(c)}${cardChoices(c)}${replyDeliveryWarning(c)}${sourceWarning(c)}${cardAnswerReceipt(c)}<div class="card-foot">${timeTag(c.verified_at)}<div class="card-actions">${priorityPicker(c)}${sourceLink(c,true)}${c.id?.startsWith('paperclip-')?'':archiveButton(c)}${c.unread?`<button class="quiet seen" data-id="${esc(c.id)}" aria-label="${esc(c.title)} als gesehen markieren">Gesehen</button>`:''}<button class="open" data-id="${esc(c.id)}" data-focus-reply="${needs}">${c.id?.startsWith('paperclip-attention-')&&needs?'Ansehen & antworten':c.id?.startsWith('paperclip-')?'Details':hasRuntimeRequest(c)?'Codex-Anfrage ansehen':needs?'Ansehen & antworten':'Ansehen'} ↗</button></div></div></article>`;
 }
 function empty(title,text){return `<div class="empty"><b>${esc(title)}</b>${esc(text)}</div>`;}
 function group(title,cards,note=''){return `<div class="section-label">${esc(title)} <small>${cards.length} ${esc(note)}</small></div><div class="grid">${cards.map(card).join('')}</div>`;}
@@ -576,7 +600,7 @@ function masterCard(group){
  return `<article class="master-card ${goal.work_state==='running'?'working':''}" data-master-thread="${esc(c.thread_id)}">${goal.work_state==='running'?workingIndicator({...c,kind:'Project'}):''}<div class="master-head"><div><span class="project">${esc(goal.project_key||c.project)}</span><h2>${esc(goal.name||c.title)}</h2></div><div class="master-badges"><span class="badge goal-${esc(goal.status)}">${esc(uiText(goalStatusKeys[goal.status])||goal.status)}</span><span class="badge work-${esc(goal.work_state)}">${esc(workLabel)}</span></div></div><p class="master-work-evidence">${esc(workLabel)}${workTime}</p><section><h3>${esc(objectiveHeading)}</h3><p class="master-objective">${esc(goal.objective||uiText('noAssignedGoal'))}</p></section>${resultBlock}${next}${dependencyList}</article>`;
 }
 function renderMasters(cards){const groups=masterGroups(cards),warning=data.goal_error?`<div class="notice">${esc(data.goal_error)}</div>`:'';return warning+(groups.length?`<div class="section-label">${esc(uiText('masterHeading'))} <small>${groups.length} ${esc(uiText('nativeGoals'))}</small></div><div class="master-grid">${groups.map(masterCard).join('')}</div>`:'');}
-function render(){const now=performance.now(),telegramView=view==='telegram',deploymentsView=view==='deployments',orchestratorView=view==='orchestrator',specialView=telegramView||deploymentsView||orchestratorView;document.documentElement.style.setProperty('--working-spin-delay',`${-(now%800)}ms`);document.documentElement.style.setProperty('--working-orbit-delay',`${-(now%5000)}ms`);$('#workspace').classList.toggle('graph-view',view==='mindmap');$('#workspace').classList.toggle('telegram-view',telegramView);$('#workspace').classList.toggle('deployments-view',deploymentsView);disposeGraph?.();disposeGraph=null;$('#nav-count').textContent=attentionCards(data.cards.filter(c=>inScope(c)&&!c.archived)).length;$('#metrics').hidden=view==='archived'||specialView;
+function render(){const now=performance.now(),telegramView=view==='telegram',deploymentsView=view==='deployments',orchestratorView=view==='orchestrator',specialView=telegramView||deploymentsView||orchestratorView;document.documentElement.style.setProperty('--working-spin-delay',`${-(now%800)}ms`);document.documentElement.style.setProperty('--working-orbit-delay',`${-(now%5000)}ms`);$('#workspace').classList.toggle('graph-view',view==='mindmap');$('#workspace').classList.toggle('telegram-view',telegramView);$('#workspace').classList.toggle('deployments-view',deploymentsView);disposeGraph?.();disposeGraph=null;$('#nav-count').textContent=attentionCards(data.cards.filter(c=>inScope(c)&&!c.archived)).filter(c=>!isLowPriority(c)).length;$('#metrics').hidden=view==='archived'||specialView;
  $('#machine-telemetry').hidden=view==='mindmap'||telegramView||orchestratorView;
  const project=$('#project-filter').value;const names=[...new Set(scopedCards().map(c=>c.project))].sort();$('#project-filter').innerHTML='<option value="">Alle Projekte</option>'+names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');$('#project-filter').value=names.includes(project)?project:'';renderStatusFilters();
  const cards=filtered().sort((a,b)=>urgencyRank(b)-urgencyRank(a)||Number(b.unread)-Number(a.unread)||String(b.verified_at).localeCompare(String(a.verified_at)));$('#result-count').textContent=`${cards.length} Meldungen${statusFilter!=='all'?' · '+statusFilters[statusFilter]:''}`;
@@ -586,9 +610,9 @@ function render(){const now=performance.now(),telegramView=view==='telegram',dep
   if(telegramView){window.telegramGroups?.mount($('#telegram-board'),data.telegram_groups||[],data.telegram_runtime||{},[...new Set(data.cards.map(c=>c.project).filter(Boolean))],data.telegram_deleted_drafts||[]);return;}
   if(deploymentsView){window.cuntrolDeployments?.mount($('#deployments-board'));return;}
   if(orchestratorView){window.cuntrolOrchestrator?.mount($('#orchestrator-board'),data.cards);return;}
- $('#scope-private').hidden=!data.cards.some(c=>c.visibility==='private');document.querySelectorAll('[data-scope]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.scope===scope));const items=attentionCards(data.cards.filter(c=>!c.archived&&inScope(c,b.dataset.scope))),count=items.length,critical=items.filter(isDueCritical).length;const badge=b.querySelector('.scope-count');badge.hidden=!count;badge.textContent=count;const title=count+' offene Blocker, Entscheidungen oder kritische Fristen';badge.setAttribute('aria-label',title);b.title=title;const urgent=b.querySelector('.scope-critical-count');urgent.hidden=!critical;urgent.textContent=critical+' heute kritisch';});
+ $('#scope-private').hidden=!data.cards.some(c=>c.visibility==='private');document.querySelectorAll('[data-scope]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.scope===scope));const items=attentionCards(data.cards.filter(c=>!c.archived&&inScope(c,b.dataset.scope))),count=items.filter(c=>!isLowPriority(c)).length,critical=items.filter(isDueCritical).length;const badge=b.querySelector('.scope-count');badge.hidden=!count;badge.textContent=count;const title=count+' offene Blocker, Entscheidungen oder kritische Fristen';badge.setAttribute('aria-label',title);b.title=title;const urgent=b.querySelector('.scope-critical-count');urgent.hidden=!critical;urgent.textContent=critical+' heute kritisch';});
  if(view==='inbox'&&statusFilter!=='all'){$('#board').innerHTML=cards.length?(statusFilter==='attention'?attentionGroups(cards):group(statusFilters[statusFilter],cards)):empty('Keine passenden Meldungen.','Wähle einen anderen Status oder Bereich.');}
- else if(view==='inbox'){const needs=attentionCards(cards);$('#board').innerHTML=needs.length?attentionGroups(needs):empty('Gerade keine Aufgaben für dich.','Projektmeldungen findest du unter Neue Meldungen und in den Projektansichten.');}
+ else if(view==='inbox'){const needs=attentionCards(cards);$('#board').innerHTML=needs.length?attentionGroups(needs):filtersActive()?empty('Keine passenden Meldungen.','Passe Suche, Projekt oder Priorität an.'):empty('Gerade keine Aufgaben für dich.','Projektmeldungen findest du unter Neue Meldungen und in den Projektansichten.');}
  else if(view==='kanban'){$('#board').innerHTML=`<div class="kanban">${Object.keys(labels).map(status=>{const items=cards.filter(c=>c.status===status);return `<section class="lane"><div class="lane-title"><span>${esc(labels[status])}</span><span>${items.length}</span></div>${items.map(card).join('')||'<p class="hint">Keine Aufgaben</p>'}</section>`;}).join('')}</div>`;}
  else if(view==='mindmap'){$('#board').innerHTML=mindmap(cards);if(cards.length)disposeGraph=mountGraph($('#board .graph-container'),cards,id=>openDetail(id,true),project=>{$('#project-filter').value=project;navigate('kanban');},scope+'|'+$('#project-filter').value+'|'+$('#search').value+'|'+statusFilter);}
  else if(view==='answered'){const items=cards.filter(isAnswered);$('#board').innerHTML=items.length?group('Antwort zugestellt',items):empty('Noch keine zugestellten Antworten.','Nach bestätigtem Versand findest du die Karte hier.');}
@@ -624,6 +648,7 @@ function renderDetail(c){
  if(!sending&&!$('#reply').value.trim())selectedRevision=c.revision;
  $('#archive-detail').textContent=ownerUnavailable(c)?'In Codex archiviert':c.archived?'Wiederherstellen':'Archivieren';
  $('#archive-detail').dataset.archived=String(!c.archived);$('#archive-detail').disabled=archiving.has(c.id)||ownerUnavailable(c);
+ renderPriorityDetail(c);
  $('#detail-project').textContent=c.project+(c.visibility==='private'?' · Nur für dich':'');
  const displayed=c.goal_primary?(uiText(goalWorkKeys[c.goal.work_state])||c.goal.work_state):(isWorking(c)?'In Arbeit':labels[c.status]);
  const status=`<span class="badge ${isAttention(c)?'warn':''}" title="Projektstand">${codexRuntime(c)?'Projektstand: ':''}${esc(displayed)}</span>${workingIndicator(c)}`;
@@ -811,6 +836,10 @@ async function archiveCard(id,archived,expected=null){
  finally{archiving.delete(id);document.querySelectorAll('[data-card-archive]').forEach(b=>{if(b.dataset.cardArchive===id)b.disabled=false;});if(selected===id)$('#archive-detail').disabled=false;}
 }
 $('#board').addEventListener('click',event=>{const button=event.target.closest('[data-card-archive]');if(button)archiveCard(button.dataset.cardArchive,button.dataset.archived==='true');});
+$('#board').addEventListener('change',event=>{const select=event.target.closest('[data-card-priority]');if(select)setPriority(select.dataset.cardPriority,select.value);});
+$('#board').addEventListener('toggle',event=>{if(event.target.classList?.contains('low-fold'))lowFoldOpen=event.target.open;},true);
+$('#priority-detail').addEventListener('change',event=>{if(selected)setPriority(selected,event.target.value);});
+$('#priority-filter').addEventListener('input',event=>{priorityFilter=PRIORITY_LEVELS.includes(event.target.value)?event.target.value:'all';saveLocation(true);render();});
 $('#archive-detail').onclick=()=>archiveCard(selected,$('#archive-detail').dataset.archived==='true',data.cards.find(c=>c.id===selected)?.revision);
 window.addEventListener('cuntrol:languagechange',()=>{relativeFormat=new Intl.RelativeTimeFormat(window.cuntrolI18n.locale(),{numeric:'auto'});render();renderIntakeHealth();if(selected&&$('#detail').open){const current=data.cards.find(card=>card.id===selected);if(current)renderDetail(current);}window.cuntrolI18n.localize();});
 

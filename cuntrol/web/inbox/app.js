@@ -1,7 +1,7 @@
 'use strict';
 // Inbox page: open owner questions as cards. No framework; untrusted text only via textContent.
 const $ = id => document.getElementById(id);
-let state = null, view = 'open', busy = new Set(), armed = null;
+let state = null, view = 'open', busy = new Set(), armed = null, query = '';
 // Typed text and open sections survive every redraw (the page refreshes itself).
 const drafts = new Map(), opened = new Set();
 
@@ -56,7 +56,9 @@ async function load() {
 }
 
 function isOpen(c) { return c.needs_owner && !c.dismissed && !(c.sent && ['saved', 'unknown', 'closed', 'sending'].includes(c.sent.result)); }
-function inView(c) {
+// Search (cardfilter.js): every word must appear in question, customer, case (C123), chat, project or answer.
+function inView(c) { return inTab(c) && (!query.trim() || matchesSearch(inboxSearchText(c), query)); }
+function inTab(c) {
   if (c.kind === 'Project') return false;
   if (c.type === 'sms_wait') {  // information only: never counted, never pushed
     if (view === 'hidden') return c.dismissed;
@@ -111,7 +113,7 @@ function render() {
   const parents = new Map(cards.filter(c => c.type === 'claude-chat').map(c => [c.chat, c]));
   const chats = [...byChat.entries()].sort((a, b) => Math.max(...b[1].map(c => Date.parse(c.asked_at))) - Math.max(...a[1].map(c => Date.parse(c.asked_at))));
   if (chats.length) main.append(h('h2', {}, 'Claude-Chats'), ...chats.map(([chat, list]) => chatGroup(parents.get(chat), list)));
-  if (!al.length && !s.length && !td.length && !sw.length && !chats.length) main.append(h('p', {class: 'empty'}, view === 'open' ? 'Nichts offen. 🎉' : 'Hier ist nichts.'));
+  if (!al.length && !s.length && !td.length && !sw.length && !chats.length) main.append(h('p', {class: 'empty'}, query.trim() ? `Keine Treffer für „${query.trim()}“.` : view === 'open' ? 'Nichts offen. 🎉' : 'Hier ist nichts.'));
   if (typing) {
     const field = main.querySelector(`[data-draft="${CSS.escape(typing.key)}"]`);
     if (field) { field.focus(); field.setSelectionRange(typing.start, typing.end); }
@@ -301,6 +303,7 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const o of document.querySelectorAll('.tabs button')) o.setAttribute('aria-pressed', String(o === b));
     if (state) render();
   });
+  $('search').addEventListener('input', () => { query = $('search').value; render(); });
   $('push-toggle').addEventListener('click', togglePush);
   $('push-test').addEventListener('click', async () => { try { toast((await api('api/push/test', {})).message); } catch (e) { toast(e.message); } });
   $('login-form').addEventListener('submit', async ev => {

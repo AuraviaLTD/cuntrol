@@ -9,6 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
+<script src="cardfilter.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -28,6 +29,7 @@
   <button type="button" data-view="open" aria-pressed="true">Offen</button>
   <button type="button" data-view="done" aria-pressed="false">Beantwortet</button>
   <button type="button" data-view="hidden" aria-pressed="false">Ausgeblendet</button>
+  <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Suchen …" aria-label="Posteingang durchsuchen" title="Sucht in Frage, Kunde, Fall (C123), Chat und Projekt. Mehrere Wörter: alle müssen vorkommen." autocomplete="off"></label>
 </nav>
 <main id="main"></main>
 <section id="login" class="login" hidden>
