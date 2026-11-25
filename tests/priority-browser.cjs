@@ -81,6 +81,7 @@ let browser;
   assert.deepEqual(await folded(), ['paperclip-attention-openai']);
   assert.equal(await page.locator('#board .low-fold').evaluate(el => el.open), false, 'Low cards must start folded');
   assert.equal(await page.locator('#nav-count').innerText(), '2', 'Low cards must not count');
+  assert.equal(await page.locator('#metrics [data-status-filter="attention"] b').innerText(), '2', '"Braucht mich" counts like the nav badge');
   assert.ok((await page.locator('#board .low-fold summary').innerText()).includes('Egal'));
   assert.ok((await page.locator('[data-card-id="gmail:refund"] .urgency-badge').innerText()).includes('Dringend'));
   assert.ok((await page.locator('[data-card-id="paperclip-attention-openai"] .urgency-badge').textContent()).includes('Egal'), 'folded: hidden, so textContent');
@@ -115,6 +116,10 @@ let browser;
   // Hand-set priority from the card: the card moves into the fold at once.
   const picker = page.locator('[data-card-priority="notify-migration"]');
   assert.deepEqual(await picker.locator('option').allInnerTexts(), ['Dringend', 'Normal (Quelle)', 'Egal']);
+  // A snapshot arriving while the picker is open must not rebuild the board under it.
+  await picker.focus();
+  fixture.version++; await page.evaluate(() => refresh());
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.cardPriority), 'notify-migration', 'Refresh replaced the focused picker');
   await picker.selectOption('low');
   await page.waitForFunction(() => document.querySelectorAll('#board .low-fold .card').length === 2);
   assert.deepEqual(posted, [{card: 'notify-migration', revision, priority: 'low'}]);

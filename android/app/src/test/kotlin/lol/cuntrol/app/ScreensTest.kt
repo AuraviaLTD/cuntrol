@@ -53,6 +53,10 @@ class ScreensTest {
     }
 
     @Test fun forMe() = main(Tab.ForMe)
+    // Tall enough to show the folded "Egal" group below the cards.
+    @Test @Config(qualifiers = "w400dp-h1600dp-xxhdpi") fun forMeWithLowFold() = shot("main-forme-tall") {
+        MainScreen(data, ops, offline, Tab.ForMe, {}, null, {}, {}, {}, {}, {}, {}, SnackbarHostState()) {}
+    }
     @Test fun inbox() = main(Tab.Inbox)
     @Test fun inboxDark() = main(Tab.Inbox, "dark")
     @Test fun chats() = main(Tab.Chats)

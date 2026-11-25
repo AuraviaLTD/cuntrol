@@ -268,12 +268,12 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
         // Scroll the notification's card into view: count rows the same way they are laid out below.
         val target = scrollTo?.let { data.inboxCard(it) } ?: return@LaunchedEffect
         if (query.isNotEmpty()) return@LaunchedEffect
-        scrollTo = null
         // Rows: header item, then the sections in the order below.
         val order = listOf(alarms, support, todos, sms).flatMap { list -> if (list.isEmpty()) emptyList() else listOf<InboxCard?>(null) + list } +
             (if (chats.isEmpty()) emptyList() else listOf<InboxCard?>(null) + chats.map { it.value.first() })
         val row = order.indexOfFirst { it?.id == target.id || (target.isClaude && it?.chat == target.chat) }
         if (row >= 0) state.scrollToItem(row + 1)
+        scrollTo = null // after the scroll: it is this effect's own key
     }
     LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
         item {
