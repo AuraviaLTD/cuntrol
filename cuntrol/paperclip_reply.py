@@ -249,9 +249,10 @@ def _issue_status(card, request_id, text, status, board_user_id):
         return existing
     if issue.get("status") not in OWNER_OPEN_STATUSES or issue.get("assigneeUserId") != board_user_id:
         raise ReplyError("Das Ticket liegt nicht mehr bei dir. Bitte den aktuellen Stand in Paperclip prüfen.")
+    # No expectedStatusVersion: Paperclip admits it only for a status-only backlog-to-todo
+    # promotion (routes/issues.js, PATCH /issues/:id) and answers anything else with 422.
+    # The fresh read above (still at the board, still blocked or in review) is the guard.
     payload = {"status": status, "comment": text.strip(), "commentClientRequestId": request_id}
-    if isinstance(issue.get("statusVersion"), int):
-        payload["expectedStatusVersion"] = issue["statusVersion"]
     try:
         _request("PATCH", f"/issues/{issue_id}", payload)
     except ReplyError as exc:

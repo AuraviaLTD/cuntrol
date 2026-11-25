@@ -258,8 +258,8 @@ class PaperclipTicketTests(unittest.TestCase):
         receipt = self.run_transport(transport.deliver_issue_status, owner_issue_card(), rid, 'Erledigt.', 'done')
         self.assertEqual(receipt, 'c2')
         patch_call = next(c for c in self.calls if c[0] == 'PATCH')
-        self.assertEqual(patch_call[2], {'status': 'done', 'comment': 'Erledigt.', 'commentClientRequestId': rid,
-                                         'expectedStatusVersion': 2})
+        # Paperclip refuses expectedStatusVersion on anything but backlog-to-todo (422).
+        self.assertEqual(patch_call[2], {'status': 'done', 'comment': 'Erledigt.', 'commentClientRequestId': rid})
         self.assertEqual(self.calls[-1][:2], ('GET', f'/issues/{ISSUE}'))
         # The same request again: the readback finds it, nothing is written twice.
         self.assertEqual(self.run_transport(transport.deliver_issue_status, owner_issue_card(), rid, 'Erledigt.', 'done'), 'c2')
