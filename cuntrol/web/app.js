@@ -29,7 +29,9 @@ const ownerUnavailable=c=>['archived','removed'].includes(c?.owner_state);
 // Paperclip cards use their native execution feed and reply transport. The
 // default Desktop "unknown" placeholder is not an assigned Codex chat.
 const codexRuntime=c=>!c?.id?.startsWith('paperclip-')&&c?.codex&&typeof c.codex==='object'?c.codex:null;
-function runtimeState(c){const r=codexRuntime(c);return !r?null:r.stale?'stale':r.state||'unknown';}
+// "unavailable" is a known fact (nothing accepts the Desktop connection), so it
+// wins over the generic stale marker that it also carries for older readers.
+function runtimeState(c){const r=codexRuntime(c);return !r?null:r.state==='unavailable'?'unavailable':r.stale?'stale':r.state||'unknown';}
 // The published card state remains meaningful when live Codex telemetry is
 // delayed, stale, or temporarily unavailable.  Runtime activity can add the
 // working marker, but must never hide an explicit "In Progress" checkpoint.
@@ -45,13 +47,13 @@ function isWorking(c){
  if(c.source_error&&c.id?.startsWith('paperclip-'))return false;
  if(c.id?.startsWith('paperclip-issue-')&&c.paperclip_execution)return c.paperclip_execution==='running';
  if(c.goal_primary)return c.goal.work_state==='running';
- const r=codexRuntime(c),state=runtimeState(c);return hasActiveWork(c)||(c.status==='In Progress'&&(!r||state==='unknown'||state==='stale'));
+ const r=codexRuntime(c),state=runtimeState(c);return hasActiveWork(c)||(c.status==='In Progress'&&(!r||['unknown','stale','unavailable'].includes(state)));
 }
 function cardCodexRequests(c){return (codexRuntime(c)?.requests||[]).filter(request=>request.request_scope!=='owner');}
 function ownerCodexRequests(c){const r=codexRuntime(c);return [...(r?.owner_requests||[]),...(r?.requests||[]).filter(request=>request.request_scope==='owner')].filter((request,index,all)=>all.findIndex(other=>other.id===request.id&&other.revision===request.revision)===index);}
 function isWaiting(c){return hasRuntimeRequest(c)||c.status==='Waiting';}
 function hasRuntimeRequest(c){const r=codexRuntime(c);return !!r&&!r.stale&&['waiting_input','waiting_approval'].includes(r.state)&&cardCodexRequests(c).some(request=>!['accepted','delivered','completed'].includes(request.response?.state));}
-const runtimeLabels={active:'Codex arbeitet',waiting_input:'Codex hat eine Rückfrage',waiting_approval:'Codex wartet auf Freigabe',idle:'Codex bereit',failed:'Codex-Fehler',interrupted:'Codex unterbrochen',unknown:'Codex-Status unbekannt',stale:'Codex-Stand nicht aktuell'};
+const runtimeLabels={active:'Codex arbeitet',waiting_input:'Codex hat eine Rückfrage',waiting_approval:'Codex wartet auf Freigabe',idle:'Codex bereit',failed:'Codex-Fehler',interrupted:'Codex unterbrochen',unknown:'Codex-Status unbekannt',stale:'Codex-Stand nicht aktuell',unavailable:'Codex Desktop nicht verbunden'};
 function workingIndicator(c){return isWorking(c)?`<svg class="working-indicator" viewBox="0 0 24 24" role="img" aria-label="${codexRuntime(c)?'Zuständige Aufgabe arbeitet':'In Arbeit laut letzter Projektmeldung'}"><circle class="working-track" cx="12" cy="12" r="8"/><circle class="working-spinner" cx="12" cy="12" r="8" pathLength="100"/></svg>`:'';}
 function nodeSymbol(c,project=false){
  if(!c)return project?'project':'task';
@@ -73,13 +75,13 @@ function symbolSVG(kind){return `<svg class="status-symbol" viewBox="-8 -8 16 16
 function runtimeLabel(c){
  const r=codexRuntime(c);if(!r)return '';
  const state=runtimeState(c),owner=r.thread_title||r.title||c.owner_title||'Zuständige Codex-Aufgabe',unbound=r.active_for_card===false||r.content_scope!=='card';
- const ownerVerbs={active:'arbeitet',waiting_input:'wartet',waiting_approval:'wartet',idle:'ist bereit',failed:'hat einen Fehler',interrupted:'wurde unterbrochen',unknown:'– Status unbekannt',stale:'– Stand nicht aktuell'};
+ const ownerVerbs={active:'arbeitet',waiting_input:'wartet',waiting_approval:'wartet',idle:'ist bereit',failed:'hat einen Fehler',interrupted:'wurde unterbrochen',unknown:'– Status unbekannt',stale:'– Stand nicht aktuell',unavailable:'– Codex Desktop nicht verbunden'};
  return unbound?owner+' '+(ownerVerbs[state]||ownerVerbs.unknown):runtimeLabels[state]||runtimeLabels.unknown;
 }
 function runtimeLine(c){
  const r=codexRuntime(c);if(!r)return '';
  const state=runtimeState(c),unbound=r.active_for_card===false||r.content_scope!=='card',label=runtimeLabel(c);
- return `<p class="codex-status ${esc(unbound?'owner-status':state)}" data-codex-state="${esc(state)}" title="${r.observed_at?'Codex beobachtet: '+esc(timestamp(r.observed_at).toLocaleString('de-DE')):'Noch kein bestätigter Laufzeitstand'}">${unbound?'':symbolSVG(nodeSymbol(c,c.kind==='Project'))}<span>${esc(label)}</span>${r.observed_at?timeTag(r.observed_at):''}</p>`;
+ return `<p class="codex-status ${esc(unbound?'owner-status':state)}" data-codex-state="${esc(state)}" title="${r.observed_at?'Codex beobachtet: '+esc(timestamp(r.observed_at).toLocaleString('de-DE')):esc(r.reason||'Noch kein bestätigter Laufzeitstand')}">${unbound?'':symbolSVG(nodeSymbol(c,c.kind==='Project'))}<span>${esc(label)}</span>${r.observed_at?timeTag(r.observed_at):''}</p>`;
 }
 function localDay(value=new Date()){const d=new Date(value);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 function isDueCritical(c){if(!isOpen(c)||c.urgency!=='critical')return false;if(!c.due_at)return Boolean(c.due_on&&c.due_on<=localDay());const due=new Date(c.due_at);return !Number.isNaN(due.getTime())&&localDay(due)<=localDay();}

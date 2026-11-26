@@ -327,7 +327,7 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 .codex-status{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:9px 0;color:var(--muted);font-size:12px;line-height:1.5}
 .codex-status>span{font-weight:600}.codex-status time{font-weight:400;font-size:11px}
 .codex-status.active{color:var(--accent)}.codex-status.waiting_input,.codex-status.waiting_approval,.codex-status.failed{color:var(--warn)}
-.codex-status.stale,.codex-status.unknown{color:var(--muted)}
+.codex-status.stale,.codex-status.unknown,.codex-status.unavailable{color:var(--muted)}
 .codex-runtime{border:1px solid var(--line);border-radius:12px;background:var(--soft);padding:14px;margin:16px 0}
 .codex-runtime-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.codex-runtime-heading h3{margin:0!important}.codex-runtime h4,.codex-request h4{font-size:13px;line-height:1.5;margin:14px 0 7px;font-weight:650}
 .codex-owner{font-size:13px;font-weight:600;margin:6px 0;overflow-wrap:anywhere}

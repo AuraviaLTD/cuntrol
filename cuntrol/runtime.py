@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 
-from .desktop import DeliveryError
+from .desktop import DeliveryError, TransportUnavailable
 
 REQUEST_METHODS = {
     'item/tool/requestUserInput': ('user_input', 'thread-follower-submit-user-input'),
@@ -397,6 +397,22 @@ class RuntimeObserver:
         value['stale'] = True
         self._publish(thread, value)
 
+    def _unavailable(self, reason):
+        # Nothing listens on the Desktop socket. That is a known fact, not an
+        # unknown runtime: say so on every observed card. The value carries no
+        # timestamp, so the retry loop does not produce UI updates.
+        with self._lock:
+            wanted = sorted(self._wanted)
+        for thread in wanted:
+            self._publish(thread, dict(state='unavailable', stale=True, observed_at=None,
+                                       requests=[], plan=[], reason=reason))
+
+    def _connected(self):
+        with self._lock:
+            for thread in [t for t, view in self._views.items() if view.get('state') == 'unavailable']:
+                self._views.pop(thread)
+                self._pending_change = True
+
     def _subscribe(self, socket_, client, thread, owner, following):
         self.desktop.write(socket_, dict(type='broadcast', method='thread-stream-following-changed', version=1,
             sourceClientId=client, targetClientIds=[owner], params=dict(hostId='local', conversationId=thread, following=following)))
@@ -467,6 +483,7 @@ class RuntimeObserver:
                     client = init.get('result', {}).get('clientId')
                     if not isinstance(client, str):
                         raise ValueError('Runtime initialization failed')
+                    self._connected()
                     self._streams = {}
                     retry = {}
                     while not self._closed.is_set():
@@ -503,6 +520,8 @@ class RuntimeObserver:
                         if select.select([socket_], [], [], 1)[0]:
                             self._event(self.desktop.read(socket_, time.monotonic() + 18))
                             backoff = 1
+            except TransportUnavailable as exc:
+                self._unavailable(str(exc))
             except (OSError, ValueError, KeyError, TypeError, AttributeError, DeliveryError):
                 for thread in list(self._streams):
                     self._stale(thread)

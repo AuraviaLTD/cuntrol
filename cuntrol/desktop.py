@@ -29,6 +29,21 @@ class DeliveryError(Exception):
         self.retryable = bool(retryable and not ambiguous)
 
 
+class TransportUnavailable(DeliveryError, ConnectionRefusedError):
+    """Nothing accepts connections on the configured Desktop socket.
+
+    Raised before a single byte is written, so the input was certainly not
+    sent and may be retried. Codex Desktop 26.1117 no longer hosts the local
+    IPC router: its predecessor's socket file stays behind and every connect is
+    refused, which used to read as a transient "Verbindung unterbrochen".
+    Still an OSError, so callers that only catch transport errors keep working.
+    """
+    def __init__(self):
+        super().__init__('Codex Desktop nimmt keine lokale Verbindung an: Die App läuft nicht, oder die '
+                         'installierte Version bietet die Schnittstelle für Cuntrol nicht mehr an. '
+                         'Die Antwort wurde nicht gesendet und bleibt gespeichert.', retryable=True)
+
+
 class Desktop:
     def __init__(self, path, allowed, open_unloaded=False):
         self.path = path
@@ -68,12 +83,22 @@ class Desktop:
 
     def connect(self):
         for path, directory in [(Path(self.path), False), (Path(self.path).parent, True)]:
-            info = path.lstat()
+            try:
+                info = path.lstat()
+            except FileNotFoundError as exc:
+                raise TransportUnavailable() from exc
             if info.st_uid != os.getuid() or info.st_mode & 0o022 or (directory and not stat.S_ISDIR(info.st_mode)) or (not directory and not stat.S_ISSOCK(info.st_mode)):
                 raise DeliveryError('Die lokale Verbindung hat unsichere Dateirechte.')
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(18)
-        s.connect(self.path)
+        try:
+            s.connect(self.path)
+        except (ConnectionRefusedError, FileNotFoundError) as exc:
+            s.close()
+            raise TransportUnavailable() from exc
+        except OSError:
+            s.close()
+            raise
         return s
 
     @staticmethod
