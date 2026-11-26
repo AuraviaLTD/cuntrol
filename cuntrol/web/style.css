@@ -327,7 +327,7 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 .codex-status{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:9px 0;color:var(--muted);font-size:12px;line-height:1.5}
 .codex-status>span{font-weight:600}.codex-status time{font-weight:400;font-size:11px}
 .codex-status.active{color:var(--accent)}.codex-status.waiting_input,.codex-status.waiting_approval,.codex-status.failed{color:var(--warn)}
-.codex-status.stale,.codex-status.unknown{color:var(--muted)}
+.codex-status.stale,.codex-status.unknown,.codex-status.unavailable{color:var(--muted)}
 .codex-runtime{border:1px solid var(--line);border-radius:12px;background:var(--soft);padding:14px;margin:16px 0}
 .codex-runtime-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.codex-runtime-heading h3{margin:0!important}.codex-runtime h4,.codex-request h4{font-size:13px;line-height:1.5;margin:14px 0 7px;font-weight:650}
 .codex-owner{font-size:13px;font-weight:600;margin:6px 0;overflow-wrap:anywhere}
@@ -536,6 +536,10 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 .paperclip-answer{margin:1.1rem 0;padding:1rem;border:1px solid var(--line,#514568);border-radius:14px;background:rgba(142,112,200,.09)}
 .paperclip-answer h3{margin:.1rem 0 .7rem}.paperclip-answer fieldset{border:1px solid var(--line,#514568);border-radius:10px;margin:.8rem 0;padding:.8rem}.paperclip-answer legend{font-weight:650;padding:0 .25rem}.paperclip-answer .hint{margin:.3rem 0 .7rem}
 .paperclip-option{display:flex;align-items:flex-start;gap:.55rem;margin:.45rem 0;cursor:pointer}.paperclip-option input{margin-top:.25rem;flex:none}.paperclip-answer textarea{display:block;width:100%;min-height:4rem;margin:.45rem 0 .75rem;box-sizing:border-box}.paperclip-other,.paperclip-reason{display:block;margin:.7rem 0}.paperclip-answer-actions{display:flex;flex-wrap:wrap;gap:.6rem}.paperclip-answer-actions button{flex:1 1 12rem;white-space:normal;overflow-wrap:anywhere}.paperclip-error:not([hidden]){margin:.6rem 0}
+.card-answer{margin:14px 0 4px}.card-answer .card-choices{margin-top:0}
+.card-reply{margin-top:8px;font-size:13px}.card-reply>summary{cursor:pointer;min-height:44px;padding:10px 0;color:var(--accent);font-weight:600}
+.card-reply-form{display:grid;gap:8px}.card-reply-form textarea{width:100%;min-height:76px;resize:vertical;font:inherit}.card-reply-form .hint{margin:0}.card-reply-form button{justify-self:end}
+.offer-choice .choice-confirm-mark{margin-left:auto;font-size:11px;font-weight:700;opacity:.7}
 .card-answer-receipt{margin:.8rem 0;padding:.7rem .8rem;border:1px solid var(--line);border-radius:10px;font-size:.85rem;background:var(--soft)}.card-answer-receipt p{margin:.35rem 0;overflow-wrap:anywhere;white-space:pre-wrap}.card-answer-receipt strong{font-size:.78rem}.card-answer-receipt small{color:var(--muted)}.card-answer-receipt.delivered{border-color:var(--accent)}.card-answer-receipt.blocked,.card-answer-receipt.unknown{border-color:var(--warn)}
 
 .source-warning{padding:.65rem .8rem;border:1px solid var(--warn);border-radius:.55rem;color:var(--ink);background:var(--warn-bg);font-size:.88rem}
@@ -569,3 +573,5 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 @media(max-width:740px){.detail-head{flex-wrap:wrap}.detail-actions{margin-left:auto;flex-wrap:wrap;justify-content:flex-end;flex-shrink:1;min-width:0;row-gap:6px}.detail-actions .priority-select{order:2;min-height:44px;margin-right:0}}
 /* Phones: both selects share a row, the search gets its own. */
 @media(max-width:740px){.scope-filter-bar .toolbar .filters{flex-wrap:wrap}.scope-filter-bar .toolbar select#project-filter,.scope-filter-bar .toolbar select#priority-filter{flex:1 1 140px;max-width:none;width:auto}.scope-filter-bar .toolbar .search{flex:1 1 100%}.card-actions{flex-wrap:wrap}}
+/* "Für mich": seen and archived decisions, collapsed at the bottom */
+.for-later{margin-top:32px;border-top:1px solid var(--line)}.for-later summary{cursor:pointer;list-style:none}.for-later summary::-webkit-details-marker{display:none}.for-later summary::before{content:"▸";color:var(--muted)}.for-later[open]>summary::before,.for-later-archive[open]>summary::before{content:"▾"}.for-later-archive{margin-top:8px}.parked-note{margin:8px 0 0}

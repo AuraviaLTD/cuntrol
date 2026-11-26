@@ -33,7 +33,8 @@ let browser;
   page.on('pageerror', error => errors.push(error.message));
   const now = new Date(), revision = 'synthetic-priority-revision';
   const card = (id, title, fields = {}) => ({id, title, revision, kind: 'Execution', project: 'Alpha', status: 'Waiting',
-    visibility: 'team', needs_owner: true, unread: false, urgency: 'normal', outcome: '', next: '', waiting_on: '',
+    visibility: 'team', needs_owner: true, unread: true, urgency: 'normal',  // unread: "Für mich" shows them under "jetzt" (forMeSplit)
+    outcome: '', next: '', waiting_on: '',
     verified_at: now.toISOString(), source: 'Meldungen an Veit', changes: [], replies: [], actions: [], action_results: [],
     attachments: [], choices: [], depends_on: [], ...fields});
   const cards = [
@@ -41,6 +42,8 @@ let browser;
       source: 'Private Mailtriage und Assistenz', next: 'Stripe öffnen'}),
     card('notify-migration', 'Migration löscht Spalte X – ok?', {priority: 'normal', priority_source: 'normal', project: 'helio-web'}),
     card('paperclip-attention-openai', 'Connect OpenAI', {urgency: 'low', priority: 'low', priority_source: 'low', project: 'Infrastructure'}),
+    // Seen: waits under "Für später"; search and the priority filter apply there too.
+    card('task:seen-invoice', 'Rechnung Vattenfall prüfen', {unread: false, priority: 'urgent', priority_source: 'urgent', urgency: 'urgent'}),
   ];
   const fixture = {cards, version: 950001, local_action: null, source_error: null, title: 'Synthetic priority test', demo: true,
     csrf: 'synthetic-csrf', delivery_enabled: false, pairing_enabled: false};
@@ -81,7 +84,8 @@ let browser;
   assert.deepEqual(await folded(), ['paperclip-attention-openai']);
   assert.equal(await page.locator('#board .low-fold').evaluate(el => el.open), false, 'Low cards must start folded');
   assert.equal(await page.locator('#nav-count').innerText(), '2', 'Low cards must not count');
-  assert.equal(await page.locator('#metrics [data-status-filter="attention"] b').innerText(), '2', '"Braucht mich" counts like the nav badge');
+  // The "Braucht mich" chip counts what its filter shows: every open decision, seen ones too (app 1.5), without Egal.
+  assert.equal(await page.locator('#metrics [data-status-filter="attention"] b').innerText(), '3', '"Braucht mich" must leave out Egal');
   assert.ok((await page.locator('#board .low-fold summary').innerText()).includes('Egal'));
   assert.ok((await page.locator('[data-card-id="gmail:refund"] .urgency-badge').innerText()).includes('Dringend'));
   assert.ok((await page.locator('[data-card-id="paperclip-attention-openai"] .urgency-badge').textContent()).includes('Egal'), 'folded: hidden, so textContent');
@@ -91,6 +95,16 @@ let browser;
   assert.equal(await page.locator('#board .low-fold').evaluate(el => el.open), true, 'The fold closed on refresh');
   fs.mkdirSync(path.join(root, 'output'), {recursive: true});
   await page.screenshot({path: path.join(root, 'output/priority-forme-desktop.png'), fullPage: true});
+
+  // "Für später" holds the seen card and is not counted.
+  const later = () => page.locator('#board .for-later .card[data-card-id]').evaluateAll(items => items.map(i => i.dataset.cardId));
+  assert.deepEqual(await later(), ['task:seen-invoice']);
+  await page.locator('#search').fill('vattenfall');
+  assert.deepEqual([await visible(), await later()], [[], ['task:seen-invoice']], 'Search must reach "Für später"');
+  await page.locator('#search').fill('');
+  await page.locator('#priority-filter').selectOption('low');
+  assert.deepEqual(await later(), [], 'The priority filter must reach "Für später"');
+  await page.locator('#priority-filter').selectOption('all');
 
   // Search: every word, any order, accents ignored, source and id included.
   await page.locator('#search').fill('ruckerstattung PASCAL');

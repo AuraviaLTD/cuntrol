@@ -23,11 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import lol.cuntrol.app.ui.ChatScreen
-import lol.cuntrol.app.ui.CockpitDetail
 import lol.cuntrol.app.ui.CuntrolTheme
-import lol.cuntrol.app.ui.InboxDetail
-import lol.cuntrol.app.ui.MainScreen
 import lol.cuntrol.app.ui.SettingsScreen
 import lol.cuntrol.app.ui.SetupScreen
 import lol.cuntrol.app.ui.Tab
@@ -35,19 +31,8 @@ import lol.cuntrol.core.Target
 
 object BuildConfigInfo { val version: String = BuildConfig.VERSION_NAME }
 
-sealed interface Screen {
-    data object Main : Screen
-    data class Cockpit(val id: String) : Screen
-    data class Inbox(val id: String) : Screen
-    data class Chat(val id: String) : Screen
-    data object Settings : Screen
-    data object Login : Screen
-}
-
 class MainActivity : ComponentActivity() {
-    private var screen by mutableStateOf<Screen>(Screen.Main)
-    private var tab by mutableStateOf(Tab.ForMe)
-    private var focus by mutableStateOf<String?>(null)
+    private val nav = Nav()
     private var theme by mutableStateOf("system")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,35 +57,27 @@ class MainActivity : ComponentActivity() {
             var busy by remember { mutableStateOf(false) }
             LaunchedEffect(status.loggedIn) { if (status.loggedIn) askForNotifications() }
             CuntrolTheme(theme) {
-                val current = if (!status.loggedIn) Screen.Login else screen
-                BackHandler(enabled = current != Screen.Main && current != Screen.Login) { screen = Screen.Main }
-                when (current) {
+                when (if (!status.loggedIn) Screen.Login else nav.screen) {
                     Screen.Login -> SetupScreen(Repo.settings.baseUrl, Repo.settings.accessClientId ?: "", loginError, busy) { url, id, secret, credential ->
                         busy = true
                         scope.launch {
                             loginError = Repo.connect(url, id, secret, credential)
                             busy = false
-                            if (loginError == null) { screen = Screen.Main; Repo.sync() }
+                            if (loginError == null) { nav.screen = Screen.Main; Repo.sync() }
                         }
                     }
-                    Screen.Main -> MainScreen(data, ops, status, tab, { tab = it; focus = null }, focus,
+                    Screen.Settings -> {
+                        BackHandler { nav.screen = Screen.Main }
+                        SettingsScreen(status, data, ops, Push.describe(this, data), theme,
+                            onPush = { Push.reset(); toast("Push wird eingerichtet …"); scope.launch { Repo.sync() } },
+                            onTheme = { theme = it; Repo.settings.theme = it },
+                            onSignOut = { Repo.signOut(); nav.screen = Screen.Main },
+                            onBack = { nav.screen = Screen.Main })
+                    }
+                    else -> Browse(nav, data, ops, status, toast, snackbar,
                         onRefresh = { scope.launch { Repo.sync() } },
-                        onSettings = { screen = Screen.Settings },
-                        onLogin = { Repo.settings.session = null; scope.launch { Repo.sync() }; loginRequired() },
-                        onCockpit = { screen = Screen.Cockpit(it) },
-                        onInbox = { screen = Screen.Inbox(it) },
-                        onChat = { screen = Screen.Chat(it) },
-                        snackbar = snackbar, toast = toast)
-                    is Screen.Cockpit -> CockpitDetail(data.card(current.id), data, ops, status.online == true, toast,
-                        onChat = { screen = Screen.Chat(current.id) }) { screen = Screen.Main }
-                    is Screen.Chat -> ChatScreen(data.card(current.id), data, ops, status.online == true, toast,
-                        onDetails = { screen = Screen.Cockpit(current.id) }) { screen = Screen.Main }
-                    is Screen.Inbox -> InboxDetail(data.inboxCard(current.id), data, ops, status.online == true, toast) { screen = Screen.Main }
-                    Screen.Settings -> SettingsScreen(status, data, ops, Push.describe(this, data), theme,
-                        onPush = { Push.reset(); toast("Push wird eingerichtet …"); scope.launch { Repo.sync() } },
-                        onTheme = { theme = it; Repo.settings.theme = it },
-                        onSignOut = { Repo.signOut(); screen = Screen.Main },
-                        onBack = { screen = Screen.Main })
+                        onSettings = { nav.screen = Screen.Settings },
+                        onLogin = { Repo.settings.session = null; scope.launch { Repo.sync() }; loginRequired() })
                 }
             }
         }
@@ -119,11 +96,11 @@ class MainActivity : ComponentActivity() {
     private fun open(intent: Intent?) {
         val target = Target.decode(intent?.getStringExtra(EXTRA_TARGET)) ?: return
         when (target.area) {
-            Target.COCKPIT -> screen = Screen.Cockpit(target.id)
-            Target.INBOX -> screen = Screen.Inbox(target.id)
-            Target.OUTBOX -> { screen = Screen.Main; tab = Tab.Outbox }
+            Target.COCKPIT -> nav.openCockpit(target.id)
+            Target.INBOX -> nav.screen = Screen.Inbox(target.id)
+            Target.OUTBOX -> { nav.screen = Screen.Main; nav.tab = Tab.Outbox }
         }
-        focus = target.id
+        nav.focus = target.id
     }
 
     private fun askForNotifications() {

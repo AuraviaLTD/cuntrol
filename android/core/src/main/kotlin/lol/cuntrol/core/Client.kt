@@ -11,9 +11,11 @@ data class HttpRequest(
     val headers: Map<String, String>,
     val body: String? = null,
     val timeoutMs: Long = 30_000,
+    /** Read the response as bytes (pictures) instead of text. */
+    val binary: Boolean = false,
 )
 
-data class HttpResponse(val code: Int, val body: String, val headers: Map<String, List<String>> = emptyMap()) {
+class HttpResponse(val code: Int, val body: String, val headers: Map<String, List<String>> = emptyMap(), val bytes: ByteArray? = null) {
     fun header(name: String): List<String> = headers.entries.filter { it.key.equals(name, ignoreCase = true) }.flatMap { it.value }
 }
 
@@ -105,6 +107,17 @@ class CuntrolClient(
     }
 
     private fun json(r: HttpResponse): JSONObject? = runCatching { JSONObject(r.body) }.getOrNull()
+
+    /** A card picture (`/api/attachments/…`, at most 6 MB). Null when it cannot be read now. */
+    fun image(path: String): ByteArray? = try {
+        require(path.startsWith("/api/attachments/") && ".." !in path)
+        val r = http.execute(HttpRequest("GET", url(path), headers(false) + ("Accept" to "image/png,image/jpeg"), null, 30_000, binary = true))
+        if (r.code == 200 && !blockedByAccess(r)) r.bytes?.takeIf { it.size in 1..(6 shl 20) } else null
+    } catch (e: java.io.IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
 
     /** Cloudflare Access answers for the edge, before anything reaches Cuntrol. */
     private fun blockedByAccess(r: HttpResponse): Boolean =

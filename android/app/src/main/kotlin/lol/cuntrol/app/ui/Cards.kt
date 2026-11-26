@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import lol.cuntrol.app.Repo
+import lol.cuntrol.core.Answers
 import lol.cuntrol.core.Attention
 import lol.cuntrol.core.CockpitCard
 import lol.cuntrol.core.InboxCard
@@ -39,6 +40,7 @@ import lol.cuntrol.core.OpKind
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.OutboxRejected
 import lol.cuntrol.core.Priority
+import lol.cuntrol.core.answeredFromHere
 
 /** Run an outbox action and turn a refusal into a message instead of a crash. */
 fun queue(toast: (String) -> Unit, online: Boolean, done: String, block: () -> Op?) {
@@ -109,6 +111,9 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
     val waitingHere = mine.any { it.state.active || it.state == OpState.UNCLEAR }
     var confirm by rememberSaveable(c.id) { mutableStateOf<String?>(null) }
     var more by rememberSaveable(c.id + ":more") { mutableStateOf(false) }
+    var confirmChoice by rememberSaveable(c.id + ":choice") { mutableStateOf<String?>(null) }
+    var writing by rememberSaveable(c.id + ":writing") { mutableStateOf(false) }
+    var cardDraft by rememberSaveable(c.id + ":carddraft") { mutableStateOf("") }
     Surface(accentTop = if (needs && !waitingHere) p.warn else null, onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(c.project + if (c.visibility == "private") " · PRIVAT" else "", color = p.muted, style = MaterialTheme.typography.bodySmall,
@@ -119,12 +124,38 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         urgencyLabel(a, c)?.let { Spacer(Modifier.padding(top = 4.dp)); Badge(it, urgencyTone(c)) }
         Text(c.title, style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 6.dp))
         DeadlineLine(a, c)
-        if (c.outcome.isNotBlank()) Text(c.outcome, color = p.ink, maxLines = 4, modifier = Modifier.padding(top = 6.dp))
-        if (c.next.isNotBlank()) Text("Als Nächstes: " + c.next, color = p.muted, maxLines = 3, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
-        if (c.waitingOn.isNotBlank() && c.waitingOn != c.next) Text("Wartet auf: " + c.waitingOn, color = p.muted, maxLines = 2,
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+        c.parkedReason?.let { Muted("Zurückgestellt: $it", Modifier.padding(top = 4.dp)) }
+        if (c.outcome.isNotBlank()) Md(c.outcome, Modifier.padding(top = 6.dp), maxLines = 4, source = c.sourceUrl)
+        if (c.next.isNotBlank()) Md("Als Nächstes: " + c.next, Modifier.padding(top = 4.dp), color = p.muted, maxLines = 3,
+            style = MaterialTheme.typography.bodySmall, source = c.sourceUrl)
+        if (c.waitingOn.isNotBlank() && c.waitingOn != c.next) Md("Wartet auf: " + c.waitingOn, Modifier.padding(top = 2.dp), color = p.muted,
+            maxLines = 2, style = MaterialTheme.typography.bodySmall, source = c.sourceUrl)
         c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet.", color = p.warn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-        val choices = if (waitingHere || !c.replyAvailable) emptyList() else a.cardChoices(c)
+        // Paperclip decisions with a form answer through the form's quick answer (app 1.5), like the cockpit's choices.
+        val formCard = a.paperclipFormOpen(c)
+        if (formCard && !answeredFromHere(c, ops)) PaperclipQuickAnswer(c, onOpen = onOpen) { answer ->
+            queue(toast, online, "Antwort wird an Paperclip gesendet.") { Repo.paperclipAnswer(c, answer) }
+        }
+        // Every other card that needs Veit: the server's offer (cuntrol/card_answers.py). Never both on one card.
+        val offer = c.answerOffer.takeUnless { formCard }
+        if (offer != null && !waitingHere && c.needsOwner && Answers.canAnswer(a, c)) {
+            Column(Modifier.padding(top = 10.dp)) {
+                (if (more) offer.choices else offer.choices.take(3)).forEach { ch ->
+                    ChoiceButton(ch.label + if (ch.confirm) "  ?" else "", enabled = true) { confirmChoice = ch.id }
+                }
+                if (offer.choices.size > 3 && !more) QuietButton("Weitere ${offer.choices.size - 3} Antworten") { more = true }
+                if (offer.freeText) {
+                    if (!writing) QuietButton(if (offer.choices.isEmpty()) "Antwort schreiben" else "Andere Antwort schreiben") { writing = true }
+                    else {
+                        OutlinedTextField(cardDraft, { if (it.length <= 8000) cardDraft = it }, Modifier.fillMaxWidth().padding(top = 6.dp),
+                            placeholder = { Text(Answers.placeholder(c)) }, minLines = 2)
+                        if (offer.note.isNotBlank()) Muted(offer.note)
+                        Outline("Senden", enabled = cardDraft.isNotBlank()) { confirm = cardDraft.trim() }
+                    }
+                }
+            }
+        }
+        val choices = if (offer != null || waitingHere || !c.replyAvailable) emptyList() else a.cardChoices(c)
         if (choices.isNotEmpty()) {
             Column(Modifier.padding(top = 10.dp)) {
                 (if (more) choices else choices.take(3)).forEach { ChoiceButton(it, enabled = true) { confirm = it } }
@@ -133,7 +164,7 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         }
         c.replies.firstOrNull()?.let { r ->
             Column(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(p.soft).padding(10.dp)) {
-                Text("Deine Antwort · " + (Attention.DELIVERY_LABELS[r.state] ?: r.state), color = p.accent, fontWeight = FontWeight.SemiBold,
+                Text("Deine Antwort · " + Answers.deliveryLabel(c, r.state), color = p.accent, fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.bodySmall)
                 Text(r.body.take(250), color = p.ink, style = MaterialTheme.typography.bodySmall)
                 if (r.revision != c.revision) Muted("Antwort auf den vorherigen Kartenstand")
@@ -143,13 +174,25 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Muted(agoIso(c.verifiedAt), Modifier.weight(1f))
             if (c.unread) QuietButton("Gesehen") { queue(toast, online, "Als gesehen markiert.") { Repo.seen(c) } }
+            if (c.archived && !c.ownerUnavailable) QuietButton("Wiederherstellen") {
+                queue(toast, online, "Wird wiederhergestellt.") { Repo.archive(c, false) }
+            }
             Text(if (needs) "Ansehen & antworten ↗" else "Ansehen ↗", color = p.accent, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable(onClick = onOpen).padding(8.dp))
         }
     }
     confirm?.let { choice ->
         ConfirmSend("Antwort senden?", "„$choice“\n\nan: ${c.title}" + if (online) "" else "\n\nOhne Netz wartet die Antwort im Ausgang.",
-            onConfirm = { queue(toast, online, "Antwort wird gesendet.") { Repo.reply(c, choice) } }, onDismiss = { confirm = null })
+            onConfirm = { queue(toast, online, "Antwort wird gesendet.") { Repo.reply(c, choice).also { if (choice == cardDraft.trim()) { cardDraft = ""; writing = false } } } },
+            onDismiss = { confirm = null })
+    }
+    confirmChoice?.let { id ->
+        val offer = c.answerOffer
+        val ch = offer?.choices?.firstOrNull { it.id == id }
+        if (offer != null && ch != null) ConfirmSend(if (ch.confirm) "${ch.label}?" else "Antwort senden?",
+            "„${ch.label}“\n\nan: ${offer.target} · ${c.title}" + (if (offer.note.isNotBlank()) "\n\n${offer.note}" else "") +
+                if (online) "" else "\n\nOhne Netz wartet die Antwort im Ausgang.",
+            onConfirm = { queue(toast, online, "Antwort wird gesendet.") { Repo.replyChoice(c, ch.label, ch) } }, onDismiss = { confirmChoice = null })
     }
 }
 
@@ -178,7 +221,7 @@ fun SupportCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boole
             Text(" · ${c.customer} · ${agoIso(c.askedAt)}", color = p.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             if (!c.isOpen) Badge("Erledigt", "ok") else if (here) Badge("Im Ausgang", "inbox")
         }
-        Text(c.question.ifEmpty { c.title }, color = p.ink, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+        Md(c.question.ifEmpty { c.title }, Modifier.padding(top = 6.dp, bottom = 8.dp))
         if (open) {
             c.options.forEachIndexed { i, o ->
                 val rec = i == c.recommended
@@ -235,7 +278,7 @@ fun ClaudeCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boolea
     val opening = mine.any { it.kind == OpKind.INBOX_OPEN && it.state.active }
     Surface(modifier = if (focused) Modifier.border(3.dp, p.inboxAccent, RoundedCornerShape(14.dp)) else Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(c.title, color = p.ink, modifier = Modifier.weight(1f))
+            Md(c.title, Modifier.weight(1f))
             if (!c.isOpen) Badge("Beantwortet", "ok")
         }
         Muted("gefragt ${agoIso(c.askedAt)}", Modifier.padding(top = 2.dp))
@@ -294,7 +337,7 @@ fun SupportInfoCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: B
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             c.todoKind?.let { Badge(it, "inbox") }
         }
-        Text(c.title, color = p.ink, modifier = Modifier.padding(top = 6.dp))
+        Md(c.title, Modifier.padding(top = 6.dp))
         when {
             c.isAlarm -> Muted(if (open) c.outcome else "Behoben ${agoIso(c.answeredAt)}.", Modifier.padding(top = 4.dp))
             c.isTodo -> {

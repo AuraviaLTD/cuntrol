@@ -220,7 +220,7 @@ class DesktopQuestionTests(unittest.TestCase):
     def cockpit(self, id, **extra):
         return dict({'id': id, 'title': 'Ship it?', 'project': 'Demo', 'kind': 'Task', 'status': 'BLOCKER', 'next': 'Decide',
                      'needs_owner': True, 'choices': [], 'thread_id': 'thread-1', 'visibility': 'team', 'revision': 'r1',
-                     'replies': [], 'reply_delivery': {'available': True}}, **extra)
+                     'replies': [], 'reply_delivery': {'available': True}, 'unread': True}, **extra)  # unread: only new ones ring
 
     def test_rank_and_low_cards_never_ring(self):
         today = date(2026, 11, 25)

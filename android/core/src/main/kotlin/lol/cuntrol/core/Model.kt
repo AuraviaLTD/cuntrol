@@ -54,15 +54,29 @@ class CockpitCard(val json: JSONObject) {
     val paperclipExecution: String? = json.str("paperclip_execution")
     val replyAvailable: Boolean = json.obj("reply_delivery")?.bool("available") ?: false
     val replyUnavailableMessage: String = json.obj("reply_delivery")?.text("message") ?: ""
+    /** What can be answered on this card here (cuntrol/card_answers.py); null from older servers. */
+    val answerOffer: AnswerOffer? = AnswerOffer.of(json.obj("answer_offer"))
     val replies: List<Reply> = json.arr("replies").objects().map {
         Reply(it.text("id"), it.text("revision"), it.text("body"), it.text("state"), it.text("receipt"), it.double("at") ?: 0.0)
     }
     val changes: List<Change> = json.arr("changes").objects().map { Change(it.text("summary"), it.double("at") ?: 0.0) }
 
     val isPaperclip: Boolean get() = id.startsWith("paperclip-")
-    /** A Paperclip decision with questions or a confirmation: answered with the cockpit's form, not free text. */
+    /** A Paperclip decision with questions or a confirmation: answered with the form (PaperclipForm.kt), never free text. */
     val paperclipForm: Boolean = json.has("paperclip_questions") || json.has("paperclip_confirmation")
+    val paperclipConfirmation: PaperclipConfirmation? = json.obj("paperclip_confirmation")?.let {
+        PaperclipConfirmation(it.text("prompt"), it.text("accept"), it.text("reject"), it.bool("reject_requires_reason") == true)
+    }
+    val paperclipQuestions: List<PaperclipQuestion> = json.arr("paperclip_questions").objects().map { q ->
+        PaperclipQuestion(
+            prompt = q.text("prompt"), required = q.bool("required") == true, helpText = q.text("help_text"),
+            allowOther = q.bool("allow_other") == true, multiple = q.str("selection_mode") == "multiple",
+            options = q.arr("options").objects().map { PaperclipOption(it.text("label"), it.bool("free_text") == true) },
+        )
+    }
     val ownerUnavailable: Boolean get() = ownerState == "archived" || ownerState == "removed"
+    /** Why the tidy rule set this card aside ("parked"); null when it was not, or was restored by hand. */
+    val parkedReason: String? = json.obj("parked")?.takeIf { it.str("state") == "parked" }?.let { it.text("reason").ifBlank { "lange unverändert" } }
 }
 
 /** The result Cuntrol stored for an answer to one inbox question instance. */

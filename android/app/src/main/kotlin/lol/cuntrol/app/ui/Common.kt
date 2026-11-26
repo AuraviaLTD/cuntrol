@@ -116,9 +116,8 @@ fun Empty(title: String, text: String = "") {
 
 /** A cockpit choice, coloured by tone like the web cockpit. */
 @Composable
-fun ChoiceButton(choice: String, enabled: Boolean, onClick: () -> Unit) {
+fun ChoiceButton(choice: String, enabled: Boolean = true, tone: String = Attention.choiceTone(choice), onClick: () -> Unit) {
     val p = palette
-    val tone = Attention.choiceTone(choice)
     val (fg, bg) = when (tone) { "positive" -> p.positive to p.positiveBg; "negative" -> p.negative to p.negativeBg; else -> p.neutral to p.neutralBg }
     val symbol = when (tone) { "positive" -> "✓"; "negative" -> "×"; else -> "•" }
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp)).border(2.dp, if (enabled) fg else p.line, RoundedCornerShape(10.dp))

@@ -63,7 +63,7 @@
     "host_id": "local",
     "choices": [],
     "revision": "b3a4f46fc8c13651c4b58cb7530d00af7a741a72f2e74cac09af307a7dca0688",
-    "unread": true,
+    "unread": false,
     "archived": false,
     "archived_at": null,
     "changes": [
@@ -126,22 +126,23 @@
     "attention_group": null
    },
    {
-    "id": "task:demo-newsletter",
-    "title": "Newsletter-Abo kündigen?",
-    "project": "Demo Privat",
+    "id": "paperclip-attention-issue_thread_interaction-00000000-0000-4000-8000-000000000001",
+    "title": "Demo-Newsletter an alle Testkunden senden?",
+    "project": "Paperclip",
     "kind": "Execution",
     "status": "Waiting",
-    "outcome": "Ein altes Abo schickt wöchentlich Werbung.",
-    "next": "Kündigen oder behalten.",
+    "outcome": "Demo-Newsletter an alle Testkunden senden?",
+    "next": "Paperclip wartet auf deine Freigabe.",
     "needs_owner": true,
-    "thread_id": "demo-thread-2",
-    "verified_at": "2026-11-21T18:00:00Z",
-    "visibility": "team",
-    "source": "Demo",
-    "host_id": "local",
+    "thread_id": null,
+    "verified_at": "2026-11-22T01:00:00Z",
+    "visibility": "private",
     "choices": [],
-    "revision": "demo-newsletter-1",
-    "unread": false,
+    "urgency": "normal",
+    "source": "Paperclip",
+    "host_id": "local",
+    "revision": "1111111111111111111111111111111111111111111111111111111111111111",
+    "unread": true,
     "archived": false,
     "archived_at": null,
     "changes": [],
@@ -155,13 +156,138 @@
      "message": ""
     },
     "archived_manually": false,
-    "urgency": "low",
+    "actions": [],
+    "action_results": [],
+    "attention_group": "paperclip:00000000-0000-4000-8000-000000000001",
+    "source_url": "https://paperclip.example/AUR/issues/AUR-41#interaction-00000000-0000-4000-8000-000000000001",
+    "evidence": "Paperclip issue=00000000-0000-4000-9000-000000000001; interaction/decision=00000000-0000-4000-8000-000000000001; sourceKind=issue_thread_interaction",
+    "details": "Entwurf und Empfängerliste sind **geprüft**.\n\n- Vorschau: [Entwurf ansehen](/AUR/issues/AUR-41)\n- Zielgruppe: 120 fiktive Testkunden\n- Versand: *sofort* nach Freigabe",
+    "paperclip_confirmation": {
+     "prompt": "Demo-Newsletter an alle Testkunden senden?",
+     "accept": "Ja, senden",
+     "reject": "Nein, anders",
+     "reject_requires_reason": true
+    }
+   },
+   {
+    "id": "paperclip-attention-issue_thread_interaction-00000000-0000-4000-8000-000000000002",
+    "title": "Fragen zum Demo-Shop-Umzug",
+    "project": "Paperclip",
+    "kind": "Execution",
+    "status": "Waiting",
+    "outcome": "Der Agent braucht **zwei Angaben**, bevor er weitermacht:\n- die neue Domain\n- was vor dem Umzug passieren soll\n\nDetails stehen in `MIGRATION.md`.",
+    "next": "Beantworte die Fragen in Paperclip.",
+    "needs_owner": true,
+    "thread_id": null,
+    "verified_at": "2026-11-22T01:00:00Z",
+    "visibility": "private",
+    "choices": [],
+    "urgency": "normal",
+    "source": "Paperclip",
+    "host_id": "local",
+    "revision": "2222222222222222222222222222222222222222222222222222222222222222",
+    "unread": true,
+    "archived": false,
+    "archived_at": null,
+    "changes": [],
+    "replies": [],
+    "owner_state": "unknown",
+    "owner_archived_at": null,
+    "owner_state_stale": false,
+    "source_error": null,
+    "reply_delivery": {
+     "available": true,
+     "message": ""
+    },
+    "archived_manually": false,
+    "actions": [],
+    "action_results": [],
+    "attention_group": "paperclip:00000000-0000-4000-8000-000000000002",
+    "source_url": "https://paperclip.example/AUR/issues/AUR-42#interaction-00000000-0000-4000-8000-000000000002",
+    "evidence": "Paperclip issue=00000000-0000-4000-9000-000000000002; interaction/decision=00000000-0000-4000-8000-000000000002; sourceKind=issue_thread_interaction",
+    "paperclip_questions": [
+     {
+      "prompt": "Welche Domain soll der Demo-Shop bekommen?",
+      "required": true,
+      "help_text": "Nur eine Auswahl.",
+      "allow_other": false,
+      "selection_mode": "single",
+      "options": [
+       {
+        "label": "shop.example",
+        "free_text": false
+       },
+       {
+        "label": "demo.example",
+        "free_text": false
+       },
+       {
+        "label": "Andere Domain",
+        "free_text": true
+       }
+      ]
+     },
+     {
+      "prompt": "Was soll vor dem Umzug passieren?",
+      "required": false,
+      "help_text": "",
+      "allow_other": true,
+      "selection_mode": "multiple",
+      "options": [
+       {
+        "label": "Backup",
+        "free_text": false
+       },
+       {
+        "label": "Wartungsseite",
+        "free_text": false
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "task:demo-parked",
+    "title": "Altes Angebot nachfassen?",
+    "project": "Demo Studio",
+    "kind": "Execution",
+    "status": "Waiting",
+    "outcome": "Das Angebot liegt seit Wochen beim Kunden.",
+    "next": "Nachfassen oder schließen.",
+    "needs_owner": true,
+    "thread_id": "demo-thread",
+    "verified_at": "2026-11-22T01:00:00Z",
+    "visibility": "team",
+    "choices": [
+     "Ja, nachfassen",
+     "Nein, schließen"
+    ],
+    "urgency": "normal",
+    "source": "Demo",
+    "host_id": "local",
+    "revision": "7777777777777777777777777777777777777777777777777777777777777777",
+    "unread": false,
+    "archived": true,
+    "archived_at": 1795000000.0,
+    "changes": [],
+    "replies": [],
+    "owner_state": "unknown",
+    "owner_archived_at": null,
+    "owner_state_stale": false,
+    "source_error": null,
+    "reply_delivery": {
+     "available": true,
+     "message": ""
+    },
+    "archived_manually": false,
     "actions": [],
     "action_results": [],
     "attention_group": null,
-    "priority": "low",
-    "priority_source": "low",
-    "priority_manual": null
+    "parked": {
+     "state": "parked",
+     "reason": "seit 30 Tagen unverändert",
+     "at": 1795000000.0
+    }
    }
   ],
   "telegram_groups": [],

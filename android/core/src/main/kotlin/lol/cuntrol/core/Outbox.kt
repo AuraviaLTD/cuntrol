@@ -48,6 +48,10 @@ data class Op(
     val text: String? = null,
     val option: Int? = null,
     val flag: Boolean? = null,
+    /** A Paperclip form answer: the structured selection (JSON) bound to [text], its receipt. */
+    val response: String? = null,
+    /** A server choice on the card (cuntrol/card_answers.py): the cockpit maps its id to text and side effects. */
+    val choice: String? = null,
     /** What Veit sees in the outbox: the answer, or the action. */
     val label: String,
     /** Card title at tap time, so the outbox stays readable after the card is gone. */
@@ -64,6 +68,8 @@ data class Op(
         .put("op_id", opId).put("kind", kind.wire).put("card", cardId).put("expected", expected)
         .put("known_replies", stringsToJson(knownReplies))
         .put("text", text ?: JSONObject.NULL).put("option", option ?: JSONObject.NULL).put("flag", flag ?: JSONObject.NULL)
+        .put("paperclip_response", response ?: JSONObject.NULL)
+        .put("choice", choice ?: JSONObject.NULL)
         .put("label", label).put("card_title", cardTitle).put("created_at", createdAt).put("updated_at", updatedAt)
         .put("state", state.name).put("result", result).put("message", message).put("attempts", attempts)
 
@@ -75,12 +81,16 @@ data class Op(
             text?.let { b.put("text", it) }
             option?.let { b.put("option", it) }
             flag?.let { b.put("flag", it) }
+            response?.let { b.put("paperclip_response", JSONObject(it)) }
+            choice?.let { b.put("choice", it) }
         }
 
     companion object {
         fun fromJson(j: JSONObject): Op = Op(
             opId = j.text("op_id"), kind = OpKind.of(j.text("kind")), cardId = j.text("card"), expected = j.text("expected"),
             knownReplies = j.arr("known_replies").strings(), text = j.str("text"), option = j.int("option"), flag = j.bool("flag"),
+            response = j.str("paperclip_response"),
+            choice = j.str("choice"),
             label = j.text("label"), cardTitle = j.text("card_title"), createdAt = j.optLong("created_at"),
             updatedAt = j.optLong("updated_at"), state = OpState.valueOf(j.text("state")), result = j.text("result"),
             message = j.text("message"), attempts = j.optInt("attempts"),
@@ -139,7 +149,7 @@ interface OpTransport {
 
 class OutboxRejected(message: String) : Exception(message)
 
-const val PAPERCLIP_FORM = "Diese Paperclip-Entscheidung beantwortest du im Cockpit mit dem Formular."
+const val PAPERCLIP_FORM = "Diese Paperclip-Entscheidung beantwortest du mit dem Formular auf der Karte."
 
 data class DrainReport(
     val attempted: Int = 0,
@@ -178,11 +188,15 @@ class Outbox(
 
     // ------------------------------------------------------------ enqueue
 
-    fun reply(card: CockpitCard, text: String, label: String = text): Op {
+    fun reply(card: CockpitCard, text: String, label: String = text, choice: String? = null): Op {
         val body = text.trim()
         if (body.isEmpty() || body.length > 8000) throw OutboxRejected("Bitte eine Antwort mit höchstens 8.000 Zeichen eingeben.")
-        if (card.paperclipForm) throw OutboxRejected(PAPERCLIP_FORM)
-        val exclusive = card.needsOwner && card.choices.isNotEmpty()
+        // A server offer takes free text on a Paperclip question as a comment on its task.
+        if (card.paperclipForm && card.answerOffer == null) throw OutboxRejected(PAPERCLIP_FORM)
+        if (choice != null && card.answerOffer?.choices?.none { it.id == choice } != false) {
+            throw OutboxRejected("Diese Auswahl gibt es auf der Karte nicht mehr.")
+        }
+        val exclusive = (card.needsOwner && card.choices.isNotEmpty()) || choice != null
         val mine = forCard(card.id).filter { it.kind == OpKind.REPLY }
         if (mine.any { it.expected == card.revision && blocksAnother(it) && (exclusive || it.text == body) }) {
             throw OutboxRejected("Für diesen Kartenstand wartet schon eine Antwort im Ausgang.")
@@ -190,8 +204,23 @@ class Outbox(
         // Replies queued earlier from this phone are known: they must not count as
         // "answered elsewhere" when this one is delivered after them.
         val known = (card.replies.map { it.id } + mine.map { it.opId }).distinct()
-        return add(Op(newId(), OpKind.REPLY, card.id, card.revision, known, text = body, label = label,
+        return add(Op(newId(), OpKind.REPLY, card.id, card.revision, known, text = body, choice = choice, label = label,
             cardTitle = card.title, createdAt = clock()))
+    }
+
+    /**
+     * A Paperclip form answer ([PaperclipForm]). It travels as a reply op carrying the
+     * selection, so the ledger's rules hold unchanged: at most once per op id, only on
+     * the card revision Veit saw, never after an answer from elsewhere. A native
+     * decision takes one answer: nothing new while an earlier one may still arrive.
+     */
+    fun paperclipAnswer(card: CockpitCard, answer: PaperclipAnswer): Op {
+        if (!card.paperclipForm) throw OutboxRejected("Diese Karte hat kein Paperclip-Formular.")
+        val mine = forCard(card.id).filter { it.kind == OpKind.REPLY }
+        if (answeredFromHere(card, mine)) throw OutboxRejected("Für diese Entscheidung wartet schon eine Antwort im Ausgang.")
+        val known = (card.replies.map { it.id } + mine.map { it.opId }).distinct()
+        return add(Op(newId(), OpKind.REPLY, card.id, card.revision, known, text = answer.text, response = answer.response.toString(),
+            label = answer.text, cardTitle = card.title, createdAt = clock()))
     }
 
     fun archive(card: CockpitCard, archived: Boolean): Op =

@@ -2,6 +2,7 @@
 
     cuntrol notify -t <Projekt> -p <Frage> [--url https://…] [--details TEXT] [--key KEY] [--priority urgent|normal|low]
     cuntrol notify --done KEY
+    cuntrol notify --answer KEY
     cuntrol notify --list
 
 Writes one private checkpoint record into the notify source (a folder that
@@ -199,6 +200,20 @@ def done(key, records_dir=None, outcome=None):
     return record
 
 
+def answer(key, state=None):
+    """Veit's newest answer on the card, given on the card in Cuntrol (web or app), or None.
+
+    The cockpit stores it like any reply (cuntrol/card_answers.py, route "notify"); this
+    reads the cockpit database read-only, like `confirm`.
+    """
+    rid = key if key.startswith(PREFIX) else card_id(key)
+    state = Path(state or STATE)
+    with sqlite3.connect(f'file:{state / "cuntrol.sqlite3"}?mode=ro', uri=True, timeout=5) as db:
+        row = db.execute("SELECT body,at FROM replies WHERE card=? AND state IN ('delivered','demo') "
+                         "ORDER BY at DESC LIMIT 1", (rid,)).fetchone()
+    return {'id': rid, 'answer': row[0], 'at': now_iso(row[1])} if row else None
+
+
 def push_key(card):
     """The key Cuntrol's FCM loop uses for an open cockpit question (app_api.AppPush.open_questions)."""
     return 'c:' + hashlib.sha256('\0'.join([card['id'], card.get('title', ''), card.get('next', ''),
@@ -259,6 +274,7 @@ def main(argv=None):
     parser.add_argument('--urgency', choices=URGENCIES, help='älterer Name; critical = dringend mit Frist')
     parser.add_argument('--source', default='cuntrol notify', help='wer die Karte anlegt (für den Nachweis)')
     parser.add_argument('--done', metavar='KEY', help='Karte mit dieser Kennung (oder ID) als erledigt markieren')
+    parser.add_argument('--answer', metavar='KEY', help='Veits Antwort auf diese Karte ausgeben (Exit 2: noch keine)')
     parser.add_argument('--list', action='store_true', help='offene Notify-Karten zeigen')
     parser.add_argument('--no-wait', action='store_true', help='nicht auf Cockpit und Push warten')
     parser.add_argument('--json', action='store_true', help='Ergebnis als JSON ausgeben')
@@ -274,6 +290,19 @@ def main(argv=None):
             if record.get('status') != 'Done':
                 print(f"{record['id']}\t{record.get('project')}\t{record.get('title')}")
         return 0
+    if args.answer:
+        try:
+            given = answer(args.answer)
+        except sqlite3.Error as exc:
+            print(f'cuntrol notify: Cuntrol-Datenbank nicht lesbar: {exc}', file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(given or {'id': args.answer, 'answer': None}, ensure_ascii=False))
+        elif given:
+            print(given['answer'])
+        else:
+            print(f'Noch keine Antwort auf {args.answer}.', file=sys.stderr)
+        return 0 if given else 2
     try:
         if args.done:
             record = done(args.done)

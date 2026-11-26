@@ -28,6 +28,27 @@
             </intent-filter>
         </activity>
 
+        <!-- One question as a bubble: the card with its pictures and the normal answer flow. -->
+        <activity
+            android:name=".BubbleActivity"
+            android:exported="false"
+            android:allowEmbedded="true"
+            android:resizeableActivity="true"
+            android:documentLaunchMode="always"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Answers from the notification shade (options, written text, confirm). -->
+        <receiver
+            android:name=".NotifyReceiver"
+            android:exported="false" />
+
+        <!-- Card pictures for the shade and bubbles: read-only, decrypted per read, granted per notification. -->
+        <provider
+            android:name=".ImageProvider"
+            android:authorities="${applicationId}.images"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <!-- Google FCM: wake-ups without content. Firebase starts in CuntrolApp with the project
              Cuntrol names in the sync, so the provider that would start it from resources goes. -->
         <service

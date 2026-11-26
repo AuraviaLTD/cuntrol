@@ -42,6 +42,7 @@ class OkHttpHttp : Http {
             .build().newCall(builder.build())
         try {
             call.execute().use { r ->
+                if (request.binary) return HttpResponse(r.code, "", r.headers.toMultimap(), r.body?.bytes())
                 return HttpResponse(r.code, r.body?.string() ?: "", r.headers.toMultimap())
             }
         } catch (e: IOException) {

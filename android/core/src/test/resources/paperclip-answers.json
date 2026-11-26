@@ -1,0 +1,528 @@
+{
+ "_comment": "Paperclip form answers. Android (PaperclipFormTest) builds them; the server (tests/test_app_api.py) must accept exactly these. Keep cuntrol/web/app.js submitPaperclipForm in step.",
+ "cases": [
+  {
+   "name": "accept ignores a typed reason",
+   "card": {
+    "paperclip_confirmation": {
+     "prompt": "Rollout für alle Kunden fortsetzen?",
+     "accept": "Ja, fortsetzen",
+     "reject": "Nein, später",
+     "reject_requires_reason": true
+    }
+   },
+   "input": {
+    "accept": true,
+    "reason": "wird ignoriert"
+   },
+   "text": "Rollout für alle Kunden fortsetzen?\nAntwort: Ja, fortsetzen",
+   "response": {
+    "decision": "accept",
+    "reason": ""
+   }
+  },
+  {
+   "name": "reject with a trimmed reason",
+   "card": {
+    "paperclip_confirmation": {
+     "prompt": "Rollout für alle Kunden fortsetzen?",
+     "accept": "Ja, fortsetzen",
+     "reject": "Nein, später",
+     "reject_requires_reason": true
+    }
+   },
+   "input": {
+    "accept": false,
+    "reason": "  Erst nach dem Wochenende  "
+   },
+   "text": "Rollout für alle Kunden fortsetzen?\nAntwort: Nein, später\nBegründung / Alternative: Erst nach dem Wochenende",
+   "response": {
+    "decision": "reject",
+    "reason": "Erst nach dem Wochenende"
+   }
+  },
+  {
+   "name": "reject without the required reason",
+   "card": {
+    "paperclip_confirmation": {
+     "prompt": "Rollout für alle Kunden fortsetzen?",
+     "accept": "Ja, fortsetzen",
+     "reject": "Nein, später",
+     "reject_requires_reason": true
+    }
+   },
+   "input": {
+    "accept": false,
+    "reason": "   "
+   },
+   "error": "Bitte beschreibe die andere Entscheidung."
+  },
+  {
+   "name": "reject without an optional reason",
+   "card": {
+    "paperclip_confirmation": {
+     "prompt": "Rollout für alle Kunden fortsetzen?",
+     "accept": "Ja, fortsetzen",
+     "reject": "Nein, später",
+     "reject_requires_reason": false
+    }
+   },
+   "input": {
+    "accept": false,
+    "reason": ""
+   },
+   "text": "Rollout für alle Kunden fortsetzen?\nAntwort: Nein, später",
+   "response": {
+    "decision": "reject",
+    "reason": ""
+   }
+  },
+  {
+   "name": "questions with details, several choices and other",
+   "card": {
+    "paperclip_questions": [
+     {
+      "prompt": "Welche Region zuerst?",
+      "required": true,
+      "help_text": "Nur eine Region.",
+      "allow_other": false,
+      "selection_mode": "single",
+      "options": [
+       {
+        "label": "Europa",
+        "free_text": false
+       },
+       {
+        "label": "Andere Region",
+        "free_text": true
+       }
+      ]
+     },
+     {
+      "prompt": "Was soll vorher passieren?",
+      "required": false,
+      "help_text": "",
+      "allow_other": true,
+      "selection_mode": "multiple",
+      "options": [
+       {
+        "label": "Backup",
+        "free_text": false
+       },
+       {
+        "label": "Ankündigung",
+        "free_text": false
+       },
+       {
+        "label": "Smoke-Test",
+        "free_text": false
+       }
+      ]
+     }
+    ]
+   },
+   "input": {
+    "answers": [
+     {
+      "picked": [
+       1
+      ],
+      "texts": {
+       "1": " Südamerika "
+      },
+      "other": ""
+     },
+     {
+      "picked": [
+       2,
+       0
+      ],
+      "texts": {},
+      "other": " Kunden-Mail "
+     }
+    ]
+   },
+   "text": "Welche Region zuerst?\nAntwort: Andere Region: Südamerika\n\nWas soll vorher passieren?\nAntwort: Backup; Smoke-Test; Kunden-Mail",
+   "response": {
+    "answers": [
+     {
+      "selections": [
+       {
+        "option": 1,
+        "text": "Südamerika"
+       }
+      ],
+      "other": ""
+     },
+     {
+      "selections": [
+       {
+        "option": 0,
+        "text": ""
+       },
+       {
+        "option": 2,
+        "text": ""
+       }
+      ],
+      "other": "Kunden-Mail"
+     }
+    ]
+   }
+  },
+  {
+   "name": "optional question left empty; details only on free-text options",
+   "card": {
+    "paperclip_questions": [
+     {
+      "prompt": "Welche Region zuerst?",
+      "required": true,
+      "help_text": "Nur eine Region.",
+      "allow_other": false,
+      "selection_mode": "single",
+      "options": [
+       {
+        "label": "Europa",
+        "free_text": false
+       },
+       {
+        "label": "Andere Region",
+        "free_text": true
+       }
+      ]
+     },
+     {
+      "prompt": "Was soll vorher passieren?",
+      "required": false,
+      "help_text": "",
+      "allow_other": true,
+      "selection_mode": "multiple",
+      "options": [
+       {
+        "label": "Backup",
+        "free_text": false
+       },
+       {
+        "label": "Ankündigung",
+        "free_text": false
+       },
+       {
+        "label": "Smoke-Test",
+        "free_text": false
+       }
+      ]
+     }
+    ]
+   },
+   "input": {
+    "answers": [
+     {
+      "picked": [
+       0
+      ],
+      "texts": {
+       "0": "kein Feld dafür"
+      },
+      "other": ""
+     },
+     {
+      "picked": [],
+      "texts": {},
+      "other": ""
+     }
+    ]
+   },
+   "text": "Welche Region zuerst?\nAntwort: Europa",
+   "response": {
+    "answers": [
+     {
+      "selections": [
+       {
+        "option": 0,
+        "text": ""
+       }
+      ],
+      "other": ""
+     },
+     {
+      "selections": [],
+      "other": ""
+     }
+    ]
+   }
+  },
+  {
+   "name": "other only where the question allows it",
+   "card": {
+    "paperclip_questions": [
+     {
+      "prompt": "Welche Region zuerst?",
+      "required": true,
+      "help_text": "Nur eine Region.",
+      "allow_other": false,
+      "selection_mode": "single",
+      "options": [
+       {
+        "label": "Europa",
+        "free_text": false
+       },
+       {
+        "label": "Andere Region",
+        "free_text": true
+       }
+      ]
+     },
+     {
+      "prompt": "Was soll vorher passieren?",
+      "required": false,
+      "help_text": "",
+      "allow_other": true,
+      "selection_mode": "multiple",
+      "options": [
+       {
+        "label": "Backup",
+        "free_text": false
+       },
+       {
+        "label": "Ankündigung",
+        "free_text": false
+       },
+       {
+        "label": "Smoke-Test",
+        "free_text": false
+       }
+      ]
+     }
+    ]
+   },
+   "input": {
+    "answers": [
+     {
+      "picked": [
+       0
+      ],
+      "texts": {},
+      "other": "nicht erlaubt"
+     },
+     {
+      "picked": [],
+      "texts": {},
+      "other": "Bitte vorher Bescheid geben"
+     }
+    ]
+   },
+   "text": "Welche Region zuerst?\nAntwort: Europa\n\nWas soll vorher passieren?\nAntwort: Bitte vorher Bescheid geben",
+   "response": {
+    "answers": [
+     {
+      "selections": [
+       {
+        "option": 0,
+        "text": ""
+       }
+      ],
+      "other": ""
+     },
+     {
+      "selections": [],
+      "other": "Bitte vorher Bescheid geben"
+     }
+    ]
+   }
+  },
+  {
+   "name": "required question unanswered",
+   "card": {
+    "paperclip_questions": [
+     {
+      "prompt": "Welche Region zuerst?",
+      "required": true,
+      "help_text": "Nur eine Region.",
+      "allow_other": false,
+      "selection_mode": "single",
+      "options": [
+       {
+        "label": "Europa",
+        "free_text": false
+       },
+       {
+        "label": "Andere Region",
+        "free_text": true
+       }
+      ]
+     },
+     {
+      "prompt": "Was soll vorher passieren?",
+      "required": false,
+      "help_text": "",
+      "allow_other": true,
+      "selection_mode": "multiple",
+      "options": [
+       {
+        "label": "Backup",
+        "free_text": false
+       },
+       {
+        "label": "Ankündigung",
+        "free_text": false
+       },
+       {
+        "label": "Smoke-Test",
+        "free_text": false
+       }
+      ]
+     }
+    ]
+   },
+   "input": {
+    "answers": [
+     {
+      "picked": [],
+      "texts": {},
+      "other": ""
+     },
+     {
+      "picked": [
+       0
+      ],
+      "texts": {},
+      "other": ""
+     }
+    ]
+   },
+   "error": "Bitte beantworte alle Pflichtfragen.",
+   "question": 0
+  },
+  {
+   "name": "free-text option without details",
+   "card": {
+    "paperclip_questions": [
+     {
+      "prompt": "Welche Region zuerst?",
+      "required": true,
+      "help_text": "Nur eine Region.",
+      "allow_other": false,
+      "selection_mode": "single",
+      "options": [
+       {
+        "label": "Europa",
+        "free_text": false
+       },
+       {
+        "label": "Andere Region",
+        "free_text": true
+       }
+      ]
+     },
+     {
+      "prompt": "Was soll vorher passieren?",
+      "required": false,
+      "help_text": "",
+      "allow_other": true,
+      "selection_mode": "multiple",
+      "options": [
+       {
+        "label": "Backup",
+        "free_text": false
+       },
+       {
+        "label": "Ankündigung",
+        "free_text": false
+       },
+       {
+        "label": "Smoke-Test",
+        "free_text": false
+       }
+      ]
+     }
+    ]
+   },
+   "input": {
+    "answers": [
+     {
+      "picked": [
+       1
+      ],
+      "texts": {
+       "1": "  "
+      },
+      "other": ""
+     },
+     {
+      "picked": [],
+      "texts": {},
+      "other": ""
+     }
+    ]
+   },
+   "error": "Bitte ergänze die Angaben zur gewählten Option.",
+   "question": 0
+  },
+  {
+   "name": "two choices on a single-choice question",
+   "card": {
+    "paperclip_questions": [
+     {
+      "prompt": "Welche Region zuerst?",
+      "required": true,
+      "help_text": "Nur eine Region.",
+      "allow_other": false,
+      "selection_mode": "single",
+      "options": [
+       {
+        "label": "Europa",
+        "free_text": false
+       },
+       {
+        "label": "Andere Region",
+        "free_text": true
+       }
+      ]
+     },
+     {
+      "prompt": "Was soll vorher passieren?",
+      "required": false,
+      "help_text": "",
+      "allow_other": true,
+      "selection_mode": "multiple",
+      "options": [
+       {
+        "label": "Backup",
+        "free_text": false
+       },
+       {
+        "label": "Ankündigung",
+        "free_text": false
+       },
+       {
+        "label": "Smoke-Test",
+        "free_text": false
+       }
+      ]
+     }
+    ]
+   },
+   "input": {
+    "answers": [
+     {
+      "picked": [
+       0,
+       1
+      ],
+      "texts": {
+       "1": "x"
+      },
+      "other": ""
+     },
+     {
+      "picked": [],
+      "texts": {},
+      "other": ""
+     }
+    ]
+   },
+   "error": "Bitte nur eine Option wählen.",
+   "question": 0
+  }
+ ]
+}

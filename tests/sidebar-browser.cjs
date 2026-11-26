@@ -31,7 +31,7 @@ let browser;
     unread: false, urgency: 'normal', due_at: null, outcome: '', next: '', waiting_on: '',
     verified_at: now.toISOString(), source: 'Isolated browser fixture', changes: [],
     replies: [], actions: [], action_results: [], attachments: [], choices: [], depends_on: [], ...fields});
-  const fixture = {cards: [card('t:needs', 'Synthetic attention', {status: 'BLOCKER', needs_owner: true}),
+  const fixture = {cards: [card('t:needs', 'Synthetic attention', {status: 'BLOCKER', needs_owner: true, unread: true}),
     card('t:work', 'Synthetic working', {status: 'In Progress'}),
     card('t:quiet', 'Synthetic quiet', {project: 'Beta'})], version: 960001,
     local_action: null, source_error: null, title: 'Synthetic sidebar test', demo: true,
