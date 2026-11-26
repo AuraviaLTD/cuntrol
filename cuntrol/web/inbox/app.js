@@ -32,14 +32,23 @@ function toast(text) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 4500);
 }
 
-async function api(path, body) {
+async function api(path, body, retried = false) {
   const opts = body === undefined ? {credentials: 'same-origin'} : {
     method: 'POST', credentials: 'same-origin',
     headers: {'Content-Type': 'application/json', 'X-Inbox-CSRF': state ? state.csrf : '', 'X-Cuntrol-CSRF': state ? state.csrf : ''}, body: JSON.stringify(body)};
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) { showLogin(); throw new Error(data.error || 'Bitte anmelden.'); }
-  if (res.status === 403 && data.code === 'csrf_expired') { await load(); throw new Error(data.error); }
+  if (res.status === 403 && data.code === 'csrf_expired') {
+    // The server restarted since the page last refreshed (it skips refreshes while you type).
+    // It refused before doing anything, so fetch the new token and send the same request once more.
+    if (body !== undefined && !retried) {
+      const fresh = await api('api/state').catch(() => null);
+      if (fresh && fresh.csrf) { state = fresh; return api(path, body, true); }
+    }
+    await load();
+    throw new Error('Nicht gesendet: Die Verbindung wurde gerade erneuert. Bitte noch einmal senden.');
+  }
   if (!res.ok) throw new Error(data.error || `Fehler ${res.status}`);
   return data;
 }
