@@ -26,7 +26,7 @@ def support(id='phantasia:1:q', token='t1', **extra):
 def cockpit(id='task:1', **extra):
     card = {'id': id, 'title': 'Ship it?', 'project': 'Demo', 'kind': 'Task', 'status': 'BLOCKER', 'next': 'Decide',
             'needs_owner': True, 'choices': ['Nein, warten', 'Ja, freigeben'], 'thread_id': 'thread-1',
-            'visibility': 'team', 'revision': 'rev1', 'replies': [], 'reply_delivery': {'available': True}}
+            'visibility': 'team', 'revision': 'rev1', 'replies': [], 'reply_delivery': {'available': True}, 'unread': True}
     card.update(extra)
     return card
 
@@ -93,6 +93,24 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(a.paperclip_form_open(cockpit(decision, replies=[reply('blocked')], **form)))
         # Rung but not answerable from the desktop: the answer field stays closed.
         self.assertFalse(a.can_reply(cockpit(decision, **form)))
+
+    def test_for_me_puts_seen_and_archived_decisions_below_and_rings_only_new_ones(self):
+        # Attention.forMe in Attention.kt and forMeSplit in web/app.js split the same way.
+        new = cockpit('new', attention_group='g-new')
+        seen = cockpit('seen', unread=False, attention_group='g-seen')
+        parked = cockpit('parked', archived=True, unread=False, attention_group='g-parked',
+                         parked={'state': 'parked', 'reason': 'seit 30 Tagen unverändert', 'at': 1})
+        twin = cockpit('twin', archived=True, attention_group='g-new')  # the same decision, archived elsewhere
+        done = cockpit('done', unread=False, status='Done', attention_group='g-done')
+        cards = [seen, new, parked, twin, done]
+        now, later, archived = Q.Attention(cards).for_me(cards)
+        self.assertEqual(([c['id'] for c in now], [c['id'] for c in later], [c['id'] for c in archived]),
+                         (['new'], ['seen'], ['parked']))
+        self.assertEqual([q['id'] for q in Q.questions_of(sync(cards=cards))], ['new'])
+        # A new revision from the writer makes the card unread again: it is back on top and rings.
+        changed = dict(seen, unread=True, revision='rev2')
+        now, later, _ = Q.Attention([changed, new]).for_me([changed, new])
+        self.assertEqual(({c['id'] for c in now}, later), ({'new', 'seen'}, []))
 
     def test_group_at_work_and_due_critical_ranking(self):
         cards = [cockpit('busy', attention_group='g'), cockpit('worker', needs_owner=False, attention_group='g', codex={'state': 'active'}),

@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -18,7 +19,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import lol.cuntrol.app.ui.CuntrolTheme
 import lol.cuntrol.app.ui.Tab
-import lol.cuntrol.app.ui.forMeCards
+import lol.cuntrol.app.ui.forMe as forMeOf
 import lol.cuntrol.core.SyncData
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -37,7 +38,8 @@ class NavigationTest {
         .withFetchedAt(System.currentTimeMillis())
     private val status = Status(loggedIn = true, online = true, lastSync = data.fetchedAt, error = "")
     private val nav = Nav()
-    private val forMe = forMeCards(data, emptyList())
+    private val split = forMeOf(data, emptyList())
+    private val forMe = split.now
 
     private fun show() = compose.setContent {
         CuntrolTheme("light") { Browse(nav, data, emptyList(), status, {}, remember { SnackbarHostState() }, {}, {}, {}) }
@@ -108,5 +110,36 @@ class NavigationTest {
         show()
         compose.runOnIdle { nav.openCockpit(forMe[1].id) }
         compose.onNodeWithText("‹ 2 / ${forMe.size} ›").assertIsDisplayed()
+    }
+
+    @Test fun `seen and archived decisions wait closed under Für später`() {
+        show()
+        val seen = split.later.single()
+        val parked = split.archived.single()
+        assertEquals("task:demo-copy", seen.id)
+        assertEquals("task:demo-parked", parked.id)
+        compose.onNodeWithTag("list-forme").performScrollToKey("later")
+        compose.onAllNodesWithText(seen.title, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("for-later").performClick()
+        compose.onNodeWithTag("list-forme").performScrollToKey(seen.id)
+        title(seen.title).assertIsDisplayed()
+        compose.onAllNodesWithText(parked.title, useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("list-forme").performScrollToKey("archive")
+        compose.onNodeWithTag("for-later-archive").performClick()
+        compose.onNodeWithTag("list-forme").performScrollToKey(parked.id)
+        compose.onNodeWithText("Zurückgestellt: seit 30 Tagen unverändert").assertExists()
+        compose.onNodeWithText("Wiederherstellen").assertExists()
+
+        // Swiping follows what is shown: the open "Für später" joins the order, the closed archive does not.
+        compose.onNodeWithTag("for-later-archive").performClick()
+        compose.onNodeWithTag("list-forme").performScrollToKey(forMe[0].id)
+        title(forMe[0].title).performClick()
+        compose.onNodeWithText("‹ 1 / ${forMe.size + 1} ›").assertIsDisplayed()
+    }
+
+    @Test fun `with Für später closed, swiping ends after the new decisions`() {
+        show()
+        title(forMe[0].title).performClick()
+        compose.onNodeWithText("‹ 1 / ${forMe.size} ›").assertIsDisplayed()
     }
 }

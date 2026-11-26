@@ -651,7 +651,9 @@ class AppPush:
                 if inbox.is_open(record):
                     out.add('i:' + inbox.instance_key(record))
         for card in self.app.store.snapshot():
+            # Seen or archived decisions wait under "Für später" and ring nobody (Attention.forMe).
             if (card.get('needs_owner') is not True or card.get('status') == 'Done' or card.get('archived')
+                    or card.get('unread') is not True
                     or any(r['revision'] == card['revision'] and r['state'] in ('delivered', 'sending', 'queued', 'demo')
                            for r in card.get('replies', []))):
                 continue

@@ -33,10 +33,18 @@ readable and answerable without a connection. It lives in `android/`.
   Markdown: paragraphs, headings, lists, quotes, code, bold, italic and links
   (https only; relative links only on the card's own source). The card view always
   offers "Gesehen" and "Archivieren"/"Wiederherstellen".
+- **"Für mich":** new decisions (unread since their last change) on top. Seen and
+  archived ones, the tidy rule's "zurückgestellt" ones too, wait at the very
+  bottom under "Für später", closed by default, archived ones in their own closed
+  group with "Wiederherstellen". Only the new ones count in the tab badge, ring
+  and wake the phone; a new revision makes a card unread, so it moves back up.
+  The web cockpit (`forMeSplit`) and the desktop notifier (`Attention.for_me`)
+  split the same way.
 - **Navigation:** back from a card (button or gesture) returns to the list where
   it was, with its filters; each tab keeps its own position. In a card, swipe left
   or right for the next or previous card of the list it was opened from ("Für mich"
-  or "Alle", in their order; a card from a notification swipes through "Für mich").
+  or "Alle", in their order, as far as it is open; a card from a notification
+  swipes through the new decisions of "Für mich").
   The order is fixed when the card opens, and back shows the card last looked at.
 
 ## Answers: exactly once, never onto a changed card

@@ -83,6 +83,7 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         urgencyLabel(a, c)?.let { Spacer(Modifier.padding(top = 4.dp)); Badge(it, "warn") }
         Text(c.title, style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 6.dp))
         DeadlineLine(a, c)
+        c.parkedReason?.let { Muted("Zurückgestellt: $it", Modifier.padding(top = 4.dp)) }
         if (c.outcome.isNotBlank()) Md(c.outcome, Modifier.padding(top = 6.dp), maxLines = 4, source = c.sourceUrl)
         if (c.next.isNotBlank()) Md("Als Nächstes: " + c.next, Modifier.padding(top = 4.dp), color = p.muted, maxLines = 3,
             style = MaterialTheme.typography.bodySmall, source = c.sourceUrl)
@@ -112,6 +113,9 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Muted(agoIso(c.verifiedAt), Modifier.weight(1f))
             if (c.unread) QuietButton("Gesehen") { queue(toast, online, "Als gesehen markiert.") { Repo.seen(c) } }
+            if (c.archived && !c.ownerUnavailable) QuietButton("Wiederherstellen") {
+                queue(toast, online, "Wird wiederhergestellt.") { Repo.archive(c, false) }
+            }
             Text(if (needs) "Ansehen & antworten ↗" else "Ansehen ↗", color = p.accent, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable(onClick = onOpen).padding(8.dp))
         }

@@ -122,7 +122,8 @@ fun questionsOf(data: SyncData, outbox: List<Op>, attention: Attention = Attenti
         }
     }
     val answeredCards = answeredHere.filter { it.kind == OpKind.REPLY }.map { it.cardId }.toSet()
-    for (c in attention.attentionCards(data.cards.filter { !it.archived }, answeredCards)) {
+    // Only what is new rings: seen and archived decisions wait under "Für später" (Attention.forMe).
+    for (c in attention.forMe(data.cards, answeredCards).now) {
         // Choices are shown either way; they become buttons only where the cockpit can deliver a reply.
         val writable = (c.replyAvailable || data.demo) && !c.paperclipForm
         val choices = attention.cardChoices(c)

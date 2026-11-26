@@ -274,6 +274,15 @@ class AppApiTests(unittest.TestCase):
             self.assertEqual(restored['result'], 'restored')
         deliver.assert_not_called()
 
+    def test_push_rings_only_for_decisions_not_yet_seen(self):
+        keys = self.api.push.open_questions()
+        self.assertTrue(any(k.startswith('c:') for k in keys))
+        self.app.store.mark_seen('task:app', self.revision)
+        self.assertFalse(any(k.startswith('c:') for k in self.api.push.open_questions()))
+        self.write_card(dict(self.card, next='Choose again'))  # the writer changes it: new again
+        self.app.refresh()
+        self.assertTrue(any(k.startswith('c:') for k in self.api.push.open_questions()))
+
     def test_failure_after_dispatch_is_recorded_as_unknown(self):
         card, revision = self.confirmation()
         body = op('reply', card['id'], revision, text='Continue?\nAntwort: Yes', known_replies=[],

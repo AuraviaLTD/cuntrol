@@ -550,3 +550,5 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 .card-long-step[open] summary .step-expand{display:none}
 .card-long-step[open] summary .step-collapse{display:block}
 .card-long-step .step-preview{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+/* "Für mich": seen and archived decisions, collapsed at the bottom */
+.for-later{margin-top:32px;border-top:1px solid var(--line)}.for-later summary{cursor:pointer;list-style:none}.for-later summary::-webkit-details-marker{display:none}.for-later summary::before{content:"▸";color:var(--muted)}.for-later[open]>summary::before,.for-later-archive[open]>summary::before{content:"▾"}.for-later-archive{margin-top:8px}.parked-note{margin:8px 0 0}

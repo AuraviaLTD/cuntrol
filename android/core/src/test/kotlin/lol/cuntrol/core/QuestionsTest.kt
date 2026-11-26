@@ -28,6 +28,29 @@ class QuestionsTest {
         assertEquals(listOf("task:codex"), Attention(all).attentionCards(all, locallyAnswered = setOf("task:need")).map { it.id })
     }
 
+    @Test fun `fuer mich puts seen and archived decisions below and rings only new ones`() {
+        // questions.py Attention.for_me and web/app.js forMeSplit split the same way.
+        val new = cockpitCard("task:new") { put("attention_group", "g-new") }
+        val seen = cockpitCard("task:seen", unread = false)
+        val parked = cockpitCard("task:parked", unread = false) {
+            put("archived", true); put("parked", JSONObject().put("state", "parked").put("reason", "seit 30 Tagen unverändert"))
+        }
+        val twin = cockpitCard("task:twin") { put("archived", true); put("attention_group", "g-new") }
+        val all = listOf(seen, new, parked, twin, doneCard)
+        val split = Attention(all).forMe(all)
+        assertEquals(listOf("task:new"), split.now.map { it.id })
+        assertEquals(listOf("task:seen"), split.later.map { it.id })
+        assertEquals(listOf("task:parked"), split.archived.map { it.id }, "the archived twin of an open decision stays out")
+        assertEquals("seit 30 Tagen unverändert", split.archived.single().parkedReason)
+        assertEquals(listOf(Target(Target.COCKPIT, "task:new")), questionsOf(sync(all, emptyList()), emptyList()).map { it.target })
+
+        // A new revision from the writer makes the card unread again: back on top, and it rings.
+        val changed = cockpitCard("task:seen", revision = "r2", unread = true)
+        val again = Attention(listOf(changed, new)).forMe(listOf(changed, new))
+        assertEquals(setOf("task:new", "task:seen"), again.now.map { it.id }.toSet())
+        assertTrue(again.later.isEmpty())
+    }
+
     @Test fun `critical deadline today sorts first`() {
         val critical = cockpitCard("task:crit") { put("urgency", "critical"); put("due_on", "2026-11-22") }
         val all = listOf(attentionCard, critical)

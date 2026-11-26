@@ -63,7 +63,7 @@
     "host_id": "local",
     "choices": [],
     "revision": "b3a4f46fc8c13651c4b58cb7530d00af7a741a72f2e74cac09af307a7dca0688",
-    "unread": true,
+    "unread": false,
     "archived": false,
     "archived_at": null,
     "changes": [
@@ -245,6 +245,49 @@
       ]
      }
     ]
+   },
+   {
+    "id": "task:demo-parked",
+    "title": "Altes Angebot nachfassen?",
+    "project": "Demo Studio",
+    "kind": "Execution",
+    "status": "Waiting",
+    "outcome": "Das Angebot liegt seit Wochen beim Kunden.",
+    "next": "Nachfassen oder schließen.",
+    "needs_owner": true,
+    "thread_id": "demo-thread",
+    "verified_at": "2026-11-22T01:00:00Z",
+    "visibility": "team",
+    "choices": [
+     "Ja, nachfassen",
+     "Nein, schließen"
+    ],
+    "urgency": "normal",
+    "source": "Demo",
+    "host_id": "local",
+    "revision": "7777777777777777777777777777777777777777777777777777777777777777",
+    "unread": false,
+    "archived": true,
+    "archived_at": 1795000000.0,
+    "changes": [],
+    "replies": [],
+    "owner_state": "unknown",
+    "owner_archived_at": null,
+    "owner_state_stale": false,
+    "source_error": null,
+    "reply_delivery": {
+     "available": true,
+     "message": ""
+    },
+    "archived_manually": false,
+    "actions": [],
+    "action_results": [],
+    "attention_group": null,
+    "parked": {
+     "state": "parked",
+     "reason": "seit 30 Tagen unverändert",
+     "at": 1795000000.0
+    }
    }
   ],
   "telegram_groups": [],

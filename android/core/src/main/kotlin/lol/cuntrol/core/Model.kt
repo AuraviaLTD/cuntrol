@@ -67,6 +67,8 @@ class CockpitCard(val json: JSONObject) {
         )
     }
     val ownerUnavailable: Boolean get() = ownerState == "archived" || ownerState == "removed"
+    /** Why the tidy rule set this card aside ("parked"); null when it was not, or was restored by hand. */
+    val parkedReason: String? = json.obj("parked")?.takeIf { it.str("state") == "parked" }?.let { it.text("reason").ifBlank { "lange unverändert" } }
 }
 
 /** The result Cuntrol stored for an answer to one inbox question instance. */

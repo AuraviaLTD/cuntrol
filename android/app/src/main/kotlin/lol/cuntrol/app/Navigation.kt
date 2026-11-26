@@ -20,7 +20,7 @@ import lol.cuntrol.app.ui.CockpitDetail
 import lol.cuntrol.app.ui.InboxDetail
 import lol.cuntrol.app.ui.MainScreen
 import lol.cuntrol.app.ui.Tab
-import lol.cuntrol.app.ui.forMeCards
+import lol.cuntrol.app.ui.forMe
 import lol.cuntrol.core.Op
 import lol.cuntrol.core.SyncData
 
@@ -78,7 +78,7 @@ fun Browse(
     when (val current = nav.screen) {
         is Screen.Cockpit -> key(current.opened) {
             val ids = current.ids.ifEmpty {
-                forMeCards(data, ops).map { it.id }.takeIf { current.id in it } ?: listOf(current.id)
+                forMe(data, ops).now.map { it.id }.takeIf { current.id in it } ?: listOf(current.id)
             }
             CardPager(ids, current.id, data, ops, online, toast,
                 onPage = { if (it != (nav.screen as? Screen.Cockpit)?.id) nav.screen = current.copy(id = it) },

@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 import lol.cuntrol.app.Status
 import lol.cuntrol.core.Attention
 import lol.cuntrol.core.CockpitCard
+import lol.cuntrol.core.ForMe
 import lol.cuntrol.core.InboxCard
 import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpState
@@ -143,10 +144,10 @@ fun StatusLine(status: Status, data: SyncData, ops: List<Op>, onRefresh: () -> U
     }
 }
 
-/** "Für mich": open owner decisions without the ones answered from this phone (Attention.attentionCards). */
-fun forMeCards(data: SyncData, ops: List<Op>): List<CockpitCard> {
+/** "Für mich" (Attention.forMe) without the decisions answered from this phone: new ones on top, seen and archived ones below. */
+fun forMe(data: SyncData, ops: List<Op>): ForMe {
     val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
-    return Attention(data.cards, data.demo).attentionCards(data.cards.filter { !it.archived }, local)
+    return Attention(data.cards, data.demo).forMe(data.cards, local)
 }
 
 /**
@@ -173,7 +174,7 @@ fun MainScreen(
 ) {
     val p = palette
     val a = remember(data) { Attention(data.cards, data.demo) }
-    val forMe = remember(data, ops) { forMeCards(data, ops) }
+    val split = remember(data, ops) { forMe(data, ops) }
     // Each tab keeps its scroll position and filters while another tab or a card is shown.
     val tabs = rememberSaveableStateHolder()
     val openInbox = data.inboxCards.count { it.isOpen && !it.isChat && !it.isSmsWait && !answeredHere(it, ops) }
@@ -186,7 +187,7 @@ fun MainScreen(
         bottomBar = {
             NavigationBar(containerColor = p.nav) {
                 Tab.entries.forEach { t ->
-                    val count = when (t) { Tab.ForMe -> forMe.size; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All, Tab.Chats -> 0 }
+                    val count = when (t) { Tab.ForMe -> split.now.size; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All, Tab.Chats -> 0 }
                     NavigationBarItem(selected = tab == t, onClick = { onTab(t) },
                         icon = { Text(if (count > 0) count.toString() else "·", fontWeight = FontWeight.Bold, color = if (tab == t) p.accent else p.muted) },
                         label = { Text(t.label) },
@@ -198,7 +199,7 @@ fun MainScreen(
         Box(Modifier.padding(inner).fillMaxSize()) {
             tabs.SaveableStateProvider(tab.name) {
                 when (tab) {
-                    Tab.ForMe -> ForMeTab(forMe, a, ops, online, toast, onCockpit, data.fetchedAt == 0L, reveal)
+                    Tab.ForMe -> ForMeTab(split, a, ops, online, toast, onCockpit, data.fetchedAt == 0L, reveal)
                     Tab.Inbox -> InboxTab(data, ops, online, focus, toast)
                     Tab.Chats -> ChatsTab(data, ops, onChat, reveal)
                     Tab.All -> AllTab(data, a, ops, online, toast, onCockpit, reveal)
@@ -211,16 +212,54 @@ fun MainScreen(
 
 // ---------------------------------------------------------------- tabs
 
+/** A section header that opens and closes the cards below it. */
 @Composable
-fun ForMeTab(cards: List<CockpitCard>, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
+fun FoldLabel(text: String, count: Int, open: Boolean, note: String = "", tag: String, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).testTag(tag).padding(top = 18.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text((if (open) "▾ " else "▸ ") + text, color = palette.muted, fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleSmall)
+        Text("  $count" + if (note.isNotEmpty()) " $note" else "", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/**
+ * "Für mich": decisions new to Veit on top. Seen and archived ones wait at the very
+ * bottom under "Für später", closed by default, archived ones in their own closed
+ * group. Swiping in a card follows what is shown: with "Für später" closed it ends
+ * after the new ones.
+ */
+@Composable
+fun ForMeTab(split: ForMe, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
              onOpen: (id: String, order: List<String>) -> Unit, loading: Boolean, reveal: String? = null) {
+    var laterOpen by rememberSaveable { mutableStateOf(false) }
+    var archiveOpen by rememberSaveable { mutableStateOf(false) }
+    val waiting = split.later.size + split.archived.size
+    val later = if (laterOpen) split.later else emptyList()
+    val archived = if (laterOpen && archiveOpen) split.archived else emptyList()
+    val order = (split.now + later + archived).map { it.id }
+    // Rows as laid out below, for scrolling back to the card last looked at.
+    val rows = listOf("head") + split.now.map { it.id } + (if (waiting > 0) listOf("later") else emptyList()) + later.map { it.id } +
+        (if (laterOpen && split.archived.isNotEmpty()) listOf("archive") else emptyList()) + archived.map { it.id }
     val state = rememberLazyListState()
-    RevealCard(state, reveal) { id -> cards.indexOfFirst { it.id == id }.let { if (it < 0) -1 else it + 1 } }
-    val order = cards.map { it.id }
+    RevealCard(state, reveal) { rows.indexOf(it) }
     LazyColumn(Modifier.testTag("list-forme"), state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-        if (cards.isEmpty()) item { if (loading) Empty("Noch keine Daten.", "Die erste Synchronisation läuft.") else Empty("Gerade keine Aufgaben für dich.", "Projektmeldungen findest du unter „Alle“.") }
-        else item(key = "head") { SectionLabel("Hier braucht es einen nächsten Schritt", cards.size) }
-        items(cards, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
+        if (split.now.isEmpty()) item(key = "head") {
+            when {
+                loading -> Empty("Noch keine Daten.", "Die erste Synchronisation läuft.")
+                waiting > 0 -> Empty("Gerade nichts Neues für dich.", "Gesehenes und Archiviertes liegt unten unter „Für später“.")
+                else -> Empty("Gerade keine Aufgaben für dich.", "Projektmeldungen findest du unter „Alle“.")
+            }
+        } else item(key = "head") { SectionLabel("Hier braucht es einen nächsten Schritt", split.now.size) }
+        items(split.now, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
+        if (waiting > 0) item(key = "later") {
+            FoldLabel("Für später", waiting, laterOpen, "gesehen oder archiviert", "for-later") { laterOpen = !laterOpen }
+        }
+        items(later, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
+        if (laterOpen && split.archived.isNotEmpty()) item(key = "archive") {
+            FoldLabel("Archiv", split.archived.size, archiveOpen, tag = "for-later-archive") { archiveOpen = !archiveOpen }
+        }
+        items(archived, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
     }
 }
 
