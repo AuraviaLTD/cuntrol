@@ -80,23 +80,26 @@ private fun Field(label: String, value: String?, maxLines: Int = Int.MAX_VALUE, 
 }
 
 @Composable
-private fun Back(onBack: () -> Unit, title: String) {
+private fun Back(onBack: () -> Unit, title: String, position: String? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onBack) { Text("‹ Zurück", color = palette.muted) }
         Muted(title, Modifier.weight(1f))
+        // Where this card sits in the list it was opened from; swipe for the neighbours.
+        if (position != null) Muted("‹ $position ›", Modifier.padding(end = 8.dp))
     }
 }
 
 /** Everything the cockpit's detail dialog shows, plus this phone's outbox for the card. */
 @Composable
-fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onChat: () -> Unit, onBack: () -> Unit) {
+fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onChat: () -> Unit,
+                  position: String? = null, onBack: () -> Unit) {
     val p = palette
     val uri = LocalUriHandler.current
     var draft by rememberSaveable((c?.id ?: "") + ":draft") { mutableStateOf("") }
     var confirm by rememberSaveable((c?.id ?: "") + ":confirm") { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding().imePadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)) {
-        Back(onBack, c?.project ?: "")
+        Back(onBack, c?.project ?: "", position)
         if (c == null) { Empty("Diese Karte gibt es nicht mehr.", "Sie wurde im Cockpit entfernt."); return@Column }
         val a = Attention(data.cards, data.demo)
         val mine = ops.filter { it.cardId == c.id }

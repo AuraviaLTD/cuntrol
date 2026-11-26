@@ -33,6 +33,11 @@ readable and answerable without a connection. It lives in `android/`.
   Markdown: paragraphs, headings, lists, quotes, code, bold, italic and links
   (https only; relative links only on the card's own source). The card view always
   offers "Gesehen" and "Archivieren"/"Wiederherstellen".
+- **Navigation:** back from a card (button or gesture) returns to the list where
+  it was, with its filters; each tab keeps its own position. In a card, swipe left
+  or right for the next or previous card of the list it was opened from ("Für mich"
+  or "Alle", in their order; a card from a notification swipes through "Für mich").
+  The order is fixed when the card opens, and back shows the card last looked at.
 
 ## Answers: exactly once, never onto a changed card
 
@@ -281,6 +286,8 @@ Bitwarden entries, and paste the new pair into the app.
   and one answer per decision in the outbox.
 - `android/app` (Robolectric): screenshots of every screen including both
   Paperclip forms; `PaperclipFormUiTest` fills them in and checks the outbox op.
+  `NavigationTest`: back keeps the list position (also across tabs), swiping
+  follows the "Für mich" order and back reveals the last card.
 - `LiveDemoTest`: the airplane test against a real demo cockpit (fictional data,
   own port and state, stub decision page). Run with
   `CUNTROL_E2E_URL=http://127.0.0.1:18899 CUNTROL_E2E_DIR=<demo dir>`; it is

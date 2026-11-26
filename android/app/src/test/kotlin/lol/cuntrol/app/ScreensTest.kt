@@ -52,7 +52,7 @@ class ScreensTest {
         captureRoboImage("build/screens/$name.png") { CuntrolTheme(theme) { content() } }
 
     private fun main(tab: Tab, theme: String = "light") = shot("main-${tab.name.lowercase()}-$theme", theme) {
-        MainScreen(data, ops, offline, tab, {}, null, {}, {}, {}, {}, {}, {}, SnackbarHostState()) {}
+        MainScreen(data, ops, offline, tab, {}, null, {}, {}, {}, { _, _ -> }, {}, {}, SnackbarHostState()) {}
     }
 
     @Test fun forMe() = main(Tab.ForMe)

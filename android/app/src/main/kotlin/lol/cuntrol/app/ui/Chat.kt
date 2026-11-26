@@ -42,11 +42,13 @@ import lol.cuntrol.core.chats
 
 /** Every task that takes replies, as a list of conversations. */
 @Composable
-fun ChatsTab(data: SyncData, ops: List<Op>, onOpen: (String) -> Unit) {
+fun ChatsTab(data: SyncData, ops: List<Op>, onOpen: (String) -> Unit, reveal: String? = null) {
     val p = palette
     val list = chats(data, ops)
-    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-        item { Muted("Gespräche mit den Agents hinter deinen Karten: Codex-Aufgaben und Paperclip. Ohne Netz wartet deine Nachricht im Ausgang.") }
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    RevealCard(state, reveal) { id -> list.take(150).indexOfFirst { it.id == id }.let { if (it < 0) -1 else it + 1 } }
+    LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        item(key = "intro") { Muted("Gespräche mit den Agents hinter deinen Karten: Codex-Aufgaben und Paperclip. Ohne Netz wartet deine Nachricht im Ausgang.") }
         if (list.isEmpty()) item { Empty("Noch keine Gespräche.", "Karten, die Antworten annehmen, erscheinen hier.") }
         items(list.take(150), key = { it.id }) { c ->
             val last = chatTimeline(c, ops).lastOrNull { it.at != Long.MAX_VALUE }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -39,14 +40,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import lol.cuntrol.app.Status
 import lol.cuntrol.core.Attention
@@ -138,16 +143,39 @@ fun StatusLine(status: Status, data: SyncData, ops: List<Op>, onRefresh: () -> U
     }
 }
 
+/** "Für mich": open owner decisions without the ones answered from this phone (Attention.attentionCards). */
+fun forMeCards(data: SyncData, ops: List<Op>): List<CockpitCard> {
+    val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
+    return Attention(data.cards, data.demo).attentionCards(data.cards.filter { !it.archived }, local)
+}
+
+/**
+ * Scroll [state] to the card [reveal] (the one last looked at) when it is not in view.
+ * [indexOf] gives its row in the list, or -1 when it is gone: then the list stays put.
+ */
+@Composable
+fun RevealCard(state: LazyListState, reveal: String?, indexOf: (String) -> Int) {
+    LaunchedEffect(reveal) {
+        val id = reveal ?: return@LaunchedEffect
+        snapshotFlow { state.layoutInfo.visibleItemsInfo }.first { it.isNotEmpty() }
+        if (state.layoutInfo.visibleItemsInfo.any { it.key == id }) return@LaunchedEffect
+        val row = indexOf(id)
+        if (row >= 0) state.scrollToItem(row)
+    }
+}
+
 @Composable
 fun MainScreen(
     data: SyncData, ops: List<Op>, status: Status, tab: Tab, onTab: (Tab) -> Unit, focus: String?,
     onRefresh: () -> Unit, onSettings: () -> Unit, onLogin: () -> Unit,
-    onCockpit: (String) -> Unit, onInbox: (String) -> Unit, onChat: (String) -> Unit, snackbar: SnackbarHostState, toast: (String) -> Unit,
+    onCockpit: (id: String, order: List<String>) -> Unit, onInbox: (String) -> Unit, onChat: (String) -> Unit, snackbar: SnackbarHostState,
+    reveal: String? = null, toast: (String) -> Unit,
 ) {
     val p = palette
     val a = remember(data) { Attention(data.cards, data.demo) }
-    val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
-    val forMe = remember(data, ops) { a.attentionCards(data.cards.filter { !it.archived }, local) }
+    val forMe = remember(data, ops) { forMeCards(data, ops) }
+    // Each tab keeps its scroll position and filters while another tab or a card is shown.
+    val tabs = rememberSaveableStateHolder()
     val openInbox = data.inboxCards.count { it.isOpen && !it.isChat && !it.isSmsWait && !answeredHere(it, ops) }
     val outboxCount = ops.count { it.state.active || it.state == OpState.CONFLICT || it.state == OpState.UNCLEAR || it.state == OpState.FAILED }
     val online = status.online == true
@@ -168,12 +196,14 @@ fun MainScreen(
         },
     ) { inner ->
         Box(Modifier.padding(inner).fillMaxSize()) {
-            when (tab) {
-                Tab.ForMe -> ForMeTab(forMe, a, ops, online, toast, onCockpit, data.fetchedAt == 0L)
-                Tab.Inbox -> InboxTab(data, ops, online, focus, toast)
-                Tab.Chats -> ChatsTab(data, ops, onChat)
-                Tab.All -> AllTab(data, a, ops, online, toast, onCockpit)
-                Tab.Outbox -> OutboxTab(ops, data, onCockpit, onInbox, toast)
+            tabs.SaveableStateProvider(tab.name) {
+                when (tab) {
+                    Tab.ForMe -> ForMeTab(forMe, a, ops, online, toast, onCockpit, data.fetchedAt == 0L, reveal)
+                    Tab.Inbox -> InboxTab(data, ops, online, focus, toast)
+                    Tab.Chats -> ChatsTab(data, ops, onChat, reveal)
+                    Tab.All -> AllTab(data, a, ops, online, toast, onCockpit, reveal)
+                    Tab.Outbox -> OutboxTab(ops, data, { onCockpit(it, listOf(it)) }, onInbox, toast)
+                }
             }
         }
     }
@@ -183,11 +213,14 @@ fun MainScreen(
 
 @Composable
 fun ForMeTab(cards: List<CockpitCard>, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
-             onOpen: (String) -> Unit, loading: Boolean) {
-    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+             onOpen: (id: String, order: List<String>) -> Unit, loading: Boolean, reveal: String? = null) {
+    val state = rememberLazyListState()
+    RevealCard(state, reveal) { id -> cards.indexOfFirst { it.id == id }.let { if (it < 0) -1 else it + 1 } }
+    val order = cards.map { it.id }
+    LazyColumn(Modifier.testTag("list-forme"), state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
         if (cards.isEmpty()) item { if (loading) Empty("Noch keine Daten.", "Die erste Synchronisation läuft.") else Empty("Gerade keine Aufgaben für dich.", "Projektmeldungen findest du unter „Alle“.") }
-        else item { SectionLabel("Hier braucht es einen nächsten Schritt", cards.size) }
-        items(cards, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id) } }
+        else item(key = "head") { SectionLabel("Hier braucht es einen nächsten Schritt", cards.size) }
+        items(cards, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
     }
 }
 
@@ -248,17 +281,23 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
 }
 
 @Composable
-fun AllTab(data: SyncData, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onOpen: (String) -> Unit) {
+fun AllTab(data: SyncData, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
+           onOpen: (id: String, order: List<String>) -> Unit, reveal: String? = null) {
     var query by rememberSaveable { mutableStateOf("") }
     var archived by rememberSaveable { mutableStateOf(false) }
     val q = query.trim().lowercase()
     val cards = data.cards.filter { it.archived == archived }
         .filter { q.isEmpty() || listOf(it.title, it.project, it.outcome, it.next, it.waitingOn).joinToString(" ").lowercase().contains(q) }
         .sortedWith(compareByDescending<CockpitCard> { a.urgencyRank(it) }.thenByDescending { it.unread }.thenByDescending { it.verifiedAt })
-    val lanes = Attention.STATUS_LABELS.keys.map { s -> s to cards.filter { it.status == s } } +
-        listOf("?" to cards.filter { it.status !in Attention.STATUS_LABELS })
-    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-        item {
+    val lanes = (Attention.STATUS_LABELS.keys.map { s -> s to cards.filter { it.status == s } } +
+        listOf("?" to cards.filter { it.status !in Attention.STATUS_LABELS })).filter { it.second.isNotEmpty() }
+    // Rows as laid out below: search, then per lane its label and its cards. Swiping follows the same order.
+    val rows = listOf("search") + lanes.flatMap { (s, list) -> listOf("lane:$s") + list.map { it.id } }
+    val order = lanes.flatMap { (_, list) -> list.map { it.id } }
+    val state = rememberLazyListState()
+    RevealCard(state, reveal) { rows.indexOf(it) }
+    LazyColumn(Modifier.testTag("list-all"), state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        item(key = "search") {
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Suchen") }, singleLine = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Muted("${cards.size} Meldungen", Modifier.weight(1f))
@@ -266,9 +305,8 @@ fun AllTab(data: SyncData, a: Attention, ops: List<Op>, online: Boolean, toast: 
             }
         }
         for ((status, list) in lanes) {
-            if (list.isEmpty()) continue
             item(key = "lane:$status") { SectionLabel(Attention.STATUS_LABELS[status] ?: "Sonstige", list.size) }
-            items(list, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id) } }
+            items(list, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
         }
     }
 }
