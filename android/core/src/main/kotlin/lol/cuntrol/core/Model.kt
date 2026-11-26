@@ -48,6 +48,8 @@ class CockpitCard(val json: JSONObject) {
     val paperclipExecution: String? = json.str("paperclip_execution")
     val replyAvailable: Boolean = json.obj("reply_delivery")?.bool("available") ?: false
     val replyUnavailableMessage: String = json.obj("reply_delivery")?.text("message") ?: ""
+    /** What can be answered on this card here (cuntrol/card_answers.py); null from older servers. */
+    val answerOffer: AnswerOffer? = AnswerOffer.of(json.obj("answer_offer"))
     val replies: List<Reply> = json.arr("replies").objects().map {
         Reply(it.text("id"), it.text("revision"), it.text("body"), it.text("state"), it.text("receipt"), it.double("at") ?: 0.0)
     }

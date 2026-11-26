@@ -30,7 +30,9 @@ from .store import Store, receipt_turn
 from .codex_requests import NativeResponses
 from .inbox import Inbox, STATIC as INBOX_STATIC
 from .app_api import AppApi
-from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
+from .paperclip_reply import (ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card,
+                              deliver_issue_status, deliver_approval)
+from . import card_answers
 from .paperclip_response import validate_response
 from .runtime import RuntimeObserver, scope_runtime
 from .thread_lifecycle import ThreadLifecycle
@@ -525,11 +527,74 @@ class App:
         if card['id'].startswith('paperclip-'):
             available = not self.config.get('demo')
             message = 'Die Demo kann keine Antworten an Paperclip senden.'
+        elif card_answers.is_notify(card):
+            # No agent is bound: the answer is stored on the card for the asking session.
+            available, message = True, ''
         else:
             available = bool(self.config.get('demo') or
                              (self.desktop and card.get('thread_id') in self.desktop.allowed))
             message = 'Direkte Antworten sind für diese Karte noch nicht eingerichtet.'
         return dict(available=available, message='' if available else message)
+
+    def answer_offer(self, card):
+        """What can be answered on this card here (cuntrol/card_answers.py)."""
+        codex = bool(self.config.get('demo') or (self.desktop and card.get('thread_id') in self.desktop.allowed))
+        return card_answers.offer(card, codex, demo=bool(self.config.get('demo')))
+
+    def resolve_answer(self, card, choice, text, response=None):
+        """(resolved, response): a card choice mapped to what is delivered. A stored
+        retry request {'choice': id} counts as that choice."""
+        if choice is None and isinstance(response, dict) and set(response) == {'choice'}:
+            choice, response = response['choice'], None
+        offer = self.answer_offer(card)
+        if choice is None and not (offer and offer['route'] in ('notify', 'paperclip_issue', 'paperclip_approval')):
+            return None, response
+        if choice is not None and response is not None:
+            raise ValueError('Eine Auswahl und eine Formularantwort zugleich sind nicht möglich.')
+        resolved = card_answers.resolve(card, offer, choice, text)
+        return resolved, resolved['response']
+
+    def deliver_answer(self, card, expected, rid, resolved):
+        """Deliver an answer that does not use the Codex or Paperclip reply transport:
+        a notify answer (stored), an owner-ticket comment or close, an approval. (state, message)."""
+        kind, text = resolved['kind'], resolved['text']
+        if not text or len(text) > 8000:
+            raise ValueError('Bitte eine Antwort mit höchstens 8.000 Zeichen eingeben.')
+        if kind in ('paperclip_issue', 'paperclip_approval') and self.config.get('demo'):
+            raise ValueError('Demo: keine Paperclip-Zustellung.')
+        decision = resolved['status'] or resolved['decision']
+        # A ticket close or a decision is exclusive and keeps its choice for "Erneut zustellen".
+        request = {'choice': resolved['choice']} if decision else None
+        existing, fresh = self.store.begin_reply(rid, card['id'], expected, text, request=request)
+        if not fresh:
+            return existing['state'], existing.get('receipt') or ''
+        if kind == 'notify':
+            key = card['id'][len(card_answers.NOTIFY_PREFIX):]
+            state, receipt = 'delivered', f'Auf der Karte gespeichert. Die fragende Session liest sie mit „cuntrol notify --answer {key}“.'
+            self.store.finish_reply(rid, state, receipt)
+        else:
+            try:
+                if kind == 'paperclip_issue' and resolved['status']:
+                    receipt = deliver_issue_status(card, rid, text, resolved['status'])
+                elif kind == 'paperclip_issue':
+                    receipt = deliver_paperclip_reply(card, rid, text)
+                else:
+                    receipt = deliver_approval(card, rid, text, resolved['decision'])
+                state = 'delivered'
+            except PaperclipReplyError as exc:
+                state, receipt = ('unknown' if exc.ambiguous else 'blocked'), str(exc)
+            except Exception:
+                state, receipt = 'unknown', 'Paperclip-Zustellung unklar; aktuellen Stand prüfen.'
+            self.store.finish_reply(rid, state, receipt)
+        if state == 'delivered' and resolved['archive']:
+            self.archive_after_answer(card['id'], expected)
+        self.changed()
+        return state, receipt
+
+    def archive_after_answer(self, card_id, expected):
+        """"Ignorieren & archivieren", "Erledigt": the owner archived with the answer."""
+        with contextlib.suppress(ValueError):
+            self.store.set_archived(card_id, expected, True)
 
     def snapshot(self):
         # Capture the revision before reading content. If a writer commits while
@@ -562,6 +627,7 @@ class App:
             card['actions'] = [] if card['owner_state'] == 'archived' or card['source_error'] else public_actions(card, self.config)
             if card['source_error']:
                 card['choices'] = []
+            card['answer_offer'] = self.answer_offer(card)
             card['action_results'] = action_results.get(card['id'], [])
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
             if parked.get(card['id'], {}).get('state') in ('parked', 'kept'):
@@ -991,6 +1057,22 @@ def handler_for(app):
                     raise ValueError('Karte oder Stand fehlt.')
                 if app.source_error_for(card_id):
                     return self.json(409, {'error': 'Diese Quelle ist nicht aktuell lesbar. Bitte noch keine Antwort senden.'})
+                archive_after = False
+                if route == '/api/reply':
+                    card, revision = app.store.get(card_id)
+                    if revision != expected:
+                        raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
+                    resolved, response = app.resolve_answer(card, body.get('choice'), body.get('text', ''),
+                                                            body.get('paperclip_response'))
+                    if resolved:
+                        if resolved['kind'] != 'reply':
+                            rid = str(uuid.UUID(body.get('id', '')))
+                            state, message = app.deliver_answer(card, expected, rid, resolved)
+                            return self.json(200 if state == 'delivered' else 409,
+                                             {'ok': state == 'delivered', 'id': rid, 'state': state,
+                                              **({} if state == 'delivered' else {'error': message})})
+                        body = dict(body, text=resolved['text'], paperclip_response=response)
+                        archive_after = resolved['archive']
                 if route == '/api/reply' and card_id.startswith('paperclip-'):
                     if app.config.get('demo'):
                         return self.json(409, {'error': 'Demo: keine Paperclip-Zustellung.'})
@@ -1106,6 +1188,8 @@ def handler_for(app):
                             app.store.finish_reply(rid, 'demo', 'Demo: lokal gespeichert. Es läuft kein Agent.')
                         else:
                             app.deliver_reply(card, expected, text, rid)
+                        if archive_after and app.store.reply_state(rid) == 'delivered':
+                            app.archive_after_answer(card_id, expected)
                         app.changed()
                     return self.json(200, {'ok': True, 'id': rid})
                 return self.json(404, {'error': 'Nicht gefunden.'})

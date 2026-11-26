@@ -390,9 +390,24 @@ class Attention:
             return 2
         return 1 if self.is_open(c) and c.get('urgency') == 'urgent' else 0
 
+    @staticmethod
+    def offer_choices(c):
+        """The server's card choices (cuntrol/card_answers.py) a notification can send in one tap:
+        [(label, id)]. A choice that needs a confirmation stays in the cockpit and the app."""
+        offer = c.get('answer_offer')
+        if not isinstance(offer, dict):
+            return None
+        return [(ch['label'], ch['id']) for ch in offer.get('choices') or []
+                if isinstance(ch, dict) and isinstance(ch.get('label'), str) and isinstance(ch.get('id'), str)
+                and ch.get('confirm') is not True]
+
     def card_choices(self, c):
-        if (self.paperclip(c) or not self.is_open(c) or self.owner_unavailable(c) or self.has_runtime_request(c)
-                or self.answer_was_submitted(c)):
+        if not self.is_open(c) or self.owner_unavailable(c) or self.has_runtime_request(c) or self.answer_was_submitted(c):
+            return []
+        offered = self.offer_choices(c)
+        if offered is not None:
+            return [label for label, _ in offered] if c.get('needs_owner') is True else []
+        if self.paperclip(c):
             return []
         if not isinstance(c.get('thread_id'), str) and not self.demo:
             return []
@@ -400,8 +415,10 @@ class Attention:
 
     def can_reply(self, c):
         """The Android detail view's rule for the answer field."""
+        # A Paperclip form card takes free text as a comment on its task once the server offers it.
         return ((c.get('reply_delivery') or {}).get('available') is True and not self.owner_unavailable(c)
-                and self.is_open(c) and not self.has_runtime_request(c) and not self.paperclip_form(c))
+                and self.is_open(c) and not self.has_runtime_request(c)
+                and (not self.paperclip_form(c) or isinstance(c.get('answer_offer'), dict)))
 
     def attention_key(self, c):
         """Cards with the same key are one decision: "Für mich" shows the first."""
@@ -502,6 +519,7 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
     # Only what is new for the owner rings: seen and archived decisions wait under "Für später".
     for c in attention.for_me(cards, answered_cards)[0]:
         choices = attention.card_choices(c)
+        ids = dict(attention.offer_choices(c) or [])
         private = c.get('visibility') == 'private'
         reply = attention.can_reply(c)
         out.append({
@@ -514,6 +532,7 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
             'options': choices if reply else [], 'recommended': None, 'urgent': attention.urgency_rank(c) > 0,
             'answer': 'reply' if reply else None, 'open_chat': False, 'dismiss': False,
             'url': f'{base}/?view=inbox' + ('&scope=private' if private else ''),
+            'choice_ids': [ids.get(label) for label in choices] if reply and ids else [],
         })
     return out
 
@@ -550,6 +569,9 @@ def answer_op(q, option=None, text=None):
             raise ValueError('Diese Option gibt es nicht.')
         if q['answer'] == 'support':
             return _op('inbox_answer', q, option=option)
+        choice = (q.get('choice_ids') or [None] * len(q['options']))[option]
+        if choice:  # a server choice: the cockpit maps its id to the text and side effects
+            return _op('reply', q, text=q['options'][option], choice=choice)
         return _op('reply', q, text=q['options'][option])  # the cockpit answers a choice with its label
     limit, words = (2000, '2.000') if q['answer'] == 'support' else (8000, '8.000')
     if not 0 < len(text) <= limit:

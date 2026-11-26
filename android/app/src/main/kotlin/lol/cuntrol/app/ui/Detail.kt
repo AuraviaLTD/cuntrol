@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import lol.cuntrol.app.Images
 import lol.cuntrol.app.Repo
+import lol.cuntrol.core.Answers
 import lol.cuntrol.core.Attention
 import lol.cuntrol.core.CockpitCard
 import lol.cuntrol.core.InboxCard
@@ -97,6 +98,7 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
     val uri = LocalUriHandler.current
     var draft by rememberSaveable((c?.id ?: "") + ":draft") { mutableStateOf("") }
     var confirm by rememberSaveable((c?.id ?: "") + ":confirm") { mutableStateOf<String?>(null) }
+    var confirmChoice by rememberSaveable((c?.id ?: "") + ":confirmChoice") { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding().imePadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)) {
         Back(onBack, c?.project ?: "", position)
@@ -155,7 +157,9 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         Field("Beleg", c.evidence, maxLines = 12)
 
         // ---------------- answer
-        val canReply = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c) && !c.paperclipForm
+        // A server offer (cuntrol/card_answers.py) also takes free text on a Paperclip question, as a comment.
+        val canReply = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c) &&
+            (!c.paperclipForm || c.answerOffer != null)
         Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.weight(1f))
             if (c.replyAvailable && !c.paperclipForm) LinkButton("Als Chat") { onChat() }
@@ -180,8 +184,12 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
             val choices = if (waitingHere) emptyList() else Attention.orderedChoices(if (c.needsOwner) c.choices else emptyList())
             choices.forEach { ChoiceButton(it, enabled = true) { draft = it } }
             if (choices.isNotEmpty()) Muted("Eine Auswahl füllt nur das Antwortfeld. Gesendet wird erst mit „Antwort senden“.")
+            // The server's other choices act at once (with a confirmation); typed text goes along as the reason.
+            val direct = if (waitingHere || !c.needsOwner || !Answers.canAnswer(a, c)) emptyList() else c.answerOffer?.choices.orEmpty().filter { !it.own }
+            direct.forEach { ch -> ChoiceButton(ch.label + if (ch.confirm) "  ?" else "", enabled = true) { confirmChoice = ch.id } }
             OutlinedTextField(draft, { if (it.length <= 8000) draft = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
-                placeholder = { Text("Antwort an die Aufgabe …") }, minLines = 3)
+                placeholder = { Text(Answers.placeholder(c)) }, minLines = 3)
+            c.answerOffer?.note?.takeIf { it.isNotBlank() }?.let { Muted(it) }
             Outline("Antwort senden", enabled = draft.isNotBlank()) { confirm = draft.trim() }
             if (!online) Muted("Ohne Netz wartet die Antwort im Ausgang und geht nur an diesen Kartenstand.")
         }
@@ -192,7 +200,7 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
             Text("Gesendete Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 18.dp))
             c.replies.forEach { r ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(p.soft).padding(10.dp)) {
-                    Row { Text(Attention.DELIVERY_LABELS[r.state] ?: r.state, color = p.accent, fontWeight = FontWeight.SemiBold,
+                    Row { Text(Answers.deliveryLabel(c, r.state), color = p.accent, fontWeight = FontWeight.SemiBold,
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)); Muted(agoSeconds(r.at)) }
                     Text(r.body, color = p.ink, style = MaterialTheme.typography.bodySmall)
                     if (r.state in setOf("unknown", "blocked") && r.receipt.isNotBlank() && !r.receipt.startsWith("{")) Muted(r.receipt.take(300))
@@ -219,6 +227,17 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         ConfirmSend("Antwort senden?", "„${text.take(400)}“\n\nan: ${c?.title}", onConfirm = {
             queue(toast, online, "Antwort wird gesendet.") { c?.let { Repo.reply(it, text) }.also { draft = "" } }
         }, onDismiss = { confirm = null })
+    }
+    confirmChoice?.let { id ->
+        val offer = c?.answerOffer
+        val ch = offer?.choices?.firstOrNull { it.id == id }
+        if (c != null && offer != null && ch != null) {
+            val extra = draft.trim()
+            ConfirmSend(if (ch.confirm) "${ch.label}?" else "Antwort senden?",
+                "„${ch.label}“" + (if (extra.isNotEmpty()) "\nMit deinem Text: ${extra.take(300)}" else "") + "\n\nan: ${offer.target} · ${c.title}",
+                onConfirm = { queue(toast, online, "Antwort wird gesendet.") { Repo.replyChoice(c, extra.ifEmpty { ch.label }, ch).also { draft = "" } } },
+                onDismiss = { confirmChoice = null })
+        }
     }
 }
 
