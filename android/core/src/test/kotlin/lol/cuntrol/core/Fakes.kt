@@ -7,12 +7,12 @@ import java.util.concurrent.atomic.AtomicInteger
 fun cockpitCard(
     id: String, revision: String = "r1", needsOwner: Boolean = true, choices: List<String> = emptyList(),
     replies: List<Reply> = emptyList(), status: String = "Waiting", threadId: String? = "thread-1",
-    extra: JSONObject.() -> Unit = {},
+    unread: Boolean = true, extra: JSONObject.() -> Unit = {},
 ): CockpitCard = CockpitCard(JSONObject().apply {
     put("id", id); put("title", "Karte $id"); put("project", "Demo"); put("kind", "Execution")
     put("status", status); put("revision", revision); put("needs_owner", needsOwner)
     put("choices", JSONArray(choices)); put("visibility", "team"); put("archived", false)
-    put("owner_state", "active"); if (threadId != null) put("thread_id", threadId)
+    put("owner_state", "active"); put("unread", unread); if (threadId != null) put("thread_id", threadId)
     put("reply_delivery", JSONObject().put("available", true))
     put("replies", JSONArray().apply {
         replies.forEach { put(JSONObject().put("id", it.id).put("revision", it.revision).put("body", it.body).put("state", it.state).put("at", it.at)) }

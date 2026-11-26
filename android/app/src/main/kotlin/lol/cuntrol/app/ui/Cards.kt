@@ -34,6 +34,7 @@ import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpKind
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.OutboxRejected
+import lol.cuntrol.core.answeredFromHere
 
 /** Run an outbox action and turn a refusal into a message instead of a crash. */
 fun queue(toast: (String) -> Unit, online: Boolean, done: String, block: () -> Op?) {
@@ -82,11 +83,17 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         urgencyLabel(a, c)?.let { Spacer(Modifier.padding(top = 4.dp)); Badge(it, "warn") }
         Text(c.title, style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 6.dp))
         DeadlineLine(a, c)
-        if (c.outcome.isNotBlank()) Text(c.outcome, color = p.ink, maxLines = 4, modifier = Modifier.padding(top = 6.dp))
-        if (c.next.isNotBlank()) Text("Als Nächstes: " + c.next, color = p.muted, maxLines = 3, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
-        if (c.waitingOn.isNotBlank() && c.waitingOn != c.next) Text("Wartet auf: " + c.waitingOn, color = p.muted, maxLines = 2,
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
+        c.parkedReason?.let { Muted("Zurückgestellt: $it", Modifier.padding(top = 4.dp)) }
+        if (c.outcome.isNotBlank()) Md(c.outcome, Modifier.padding(top = 6.dp), maxLines = 4, source = c.sourceUrl)
+        if (c.next.isNotBlank()) Md("Als Nächstes: " + c.next, Modifier.padding(top = 4.dp), color = p.muted, maxLines = 3,
+            style = MaterialTheme.typography.bodySmall, source = c.sourceUrl)
+        if (c.waitingOn.isNotBlank() && c.waitingOn != c.next) Md("Wartet auf: " + c.waitingOn, Modifier.padding(top = 2.dp), color = p.muted,
+            maxLines = 2, style = MaterialTheme.typography.bodySmall, source = c.sourceUrl)
         c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet.", color = p.warn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+        // Paperclip decisions answer on the card too, like the cockpit's choices.
+        if (a.paperclipFormOpen(c) && !answeredFromHere(c, ops)) PaperclipQuickAnswer(c, onOpen = onOpen) { answer ->
+            queue(toast, online, "Antwort wird an Paperclip gesendet.") { Repo.paperclipAnswer(c, answer) }
+        }
         val choices = if (waitingHere || !c.replyAvailable) emptyList() else a.cardChoices(c)
         if (choices.isNotEmpty()) {
             Column(Modifier.padding(top = 10.dp)) {
@@ -106,6 +113,9 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Muted(agoIso(c.verifiedAt), Modifier.weight(1f))
             if (c.unread) QuietButton("Gesehen") { queue(toast, online, "Als gesehen markiert.") { Repo.seen(c) } }
+            if (c.archived && !c.ownerUnavailable) QuietButton("Wiederherstellen") {
+                queue(toast, online, "Wird wiederhergestellt.") { Repo.archive(c, false) }
+            }
             Text(if (needs) "Ansehen & antworten ↗" else "Ansehen ↗", color = p.accent, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clickable(onClick = onOpen).padding(8.dp))
         }
@@ -141,7 +151,7 @@ fun SupportCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boole
             Text(" · ${c.customer} · ${agoIso(c.askedAt)}", color = p.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             if (!c.isOpen) Badge("Erledigt", "ok") else if (here) Badge("Im Ausgang", "inbox")
         }
-        Text(c.question.ifEmpty { c.title }, color = p.ink, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+        Md(c.question.ifEmpty { c.title }, Modifier.padding(top = 6.dp, bottom = 8.dp))
         if (open) {
             c.options.forEachIndexed { i, o ->
                 val rec = i == c.recommended
@@ -198,7 +208,7 @@ fun ClaudeCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boolea
     val opening = mine.any { it.kind == OpKind.INBOX_OPEN && it.state.active }
     Surface(modifier = if (focused) Modifier.border(3.dp, p.inboxAccent, RoundedCornerShape(14.dp)) else Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(c.title, color = p.ink, modifier = Modifier.weight(1f))
+            Md(c.title, Modifier.weight(1f))
             if (!c.isOpen) Badge("Beantwortet", "ok")
         }
         Muted("gefragt ${agoIso(c.askedAt)}", Modifier.padding(top = 2.dp))
@@ -257,7 +267,7 @@ fun SupportInfoCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: B
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
             c.todoKind?.let { Badge(it, "inbox") }
         }
-        Text(c.title, color = p.ink, modifier = Modifier.padding(top = 6.dp))
+        Md(c.title, Modifier.padding(top = 6.dp))
         when {
             c.isAlarm -> Muted(if (open) c.outcome else "Behoben ${agoIso(c.answeredAt)}.", Modifier.padding(top = 4.dp))
             c.isTodo -> {

@@ -335,12 +335,28 @@ class Attention:
     def replies(c):
         return [r for r in c.get('replies') or [] if isinstance(r, dict)]
 
-    def current_reply(self, c):
+    def unresolved_native_reply(self, c):
+        """An earlier answer to the same native Paperclip decision still on its way or unclear."""
         if str(c.get('id', '')).startswith('paperclip-attention-issue_thread_interaction-'):
             for r in self.replies(c):
                 if r.get('state') in ('sending', 'queued', 'unknown'):
                     return r
+        return None
+
+    def current_reply(self, c):
+        unresolved = self.unresolved_native_reply(c)
+        if unresolved is not None:
+            return unresolved
         return next((r for r in self.replies(c) if r.get('revision') == c.get('revision')), None)
+
+    def paperclip_form_open(self, c):
+        """The Paperclip form is offered (web: paperclipForm, Android: Attention.paperclipFormOpen)."""
+        questions = c.get('paperclip_questions')
+        return (self.paperclip_form(c) and not c.get('source_error')
+                and (c.get('reply_delivery') or {}).get('available') is True
+                and str(c.get('id', '')).startswith('paperclip-attention-') and c.get('needs_owner') is True
+                and self.unresolved_native_reply(c) is None and not self.answer_was_submitted(c)
+                and (isinstance(c.get('paperclip_confirmation'), dict) or (isinstance(questions, list) and bool(questions))))
 
     def is_answered(self, c):
         state = (self.current_reply(c) or {}).get('state')
@@ -387,6 +403,27 @@ class Attention:
         return ((c.get('reply_delivery') or {}).get('available') is True and not self.owner_unavailable(c)
                 and self.is_open(c) and not self.has_runtime_request(c) and not self.paperclip_form(c))
 
+    def attention_key(self, c):
+        """Cards with the same key are one decision: "Für mich" shows the first."""
+        return ('private:' if c.get('visibility') == 'private' else 'team:') + (
+            'codex:' + c['thread_id'] if self.has_runtime_request(c) and isinstance(c.get('thread_id'), str)
+            else str(c.get('attention_group') or c.get('id')))
+
+    def for_me(self, cards, locally_answered=()):
+        """"Für mich" in three parts (Attention.forMe in Attention.kt, forMeSplit in web/app.js).
+
+        (now, later, archived): `now` are the decisions not seen since they last
+        changed, in attention_cards order; `later` the same once marked seen;
+        `archived` the archived ones (tidy's parked ones too) that are not also
+        open as an active card. Only `now` counts and rings; a new revision makes
+        a card unread, so it moves back up by itself.
+        """
+        active = self.attention_cards([c for c in cards if c.get('archived') is not True], locally_answered)
+        keys = {self.attention_key(c) for c in active}
+        archived = [c for c in self.attention_cards([c for c in cards if c.get('archived') is True], locally_answered)
+                    if self.attention_key(c) not in keys]
+        return ([c for c in active if c.get('unread') is True], [c for c in active if c.get('unread') is not True], archived)
+
     def attention_cards(self, cards, locally_answered=()):
         items = sorted((c for c in cards if (self.is_open(c) or self.has_runtime_request(c)) and self.is_attention(c)),
                        key=self.urgency_rank, reverse=True)  # stable, like sortedByDescending
@@ -402,9 +439,7 @@ class Attention:
                          or (c.get('attention_group') is not None and t.get('attention_group') == c.get('attention_group')))
                     and (not self.is_due_critical(c) or self.is_due_critical(t)) for t in tasks):
                 continue
-            key = ('private:' if c.get('visibility') == 'private' else 'team:') + (
-                'codex:' + c['thread_id'] if self.has_runtime_request(c) and isinstance(c.get('thread_id'), str)
-                else str(c.get('attention_group') or c.get('id')))
+            key = self.attention_key(c)
             if key in keys:
                 continue
             keys.add(key)
@@ -462,7 +497,8 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
     cards = [c for c in cockpit.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)]
     attention = Attention(cards, demo=cockpit.get('demo') is True, today=today)
     answered_cards = {card for card, _ in answered_here}
-    for c in attention.attention_cards([c for c in cards if c.get('archived') is not True], answered_cards):
+    # Only what is new for the owner rings: seen and archived decisions wait under "Für später".
+    for c in attention.for_me(cards, answered_cards)[0]:
         choices = attention.card_choices(c)
         private = c.get('visibility') == 'private'
         reply = attention.can_reply(c)

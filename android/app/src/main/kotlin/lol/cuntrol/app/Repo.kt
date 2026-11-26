@@ -16,8 +16,11 @@ import lol.cuntrol.core.OkHttpHttp
 import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.Outbox
+import lol.cuntrol.core.PaperclipAnswer
 import lol.cuntrol.core.SyncData
 import lol.cuntrol.core.SyncResult
+import lol.cuntrol.core.answeredHereKeys
+import lol.cuntrol.core.imagesOf
 import lol.cuntrol.core.planNotifications
 import lol.cuntrol.core.questionsOf
 import org.json.JSONObject
@@ -91,6 +94,7 @@ object Repo {
     fun signOut() {
         val hadPush = settings.pushRegistered != null
         cache.delete()
+        Images.clear(context)
         db.clearAll()
         _data.value = SyncData.empty()
         refreshOps()
@@ -146,8 +150,11 @@ object Repo {
             _status.value = status
             status
         }
-        // Outside the lock: fetching an FCM token may take a while and must not hold up other syncs.
-        if (result.online == true) runCatching { Push.ensureRegistered(context, _data.value) }
+        // Outside the lock: pictures and the FCM token may take a while and must not hold up other syncs.
+        if (result.online == true) {
+            runCatching { addPictures() }
+            runCatching { Push.ensureRegistered(context, _data.value) }
+        }
         result
     }
 
@@ -156,9 +163,28 @@ object Repo {
         if (d.fetchedAt == 0L) return
         val stored = db.get("notified")
         val previous = stored?.let { s -> JSONObject(s).let { j -> j.keys().asSequence().associateWith { j.getLong(it) } } } ?: emptyMap()
-        val plan = planNotifications(previous, questionsOf(d, outbox.all(), attention(d)), firstRun = stored == null, now = System.currentTimeMillis())
+        val ops = outbox.all()
+        val plan = planNotifications(previous, questionsOf(d, ops, attention(d)), firstRun = stored == null, now = System.currentTimeMillis(),
+            answeredHere = answeredHereKeys(d, ops))
         Notifier.apply(context, plan)
         db.put("notified", JSONObject(plan.notified as Map<*, *>).toString())
+    }
+
+    /**
+     * Pictures for questions in the shade: the alert went out with text and buttons;
+     * fetched pictures are added with a silent update. A notification the owner swiped
+     * away stays away. Pictures no card refers to any more are dropped.
+     */
+    private fun addPictures() {
+        val d = _data.value
+        for (q in questionsOf(d, outbox.all(), attention(d))) {
+            if (q.images.isEmpty() || !Notifier.isShowing(context, q.key)) continue
+            val missing = q.images.filter { !Images.has(context, it.url) }
+            if (missing.isEmpty()) continue
+            val fetched = missing.count { Images.ensure(context, it.url) }
+            if (fetched > 0 && Notifier.isShowing(context, q.key)) Notifier.post(context, q, silent = true)
+        }
+        Images.prune(context, d.cards.flatMap { imagesOf(it, max = 64) }.map { it.url })
     }
 
     // ------------------------------------------------------------ actions (all queued, sent when online)
@@ -172,6 +198,7 @@ object Repo {
     }
 
     fun reply(card: CockpitCard, text: String) = queued { outbox.reply(card, text) }
+    fun paperclipAnswer(card: CockpitCard, answer: PaperclipAnswer) = queued { outbox.paperclipAnswer(card, answer) }
     fun archive(card: CockpitCard, archived: Boolean) = queued { outbox.archive(card, archived) }
     fun seen(card: CockpitCard) = queued { outbox.seen(card) }
     fun answer(card: InboxCard, option: Int?, text: String?) = queued { outbox.inboxAnswer(card, option, text) }

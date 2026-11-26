@@ -5,8 +5,8 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const root=path.resolve(__dirname,'..'),web=path.join(root,'cuntrol/web'),port=Number(process.env.CUNTROL_TEST_PORT||0);
 const make=(id,project,fields={})=>({id,project,title:'Karte '+id,revision:'revision-'+id,thread_id:'owner-'+id,kind:'Execution',status:'In Progress',visibility:'team',needs_owner:false,unread:false,urgency:'normal',due_at:null,archived:false,archived_at:null,outcome:'Synthetischer Ausgangsstand',next:'Nächster synthetischer Schritt',waiting_on:'',verified_at:new Date().toISOString(),source:'Live update fixture',evidence:'Synthetic evidence',changes:[],replies:[],actions:[],action_results:[],attachments:[],choices:[],depends_on:[],...fields});
 const fixture={cards:[
- make('task:archive','Alpha',{status:'BLOCKER',needs_owner:true}),
- make('task:delete','Beta',{status:'BLOCKER',needs_owner:true,visibility:'private'}),
+ make('task:archive','Alpha',{status:'BLOCKER',needs_owner:true,unread:true}),
+ make('task:delete','Beta',{status:'BLOCKER',needs_owner:true,visibility:'private',unread:true}),
  make('task:keep','Alpha'),make('task:private','Beta',{status:'Waiting',visibility:'private'}),
  make('task:already-archived','Gamma',{archived:true,archived_at:new Date().toISOString()})
 ],version:990001,instance_id:'synthetic-instance-one',frontend_version:'synthetic-assets-one',local_action:null,source_error:null,title:'Synthetic live updates',demo:true,csrf:'synthetic-csrf',delivery_enabled:false,pairing_enabled:false};
@@ -54,7 +54,8 @@ const server=http.createServer(async(req,res)=>{
  const publish=async()=>{fixture.version++;emit();await applied();};
  const renderedIds=()=>page.locator('.graph-node.task').evaluateAll(nodes=>nodes.map(n=>n.dataset.node.replace(/^card:/,'')).sort());
  const expectGraph=async ids=>assert.deepEqual(await renderedIds(),[...ids].sort(),'Graph retained a removed/archived task or lost an active task');
- const expectList=async ids=>assert.deepEqual(await page.locator('#board .card .card-foot .card-actions .open[data-id]').evaluateAll(buttons=>buttons.map(b=>b.dataset.id).sort()),[...ids].sort(),'Card list differs from the active scope/archive');
+ // Archived decisions wait in the closed "Für später" section of "Für mich": not visible.
+ const expectList=async ids=>assert.deepEqual(await page.locator('#board .card .card-foot .card-actions .open[data-id]').evaluateAll(buttons=>buttons.filter(b=>!b.closest('details:not([open])')).map(b=>b.dataset.id).sort()),[...ids].sort(),'Card list differs from the active scope/archive');
  const navigate=async name=>{if(['archived','projects'].includes(name)&&!await page.locator('#more-nav').evaluate(el=>el.open))await page.locator('#more-nav summary').click();await page.locator(`[data-view="${name}"]`).click();};
  const openGraph=async id=>{await page.locator(`.graph-node[data-node="card:${id}"]`).press('Enter');assert.equal(await page.locator('#detail').evaluate(d=>d.open),true);};
  const openList=async id=>{await page.locator(`#board .card .card-foot .card-actions .open[data-id="${id}"]`).click();assert.equal(await page.locator('#detail').evaluate(d=>d.open),true);};

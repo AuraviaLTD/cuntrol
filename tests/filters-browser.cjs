@@ -33,7 +33,8 @@ let browser;
     verified_at: now.toISOString(), source: 'Isolated browser fixture', changes: [{summary: 'Synthetic update', at: now.getTime()/1000}],
     replies: [], actions: [], action_results: [], attachments: [], choices: [], depends_on: [], ...fields});
   const team = [
-    card('t:needs', 'TEAM NEEDS', {status: 'BLOCKER', needs_owner: true}),
+    // New decisions (unread) are what "Für mich" and the attention badges count; seen ones wait below.
+    card('t:needs', 'TEAM NEEDS', {status: 'BLOCKER', needs_owner: true, unread: true}),
     card('t:answered', 'TEAM ANSWERED NORMAL', {status: 'BLOCKER', needs_owner: true, replies: answer('answer-normal')}),
     card('t:due', 'TEAM DUE ANSWERED', {project: 'Beta', urgency: 'critical', due_at: new Date(now.getTime()-86400000).toISOString(), replies: answer('answer-critical')}),
     card('t:internal-blocker', 'TEAM INTERNAL BLOCKER', {project: 'Beta', status: 'BLOCKER'}),
@@ -46,7 +47,7 @@ let browser;
     card('t:quiet', 'TEAM QUIET')
   ];
   const privateCards = [
-    card('p:needs', 'PRIVATE NEEDS', {status: 'BLOCKER', needs_owner: true}),
+    card('p:needs', 'PRIVATE NEEDS', {status: 'BLOCKER', needs_owner: true, unread: true}),
     card('p:working', 'PRIVATE WORKING', {status: 'In Progress'}),
     card('p:waiting', 'PRIVATE WAITING', {status: 'Waiting'}),
     card('p:news', 'PRIVATE DONE NEWS', {status: 'Done', unread: true}),
@@ -84,7 +85,8 @@ let browser;
     else assert.equal(params.get('filter'), value, 'Selected status filter missing from URL');
   };
   const assertCards = async ids => {
-    const actual = await page.locator('#board .card .open[data-id]').evaluateAll(items => items.map(item => item.dataset.id).sort());
+    // Cards in the closed "Für später" section at the bottom of "Für mich" are not visible.
+    const actual = await page.locator('#board .card .open[data-id]').evaluateAll(items => items.filter(item => !item.closest('details:not([open])')).map(item => item.dataset.id).sort());
     assert.deepEqual(actual, [...ids].sort(), 'Visible cards differ from the explicitly selected set');
   };
   const assertCounts = async values => {
@@ -101,9 +103,9 @@ let browser;
     if (['projects', 'answered', 'changes', 'archived'].includes(view) && !await page.locator('#more-nav').evaluate(el => el.open)) await page.locator('#more-nav summary').click();
     await page.locator(`[data-view="${view}"]`).click();
   };
-  const teamCounts = {attention: 1, working: 2, waiting: 2, unread: 4};
+  const teamCounts = {attention: 1, working: 2, waiting: 2, unread: 5};
   const teamMatches = {attention: ['t:needs'], working: ['t:working', 't:working-news'],
-    waiting: ['t:waiting', 't:waiting-news'], unread: ['t:working-news', 't:waiting-news', 't:done-news', 't:todo-news']};
+    waiting: ['t:waiting', 't:waiting-news'], unread: ['t:needs', 't:working-news', 't:waiting-news', 't:done-news', 't:todo-news']};
   const normalInbox = teamMatches.attention;
   assert.equal(await page.locator('.scope-filter-bar .scope-bar').count(), 1, 'Scope switch is not in the combined bar');
   assert.equal(await page.locator('.scope-filter-bar #metrics').count(), 1, 'Status counters are not in the combined bar');
@@ -135,13 +137,13 @@ let browser;
 
   await chip('unread').click();
   await page.locator('#search').fill('NEWS');
-  await assertCounts({attention: 0, working: 1, waiting: 1, unread: 4}); await assertCards(teamMatches.unread);
+  await assertCounts({attention: 0, working: 1, waiting: 1, unread: 4}); await assertCards(teamMatches.unread.filter(id => id !== 't:needs'));
   await page.locator('#project-filter').selectOption('Alpha');
   await assertCounts({attention: 0, working: 0, waiting: 0, unread: 1}); await assertCards(['t:todo-news']);
   await page.locator('#search').fill(''); await page.locator('#project-filter').selectOption('');
   await chip('working').click();
   await page.locator('[data-scope="private"]').click();
-  await assertFilter('working', 'inbox', 'private'); await assertCounts({attention: 1, working: 1, waiting: 1, unread: 1});
+  await assertFilter('working', 'inbox', 'private'); await assertCounts({attention: 1, working: 1, waiting: 1, unread: 2});
   await assertCards(['p:working']);
   await page.reload(); await page.locator('#workspace').waitFor({state: 'visible'});
   await assertFilter('working', 'inbox', 'private'); await assertCards(['p:working']);
@@ -151,7 +153,7 @@ let browser;
   await page.locator('[data-scope="team"]').click(); await assertFilter('waiting'); await assertCards(teamMatches.waiting);
   await assertCounts(teamCounts);
 
-  const combinedCounts = {attention: 2, working: 3, waiting: 3, unread: 5};
+  const combinedCounts = {attention: 2, working: 3, waiting: 3, unread: 7};
   const combinedWorking = [...teamMatches.working, 'p:working'];
   await page.locator('#scope-all').click(); await assertFilter('waiting', 'inbox', 'all');
   await assertCards([...teamMatches.waiting, 'p:waiting']); await assertCounts(combinedCounts);
@@ -271,7 +273,7 @@ let browser;
     card('t:passive-aging', 'PASSIVE AGING', {status: 'Done', unread: true, verified_at: new Date(now.getTime()-12*60*60*1000).toISOString()}),
     card('t:passive-expired', 'PASSIVE EXPIRED', {status: 'Done', unread: true, verified_at: new Date(now.getTime()-25*60*60*1000).toISOString()}),
     card('t:stale-choices', 'STALE CHOICES', {status: 'Waiting', unread: true, needs_owner: false, choices: ['Jetzt bezahlen.', 'Noch nicht bezahlen.']}),
-    card('t:one-sided', 'ONE SIDED DECISION', {status: 'BLOCKER', needs_owner: true, choices: ['Noch nicht fortfahren.']})
+    card('t:one-sided', 'ONE SIDED DECISION', {status: 'BLOCKER', needs_owner: true, unread: true, choices: ['Noch nicht fortfahren.']})
   );
   fixture.version++;
   await page.locator('[data-scope="team"]').click(); await navigate('inbox'); await chip('all').click(); await page.evaluate(() => refresh());

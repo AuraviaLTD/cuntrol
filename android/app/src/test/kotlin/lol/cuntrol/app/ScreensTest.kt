@@ -9,6 +9,7 @@ import lol.cuntrol.app.ui.CockpitDetail
 import lol.cuntrol.app.ui.CuntrolTheme
 import lol.cuntrol.app.ui.InboxDetail
 import lol.cuntrol.app.ui.MainScreen
+import lol.cuntrol.app.ui.PaperclipFormSection
 import lol.cuntrol.app.ui.SetupScreen
 import lol.cuntrol.app.ui.Tab
 import lol.cuntrol.core.MemoryOutboxStore
@@ -16,6 +17,8 @@ import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.Outbox
 import lol.cuntrol.core.SyncData
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,7 +52,7 @@ class ScreensTest {
         captureRoboImage("build/screens/$name.png") { CuntrolTheme(theme) { content() } }
 
     private fun main(tab: Tab, theme: String = "light") = shot("main-${tab.name.lowercase()}-$theme", theme) {
-        MainScreen(data, ops, offline, tab, {}, null, {}, {}, {}, {}, {}, {}, SnackbarHostState()) {}
+        MainScreen(data, ops, offline, tab, {}, null, {}, {}, {}, { _, _ -> }, {}, {}, SnackbarHostState()) {}
     }
 
     @Test fun forMe() = main(Tab.ForMe)
@@ -61,6 +64,23 @@ class ScreensTest {
 
     @Test fun detail() = shot("detail") {
         CockpitDetail(data.card("task:demo-color"), data, ops, false, {}, {}) {}
+    }
+
+    @Test fun paperclipConfirmation() = shot("detail-paperclip-confirmation") {
+        CockpitDetail(data.cards.first { it.paperclipConfirmation != null }, data, ops, true, {}, {}) {}
+    }
+
+    @Test fun paperclipQuestions() = shot("paperclip-questions") {
+        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(14.dp)) {
+            PaperclipFormSection(data.cards.first { it.paperclipQuestions.isNotEmpty() }) {}
+        }
+    }
+
+    @Test fun paperclipCards() = shot("cards-paperclip") {
+        val a = lol.cuntrol.core.Attention(data.cards, data.demo)
+        androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.padding(horizontal = 14.dp)) {
+            data.cards.filter { it.isPaperclip }.forEach { lol.cuntrol.app.ui.CockpitCardItem(it, a, emptyList(), true, {}) {} }
+        }
     }
 
     @Test fun chat() = shot("chat") {

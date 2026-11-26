@@ -11,14 +11,41 @@ readable and answerable without a connection. It lives in `android/`.
   are limited to about 2 MB). Every answer, archive, hide and
   "Auf srv0 öffnen" goes into the outbox first and leaves once there is a network,
   whether the app is open or not (WorkManager).
-- **Notifications:** one per new owner question. A tap opens exactly that card. The
-  only action is "Öffnen": nothing can be decided from the shade or lock screen,
-  and the lock screen shows no content. Answered elsewhere, the notification goes.
-- **Storage:** cache, outbox, session and tunnel credentials are encrypted with
-  AES-256-GCM under a key in the Android Keystore. No cloud backup, no analytics.
+- **Notifications:** one conversation per new owner question with the question, every
+  option (★ marks the recommended one) and up to eight card pictures. Answer from the
+  shade: up to three options as buttons, more as quick-reply chips, a written answer
+  where the card takes one (a bare number in the reply field picks that option). An
+  option first turns the notification into "Senden?" with Senden / Zurück; written
+  text goes out directly. Sending needs an unlocked phone; the lock screen shows no
+  content. The answer goes through the outbox (exactly once) and only while the card
+  still has the state the notification showed; otherwise nothing is sent and the
+  notification says why. Claude questions offer "Auf srv0 öffnen". Each question is a
+  conversation with a shortcut and can float as a bubble showing the card. Answered
+  elsewhere, the notification goes; if an answer from the phone fails or conflicts,
+  the question rings again and the "Ausgang: Probleme" channel alerts.
+- **Storage:** cache, outbox, session, tunnel credentials and card pictures are
+  encrypted with AES-256-GCM under a key in the Android Keystore. The shade reads a
+  picture through a non-exported provider that decrypts it per read. No cloud backup, no analytics.
   Dependencies: AndroidX, Compose, OkHttp, and Firebase Messaging (Google Play
   services) for push; see "Push" for what Google sees.
-- **German UI** in Cuntrol's palette: light, and "Violett" in dark mode.
+- **German UI** in Cuntrol's palette: light, and "Violett" in dark mode. Agents'
+  texts (outcome, next step, details, chat messages, questions) are rendered as
+  Markdown: paragraphs, headings, lists, quotes, code, bold, italic and links
+  (https only; relative links only on the card's own source). The card view always
+  offers "Gesehen" and "Archivieren"/"Wiederherstellen".
+- **"Für mich":** new decisions (unread since their last change) on top. Seen and
+  archived ones, the tidy rule's "zurückgestellt" ones too, wait at the very
+  bottom under "Für später", closed by default, archived ones in their own closed
+  group with "Wiederherstellen". Only the new ones count in the tab badge, ring
+  and wake the phone; a new revision makes a card unread, so it moves back up.
+  The web cockpit (`forMeSplit`) and the desktop notifier (`Attention.for_me`)
+  split the same way.
+- **Navigation:** back from a card (button or gesture) returns to the list where
+  it was, with its filters; each tab keeps its own position. In a card, swipe left
+  or right for the next or previous card of the list it was opened from ("Für mich"
+  or "Alle", in their order, as far as it is open; a card from a notification
+  swipes through the new decisions of "Für mich").
+  The order is fixed when the card opens, and back shows the card last looked at.
 
 ## Answers: exactly once, never onto a changed card
 
@@ -40,6 +67,31 @@ acts on an op id at most once. Before acting it checks:
 Cuntrol's own rule stays: a delivery whose result is unclear (Codex, Paperclip or
 the Phantasia decision page did not confirm) is recorded as `unknown` and never
 repeated. The app shows it as "Zustellung unklar".
+
+### Paperclip decisions
+
+Paperclip decision cards with a confirmation (`paperclip_confirmation`) or
+questions (`paperclip_questions`) get the cockpit's form in the card view:
+accept or reject (with a reason where Paperclip asks for one), or tick the
+options, fill in their details and "Sonstiges". On the list cards ("Für mich",
+"Alle") a confirmation offers its two decisions directly, a decision with one
+single-choice question its fixed options; free text, "Sonstiges" and several
+questions open the card. Free
+text does not answer them.
+The form is a port of `web/app.js` (`paperclipForm`, `submitPaperclipForm`,
+`paperclipDetailLinks`) in `core/.../PaperclipForm.kt`, gated by
+`Attention.paperclipFormOpen`; `cuntrol/questions.py` mirrors the gate.
+
+The answer travels as a `reply` op carrying `paperclip_response`, the structured
+selection, next to `text`, the receipt the owner confirmed. The ledger's rules
+above hold unchanged, and the response is part of the op's fingerprint. The
+server rebuilds the receipt from the selection (`validate_response`) and refuses
+the op unless both match, then resolves the interaction in Paperclip after a
+fresh read of it, as the cockpit's `/api/reply` does. Paperclip stays the source
+of truth: archiving a Paperclip card hides it in Cuntrol only. One
+decision takes one answer: while an earlier one is on its way or unclear (here
+or in the cockpit), the form is held back. Both sides test the same cases
+(`core/src/test/resources/paperclip-answers.json`).
 
 Between phone and server the app distinguishes:
 
@@ -156,34 +208,58 @@ stays tailnet-only. Routing `cuntrol.lol` itself through the tunnel would break
 `cuntrol.lol:9443`: Cloudflare does not proxy port 9443.
 
 Consequence of moving the nameservers to Cloudflare (needed for any tunnel
-hostname in this zone): Caddy can no longer renew `cuntrol.lol` and
-`cuntrol.lol:9443` through Porkbun. Before the current certificate expires (about
-90 days), Caddy needs the `caddy-dns/cloudflare` module and a Cloudflare API token
-limited to DNS edit for `cuntrol.lol`, in place of `dns porkbun`.
+hostname in this zone): Caddy renews `cuntrol.lol` and `cuntrol.lol:9443` through
+Cloudflare DNS instead of Porkbun. Since 23 Nov 2026 `paperclip-proxy` runs a Caddy
+build with both `caddy-dns/porkbun` (for `paperclip.auravia.ltd`) and
+`caddy-dns/cloudflare` (for the two `cuntrol.lol` sites, `dns cloudflare
+{env.CLOUDFLARE_API_TOKEN}`). The token can edit DNS and read the zone of
+`cuntrol.lol` only; it is in Bitwarden Secrets as
+`PLATFORM_CLOUDFLARE_DNS_TOKEN_CUNTROL_LOL` and `run.sh` loads it with the Porkbun keys.
+A throwaway Caddy got a Let's Encrypt staging certificate for `cuntrol.lol` this way
+before the switch. The new binary needs `cap_net_bind_service` like the old one
+(`sudo setcap cap_net_bind_service=+ep ~/.local/bin/caddy`); the old one is kept as
+`~/.local/bin/caddy.v2.11.4-porkbun`.
 
-1. **Cloudflare:** add the site `cuntrol.lol` (Free plan). Keep the imported
-   `A cuntrol.lol → 100.77.163.26` as **DNS only**. At Porkbun, set the two
-   Cloudflare nameservers. Nothing new is reachable: the address is the tailnet's.
-2. **Access first:** Zero Trust → Access → Applications → Self-hosted, domain
-   `app.cuntrol.lol`, all paths. Two policies only:
-   - *Allow*: include Veit's e-mail address (one-time PIN or Google login).
+Do not delegate `_acme-challenge.cuntrol.lol` by CNAME to another provider: in a full
+setup Cloudflare validates its own edge certificate for `app.cuntrol.lol` (Universal
+SSL, `cuntrol.lol` + `*.cuntrol.lol`) with TXT records at that name, and a CNAME
+excludes any other record there (RFC 1034). Observed on 22 Nov: the edge certificate
+stayed pending and the handshake failed; it was issued about 90 seconds after the
+CNAME was removed (the zone was also only minutes old, so timing alone is not proof).
+Cloudflare's docs do not cover this case. TXT records written through the Cloudflare
+API sit next to Cloudflare's own.
+
+1. **Cloudflare:** add the site `cuntrol.lol` (Free plan) with manual DNS entry:
+   `A cuntrol.lol → 100.77.163.26` **DNS only**, nothing at `_acme-challenge`. Do
+   not import Porkbun's `*.cuntrol.lol` parking wildcard. At Porkbun, set
+   the two Cloudflare nameservers. Nothing new is reachable: the address is the
+   tailnet's, and `app.cuntrol.lol` does not exist yet.
+2. **Access first** (needs Zero Trust Free on the account and an active zone):
+   Zero Trust → Access → Applications → Self-hosted, domain `app.cuntrol.lol`, all
+   paths. Two policies only:
+   - *Allow*: include Veit's e-mail address. The login offered in a browser is the
+     account's default "Cloudflare" sign-in.
    - *Service Auth*: include the service token `cuntrol-android` (Access → Service
-     credentials → Service tokens). Copy Client-Id and Secret into the app and into
-     Bitwarden; the secret is shown once.
+     credentials → Service tokens, one year). The secret is shown once; it went from
+     the copy button straight into Bitwarden Secrets Manager, project "Auravia CI
+     Operations": `CUNTROL_ANDROID_CF_ACCESS_CLIENT_ID` and
+     `CUNTROL_ANDROID_CF_ACCESS_CLIENT_SECRET`.
 3. **Tunnel that serves nothing:** install `cloudflared` to `~/.local/bin`,
    `cloudflared tunnel login` (browser), `cloudflared tunnel create cuntrol`, copy
    `examples/cloudflared.yml` to `~/.config/cuntrol/cloudflared.yml` with the tunnel
    id. Its only ingress is `http_status:404`. Route and start it:
    `cloudflared tunnel route dns cuntrol app.cuntrol.lol`, then
    `systemctl --user enable --now cuntrol-tunnel.service`.
-4. **Prove Access:** `curl -sI https://app.cuntrol.lol/` must end at the Access
+4. **Prove Access:** (a TLS handshake failure here means Cloudflare's edge
+   certificate is not issued yet; it took about two minutes after activation)
+   `curl -sI https://app.cuntrol.lol/` must end at the Access
    login (302 to `*.cloudflareaccess.com`). With
    `-H "CF-Access-Client-Id: …" -H "CF-Access-Client-Secret: …"` it must reach the
    tunnel's 404. Only then go on.
 5. **Caddy site for the tunnel**, loopback only (in the paperclip-proxy Caddyfile):
 
    ```caddy
-   :18883 {
+   http://:18883 {
        bind 127.0.0.1
        @badPost expression `{method} == "POST" && {header.Origin} != "https://app.cuntrol.lol"`
        respond @badPost 403
@@ -202,12 +278,24 @@ limited to DNS edit for `cuntrol.lol`, in place of `dns porkbun`.
    `cuntrol.lol`) still works, because the app uses its own address and only the
    link's `/pair/…` part.
 
+Set up on 22 Nov 2026 in this order. Access team domain
+`black-credit-bc9f.cloudflareaccess.com`; tunnel `cuntrol` (config
+`~/.config/cuntrol/cloudflared.yml`, credentials in `~/.cloudflared/`). The service
+token expires on **22 Nov 2027**: create a new one before then, update both
+Bitwarden entries, and paste the new pair into the app.
+
 ## Tests
 
 - `android/core` (JVM): outbox states, exactly-once under lost responses,
   restarts and two parallel drains, follow-up token, changed revision, answered
   elsewhere, unclear delivery, CSRF refresh, Cloudflare Access rejection, the
   "Für mich" rules, notification planning, chat timeline, FCM registration.
+  Paperclip form answers against the shared fixture, the form gate, detail links,
+  and one answer per decision in the outbox.
+- `android/app` (Robolectric): screenshots of every screen including both
+  Paperclip forms; `PaperclipFormUiTest` fills them in and checks the outbox op.
+  `NavigationTest`: back keeps the list position (also across tabs), swiping
+  follows the "Für mich" order and back reveals the last card.
 - `LiveDemoTest`: the airplane test against a real demo cockpit (fictional data,
   own port and state, stub decision page). Run with
   `CUNTROL_E2E_URL=http://127.0.0.1:18899 CUNTROL_E2E_DIR=<demo dir>`; it is

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -39,18 +40,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import lol.cuntrol.app.Status
 import lol.cuntrol.core.Attention
 import lol.cuntrol.core.CockpitCard
+import lol.cuntrol.core.ForMe
 import lol.cuntrol.core.InboxCard
 import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpState
@@ -79,7 +85,7 @@ fun SetupScreen(initialUrl: String, initialId: String, error: String?, busy: Boo
                 singleLine = true, visualTransformation = if (credential.startsWith("http")) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation())
             OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Adresse") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            Muted("Beim Gerätelink wird die Adresse aus dem Link genommen.", Modifier.padding(top = 2.dp))
+            Muted("Die App nutzt diese Adresse; vom Gerätelink zählt nur der Teil ab /pair/. Leer lassen heißt: Adresse aus dem Link.", Modifier.padding(top = 2.dp))
         }
         Surface {
             Text("Tunnel (Cloudflare Access)", style = MaterialTheme.typography.titleMedium, color = p.ink)
@@ -138,16 +144,39 @@ fun StatusLine(status: Status, data: SyncData, ops: List<Op>, onRefresh: () -> U
     }
 }
 
+/** "Für mich" (Attention.forMe) without the decisions answered from this phone: new ones on top, seen and archived ones below. */
+fun forMe(data: SyncData, ops: List<Op>): ForMe {
+    val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
+    return Attention(data.cards, data.demo).forMe(data.cards, local)
+}
+
+/**
+ * Scroll [state] to the card [reveal] (the one last looked at) when it is not in view.
+ * [indexOf] gives its row in the list, or -1 when it is gone: then the list stays put.
+ */
+@Composable
+fun RevealCard(state: LazyListState, reveal: String?, indexOf: (String) -> Int) {
+    LaunchedEffect(reveal) {
+        val id = reveal ?: return@LaunchedEffect
+        snapshotFlow { state.layoutInfo.visibleItemsInfo }.first { it.isNotEmpty() }
+        if (state.layoutInfo.visibleItemsInfo.any { it.key == id }) return@LaunchedEffect
+        val row = indexOf(id)
+        if (row >= 0) state.scrollToItem(row)
+    }
+}
+
 @Composable
 fun MainScreen(
     data: SyncData, ops: List<Op>, status: Status, tab: Tab, onTab: (Tab) -> Unit, focus: String?,
     onRefresh: () -> Unit, onSettings: () -> Unit, onLogin: () -> Unit,
-    onCockpit: (String) -> Unit, onInbox: (String) -> Unit, onChat: (String) -> Unit, snackbar: SnackbarHostState, toast: (String) -> Unit,
+    onCockpit: (id: String, order: List<String>) -> Unit, onInbox: (String) -> Unit, onChat: (String) -> Unit, snackbar: SnackbarHostState,
+    reveal: String? = null, toast: (String) -> Unit,
 ) {
     val p = palette
     val a = remember(data) { Attention(data.cards, data.demo) }
-    val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
-    val forMe = remember(data, ops) { a.attentionCards(data.cards.filter { !it.archived }, local) }
+    val split = remember(data, ops) { forMe(data, ops) }
+    // Each tab keeps its scroll position and filters while another tab or a card is shown.
+    val tabs = rememberSaveableStateHolder()
     val openInbox = data.inboxCards.count { it.isOpen && !it.isChat && !it.isSmsWait && !answeredHere(it, ops) }
     val outboxCount = ops.count { it.state.active || it.state == OpState.CONFLICT || it.state == OpState.UNCLEAR || it.state == OpState.FAILED }
     val online = status.online == true
@@ -158,7 +187,7 @@ fun MainScreen(
         bottomBar = {
             NavigationBar(containerColor = p.nav) {
                 Tab.entries.forEach { t ->
-                    val count = when (t) { Tab.ForMe -> forMe.size; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All, Tab.Chats -> 0 }
+                    val count = when (t) { Tab.ForMe -> split.now.size; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All, Tab.Chats -> 0 }
                     NavigationBarItem(selected = tab == t, onClick = { onTab(t) },
                         icon = { Text(if (count > 0) count.toString() else "·", fontWeight = FontWeight.Bold, color = if (tab == t) p.accent else p.muted) },
                         label = { Text(t.label) },
@@ -168,12 +197,14 @@ fun MainScreen(
         },
     ) { inner ->
         Box(Modifier.padding(inner).fillMaxSize()) {
-            when (tab) {
-                Tab.ForMe -> ForMeTab(forMe, a, ops, online, toast, onCockpit, data.fetchedAt == 0L)
-                Tab.Inbox -> InboxTab(data, ops, online, focus, toast)
-                Tab.Chats -> ChatsTab(data, ops, onChat)
-                Tab.All -> AllTab(data, a, ops, online, toast, onCockpit)
-                Tab.Outbox -> OutboxTab(ops, data, onCockpit, onInbox, toast)
+            tabs.SaveableStateProvider(tab.name) {
+                when (tab) {
+                    Tab.ForMe -> ForMeTab(split, a, ops, online, toast, onCockpit, data.fetchedAt == 0L, reveal)
+                    Tab.Inbox -> InboxTab(data, ops, online, focus, toast)
+                    Tab.Chats -> ChatsTab(data, ops, onChat, reveal)
+                    Tab.All -> AllTab(data, a, ops, online, toast, onCockpit, reveal)
+                    Tab.Outbox -> OutboxTab(ops, data, { onCockpit(it, listOf(it)) }, onInbox, toast)
+                }
             }
         }
     }
@@ -181,13 +212,54 @@ fun MainScreen(
 
 // ---------------------------------------------------------------- tabs
 
+/** A section header that opens and closes the cards below it. */
 @Composable
-fun ForMeTab(cards: List<CockpitCard>, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
-             onOpen: (String) -> Unit, loading: Boolean) {
-    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-        if (cards.isEmpty()) item { if (loading) Empty("Noch keine Daten.", "Die erste Synchronisation läuft.") else Empty("Gerade keine Aufgaben für dich.", "Projektmeldungen findest du unter „Alle“.") }
-        else item { SectionLabel("Hier braucht es einen nächsten Schritt", cards.size) }
-        items(cards, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id) } }
+fun FoldLabel(text: String, count: Int, open: Boolean, note: String = "", tag: String, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).testTag(tag).padding(top = 18.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text((if (open) "▾ " else "▸ ") + text, color = palette.muted, fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.titleSmall)
+        Text("  $count" + if (note.isNotEmpty()) " $note" else "", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/**
+ * "Für mich": decisions new to Veit on top. Seen and archived ones wait at the very
+ * bottom under "Für später", closed by default, archived ones in their own closed
+ * group. Swiping in a card follows what is shown: with "Für später" closed it ends
+ * after the new ones.
+ */
+@Composable
+fun ForMeTab(split: ForMe, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
+             onOpen: (id: String, order: List<String>) -> Unit, loading: Boolean, reveal: String? = null) {
+    var laterOpen by rememberSaveable { mutableStateOf(false) }
+    var archiveOpen by rememberSaveable { mutableStateOf(false) }
+    val waiting = split.later.size + split.archived.size
+    val later = if (laterOpen) split.later else emptyList()
+    val archived = if (laterOpen && archiveOpen) split.archived else emptyList()
+    val order = (split.now + later + archived).map { it.id }
+    // Rows as laid out below, for scrolling back to the card last looked at.
+    val rows = listOf("head") + split.now.map { it.id } + (if (waiting > 0) listOf("later") else emptyList()) + later.map { it.id } +
+        (if (laterOpen && split.archived.isNotEmpty()) listOf("archive") else emptyList()) + archived.map { it.id }
+    val state = rememberLazyListState()
+    RevealCard(state, reveal) { rows.indexOf(it) }
+    LazyColumn(Modifier.testTag("list-forme"), state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        if (split.now.isEmpty()) item(key = "head") {
+            when {
+                loading -> Empty("Noch keine Daten.", "Die erste Synchronisation läuft.")
+                waiting > 0 -> Empty("Gerade nichts Neues für dich.", "Gesehenes und Archiviertes liegt unten unter „Für später“.")
+                else -> Empty("Gerade keine Aufgaben für dich.", "Projektmeldungen findest du unter „Alle“.")
+            }
+        } else item(key = "head") { SectionLabel("Hier braucht es einen nächsten Schritt", split.now.size) }
+        items(split.now, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
+        if (waiting > 0) item(key = "later") {
+            FoldLabel("Für später", waiting, laterOpen, "gesehen oder archiviert", "for-later") { laterOpen = !laterOpen }
+        }
+        items(later, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
+        if (laterOpen && split.archived.isNotEmpty()) item(key = "archive") {
+            FoldLabel("Archiv", split.archived.size, archiveOpen, tag = "for-later-archive") { archiveOpen = !archiveOpen }
+        }
+        items(archived, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
     }
 }
 
@@ -248,17 +320,23 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
 }
 
 @Composable
-fun AllTab(data: SyncData, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onOpen: (String) -> Unit) {
+fun AllTab(data: SyncData, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
+           onOpen: (id: String, order: List<String>) -> Unit, reveal: String? = null) {
     var query by rememberSaveable { mutableStateOf("") }
     var archived by rememberSaveable { mutableStateOf(false) }
     val q = query.trim().lowercase()
     val cards = data.cards.filter { it.archived == archived }
         .filter { q.isEmpty() || listOf(it.title, it.project, it.outcome, it.next, it.waitingOn).joinToString(" ").lowercase().contains(q) }
         .sortedWith(compareByDescending<CockpitCard> { a.urgencyRank(it) }.thenByDescending { it.unread }.thenByDescending { it.verifiedAt })
-    val lanes = Attention.STATUS_LABELS.keys.map { s -> s to cards.filter { it.status == s } } +
-        listOf("?" to cards.filter { it.status !in Attention.STATUS_LABELS })
-    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-        item {
+    val lanes = (Attention.STATUS_LABELS.keys.map { s -> s to cards.filter { it.status == s } } +
+        listOf("?" to cards.filter { it.status !in Attention.STATUS_LABELS })).filter { it.second.isNotEmpty() }
+    // Rows as laid out below: search, then per lane its label and its cards. Swiping follows the same order.
+    val rows = listOf("search") + lanes.flatMap { (s, list) -> listOf("lane:$s") + list.map { it.id } }
+    val order = lanes.flatMap { (_, list) -> list.map { it.id } }
+    val state = rememberLazyListState()
+    RevealCard(state, reveal) { rows.indexOf(it) }
+    LazyColumn(Modifier.testTag("list-all"), state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+        item(key = "search") {
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text("Suchen") }, singleLine = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Muted("${cards.size} Meldungen", Modifier.weight(1f))
@@ -266,9 +344,8 @@ fun AllTab(data: SyncData, a: Attention, ops: List<Op>, online: Boolean, toast: 
             }
         }
         for ((status, list) in lanes) {
-            if (list.isEmpty()) continue
             item(key = "lane:$status") { SectionLabel(Attention.STATUS_LABELS[status] ?: "Sonstige", list.size) }
-            items(list, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id) } }
+            items(list, key = { it.id }) { c -> CockpitCardItem(c, a, ops, online, toast) { onOpen(c.id, order) } }
         }
     }
 }

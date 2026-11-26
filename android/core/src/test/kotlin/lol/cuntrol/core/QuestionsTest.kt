@@ -28,6 +28,29 @@ class QuestionsTest {
         assertEquals(listOf("task:codex"), Attention(all).attentionCards(all, locallyAnswered = setOf("task:need")).map { it.id })
     }
 
+    @Test fun `fuer mich puts seen and archived decisions below and rings only new ones`() {
+        // questions.py Attention.for_me and web/app.js forMeSplit split the same way.
+        val new = cockpitCard("task:new") { put("attention_group", "g-new") }
+        val seen = cockpitCard("task:seen", unread = false)
+        val parked = cockpitCard("task:parked", unread = false) {
+            put("archived", true); put("parked", JSONObject().put("state", "parked").put("reason", "seit 30 Tagen unverändert"))
+        }
+        val twin = cockpitCard("task:twin") { put("archived", true); put("attention_group", "g-new") }
+        val all = listOf(seen, new, parked, twin, doneCard)
+        val split = Attention(all).forMe(all)
+        assertEquals(listOf("task:new"), split.now.map { it.id })
+        assertEquals(listOf("task:seen"), split.later.map { it.id })
+        assertEquals(listOf("task:parked"), split.archived.map { it.id }, "the archived twin of an open decision stays out")
+        assertEquals("seit 30 Tagen unverändert", split.archived.single().parkedReason)
+        assertEquals(listOf(Target(Target.COCKPIT, "task:new")), questionsOf(sync(all, emptyList()), emptyList()).map { it.target })
+
+        // A new revision from the writer makes the card unread again: back on top, and it rings.
+        val changed = cockpitCard("task:seen", revision = "r2", unread = true)
+        val again = Attention(listOf(changed, new)).forMe(listOf(changed, new))
+        assertEquals(setOf("task:new", "task:seen"), again.now.map { it.id }.toSet())
+        assertTrue(again.later.isEmpty())
+    }
+
     @Test fun `critical deadline today sorts first`() {
         val critical = cockpitCard("task:crit") { put("urgency", "critical"); put("due_on", "2026-11-22") }
         val all = listOf(attentionCard, critical)
@@ -102,6 +125,74 @@ class QuestionsTest {
         assertEquals("Wartet auf Verbindung", lines[2].caption)
         assertEquals("Offene Frage", lines.last().caption)
         assertEquals(listOf("task:chat"), chats(sync(listOf(card), emptyList()), emptyList()).map { it.id })
+    }
+
+    @Test fun `an answer from this phone that fails rings the question again`() {
+        val support = supportCard()
+        val data = sync(emptyList(), listOf(support))
+        val first = planNotifications(emptyMap(), questionsOf(data, emptyList()), firstRun = false, now = 0)
+        assertEquals(1, first.post.size)
+        val outbox = Outbox(MemoryOutboxStore())
+        val op = outbox.inboxAnswer(support, option = 0)
+        val answering = planNotifications(first.notified, questionsOf(data, listOf(op)), firstRun = false, now = 1,
+            answeredHere = answeredHereKeys(data, listOf(op)))
+        assertEquals(setOf(first.post.single().key), answering.cancel)
+        assertTrue(answering.notified.isEmpty())
+        val failed = op.copy(state = OpState.FAILED)
+        val back = planNotifications(answering.notified, questionsOf(data, listOf(failed)), firstRun = false, now = 2,
+            answeredHere = answeredHereKeys(data, listOf(failed)))
+        assertEquals(1, back.post.size)
+    }
+
+    @Test fun `notification answers go only onto the card state the notification showed`() {
+        val support = supportCard()
+        val card = cockpitCard("task:need", choices = listOf("Ja", "Nein")) { put("reply_delivery", JSONObject().put("available", true)) }
+        val claude = claudeCard()
+        val data = sync(listOf(card), listOf(support, claude))
+        val qs = questionsOf(data, emptyList()).associateBy { it.channel }
+        val s = qs.getValue(Channel.SUPPORT)
+        assertEquals(ReplyMode.SUPPORT, s.reply)
+        assertEquals(Triple(support.id, 1, null), (resolveAnswer(data, s.target, s.pin, 1, "Nein", null) as Resolved.Support).let { Triple(it.card.id, it.option, it.text) })
+        assertEquals(Triple(support.id, null, "Nur halben Rabatt"), (resolveAnswer(data, s.target, s.pin, null, null, " Nur halben Rabatt ") as Resolved.Support).let { Triple(it.card.id, it.option, it.text) })
+        assertTrue(resolveAnswer(data, s.target, s.pin, 1, "Ja", null) is Resolved.Refused)
+        // A Phantasia follow-up under the same id changes the instance: the old notification cannot answer it.
+        val followUp = sync(listOf(card), listOf(supportCard(token = "tokB"), claude))
+        assertTrue(resolveAnswer(followUp, s.target, s.pin, 0, "Ja", null) is Resolved.Refused)
+
+        val c = qs.getValue(Channel.COCKPIT)
+        assertEquals(ReplyMode.COCKPIT, c.reply)
+        assertEquals(card.id to "Nein", (resolveAnswer(data, c.target, c.pin, 1, "Nein", null) as Resolved.Cockpit).let { it.card.id to it.text })
+        val newer = sync(listOf(cockpitCard("task:need", revision = "r2", choices = listOf("Ja", "Nein"))), emptyList())
+        assertTrue(resolveAnswer(newer, c.target, c.pin, 0, "Ja", null) is Resolved.Refused)
+        val elsewhere = sync(listOf(cockpitCard("task:need", choices = listOf("Ja", "Nein"),
+            replies = listOf(Reply("other", "r1", "Nein", "delivered", "", 5.0)))), emptyList())
+        assertTrue(resolveAnswer(elsewhere, c.target, c.pin, 0, "Ja", null) is Resolved.Refused)
+
+        val q = qs.getValue(Channel.CLAUDE)
+        assertEquals(ReplyMode.CLAUDE, q.reply)
+        assertEquals(claude.id, (resolveAnswer(data, q.target, q.pin, null, null, null) as Resolved.Claude).card.id)
+    }
+
+    @Test fun `reply field text maps chips and numbers to options`() {
+        val options = listOf("Erstatten", "Ersatz schicken", "Ablehnen")
+        assertEquals(1, optionFromReply(chipLabel(1, "Ersatz schicken"), options))
+        assertEquals(0, optionFromReply(chipLabel(0, "Erstatten", recommended = true), options))
+        assertEquals(2, optionFromReply(" 3 ", options))
+        assertEquals(0, optionFromReply("Erstatten", options))
+        assertEquals(null, optionFromReply("4", options))
+        assertEquals(null, optionFromReply("Bitte erst anrufen", options))
+    }
+
+    @Test fun `card pictures come along, other attachments do not`() {
+        val card = cockpitCard("task:pics") {
+            put("attachments", JSONArray()
+                .put(JSONObject().put("type", "image").put("url", "/api/attachments/a?scope=team").put("alt", "Vorher").put("width", 800).put("height", 600))
+                .put(JSONObject().put("type", "table").put("title", "Werte"))
+                .put(JSONObject().put("type", "image").put("url", "https://evil.example/x.png").put("alt", "fremd"))
+                .put(JSONObject().put("type", "image").put("url", "/api/attachments/b?scope=team").put("caption", "Nachher")))
+        }
+        assertEquals(listOf(ImageRef("/api/attachments/a?scope=team", "Vorher", 800, 600), ImageRef("/api/attachments/b?scope=team", "Nachher", 0, 0)),
+            imagesOf(card))
     }
 
     @Test fun `notification targets survive encoding`() {

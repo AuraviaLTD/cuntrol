@@ -1,5 +1,7 @@
 package lol.cuntrol.app.ui
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -19,15 +21,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import lol.cuntrol.app.Images
 import lol.cuntrol.app.Repo
 import lol.cuntrol.core.Attention
 import lol.cuntrol.core.CockpitCard
@@ -36,41 +45,69 @@ import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpKind
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.SyncData
+import lol.cuntrol.core.answeredFromHere
 import lol.cuntrol.core.arr
 import lol.cuntrol.core.objects
 import lol.cuntrol.core.str
 import lol.cuntrol.core.strings
 import lol.cuntrol.core.text
 
+/** A card picture: from the phone if it is there, otherwise fetched once (and kept encrypted). */
 @Composable
-private fun Field(label: String, value: String?, maxLines: Int = Int.MAX_VALUE) {
+private fun CardImage(url: String, caption: String, title: String) {
+    val context = LocalContext.current
+    val state by produceState<Pair<Boolean, Bitmap?>>(false to null, url) {
+        value = true to withContext(Dispatchers.IO) { if (url.startsWith("/api/attachments/")) runCatching { Images.load(context, url) }.getOrNull() else null }
+    }
+    val (done, bitmap) = state
+    if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+    when {
+        bitmap != null -> Image(bitmap.asImageBitmap(), contentDescription = caption.ifEmpty { title },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.FillWidth)
+        done -> Muted("Bild gerade nicht erreichbar. Es kommt beim nächsten Abgleich.")
+        else -> Muted("Bild wird geladen …")
+    }
+    if (caption.isNotEmpty()) Muted(caption, Modifier.padding(top = 2.dp))
+}
+
+/** A labelled text. Agents' texts are Markdown; mail, tables and evidence stay as they are ([markdown] false). */
+@Composable
+private fun Field(label: String, value: String?, maxLines: Int = Int.MAX_VALUE, markdown: Boolean = false, source: String? = null) {
     if (value.isNullOrBlank()) return
     Text(label, color = palette.muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 12.dp))
-    Text(value, color = palette.ink, maxLines = maxLines, modifier = Modifier.padding(top = 2.dp))
+    if (markdown) Md(value, Modifier.padding(top = 2.dp), maxLines = maxLines, source = source)
+    else Text(value, color = palette.ink, maxLines = maxLines, modifier = Modifier.padding(top = 2.dp))
 }
 
 @Composable
-private fun Back(onBack: () -> Unit, title: String) {
+private fun Back(onBack: () -> Unit, title: String, position: String? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onBack) { Text("‹ Zurück", color = palette.muted) }
         Muted(title, Modifier.weight(1f))
+        // Where this card sits in the list it was opened from; swipe for the neighbours.
+        if (position != null) Muted("‹ $position ›", Modifier.padding(end = 8.dp))
     }
 }
 
 /** Everything the cockpit's detail dialog shows, plus this phone's outbox for the card. */
 @Composable
-fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onChat: () -> Unit, onBack: () -> Unit) {
+fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onChat: () -> Unit,
+                  position: String? = null, onBack: () -> Unit) {
     val p = palette
     val uri = LocalUriHandler.current
     var draft by rememberSaveable((c?.id ?: "") + ":draft") { mutableStateOf("") }
     var confirm by rememberSaveable((c?.id ?: "") + ":confirm") { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(p.bg).statusBarsPadding().navigationBarsPadding().imePadding()
         .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp)) {
-        Back(onBack, c?.project ?: "")
+        Back(onBack, c?.project ?: "", position)
         if (c == null) { Empty("Diese Karte gibt es nicht mehr.", "Sie wurde im Cockpit entfernt."); return@Column }
         val a = Attention(data.cards, data.demo)
         val mine = ops.filter { it.cardId == c.id }
         val waitingHere = mine.any { it.kind == OpKind.REPLY && (it.state.active || it.state == OpState.UNCLEAR) }
+        // Paperclip: an answer from this phone that the sync does not show yet blocks a second one.
+        val sentHere = answeredFromHere(c, mine)
+        val formOpen = a.paperclipFormOpen(c) && !sentHere
+        val confirmation = c.paperclipConfirmation
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(c.project + if (c.visibility == "private") " · PRIVAT" else "", color = p.muted, modifier = Modifier.weight(1f))
             Badge(a.badge(c), if (a.needsMe(c)) "warn" else if (c.unread) "new" else "plain")
@@ -80,16 +117,18 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         DeadlineLine(a, c)
         c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet; Antworten warten auf aktuelle Daten.", color = p.warn,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-        Field("Ergebnis", c.outcome)
-        Field("Als Nächstes", c.next)
-        Field("Wartet auf", c.waitingOn.takeIf { it != c.next })
-        Field("Details", c.details)
+        // As in the cockpit: an open confirmation shows its prompt and details inside the form.
+        Field("Ergebnis", c.outcome.takeUnless { formOpen && it == confirmation?.prompt }, markdown = true, source = c.sourceUrl)
+        Field("Als Nächstes", c.next, markdown = true, source = c.sourceUrl)
+        Field("Wartet auf", c.waitingOn.takeIf { it != c.next }, markdown = true, source = c.sourceUrl)
+        // An open confirmation shows its details inside the form.
+        if (!(formOpen && confirmation != null)) Field("Details", c.details, markdown = true, source = c.sourceUrl)
         if (c.json.str("mail_subject") != null) {
             Field("E-Mail", listOfNotNull(c.json.str("mail_from")?.let { "Von: $it" }, c.json.str("mail_to")?.let { "An: $it" },
                 c.json.str("mail_subject")?.let { "Betreff: $it" }, c.json.str("mail_status")?.let { "Status: $it" }).joinToString("\n"))
         }
         Field("Nachricht", c.json.str("mail_preview"))
-        // Structured results: metrics and tables as text; pictures are only in the cockpit.
+        // Structured results: metrics and tables as text, pictures from the phone's encrypted store.
         for (att in c.json.arr("attachments").objects()) {
             val title = att.text("title")
             when (att.text("type")) {
@@ -103,7 +142,8 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
                         cols.zip(r).joinToString(" · ") { (k, v) -> "$k: $v" }
                     } }
                 })
-                else -> Field(title.ifEmpty { "Anhang" }, "Bild oder Video: nur im Cockpit sichtbar." + (att.str("caption")?.let { "\n$it" } ?: ""))
+                "image" -> CardImage(att.text("url"), att.str("caption") ?: att.text("alt"), title)
+                else -> Field(title.ifEmpty { "Anhang" }, "Video: nur im Cockpit sichtbar." + (att.str("caption")?.let { "\n$it" } ?: ""))
             }
             att.arr("sources").objects().forEach { s ->
                 s.str("url")?.let { url -> LinkButton(s.text("label").ifEmpty { url }) { runCatching { uri.openUri(url) } } }
@@ -118,9 +158,24 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         val canReply = c.replyAvailable && !c.ownerUnavailable && a.isOpen(c) && !a.hasRuntimeRequest(c) && !c.paperclipForm
         Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.weight(1f))
-            if (c.replyAvailable) LinkButton("Als Chat") { onChat() }
+            if (c.replyAvailable && !c.paperclipForm) LinkButton("Als Chat") { onChat() }
         }
-        if (!canReply) Muted(if (c.paperclipForm) lol.cuntrol.core.PAPERCLIP_FORM else c.replyUnavailableMessage.ifBlank { "Für diese Karte ist hier keine Antwort möglich." }, Modifier.padding(top = 4.dp))
+        if (c.paperclipForm) {
+            val hold = a.unresolvedNativeReply(c)
+            when {
+                formOpen -> PaperclipFormSection(c) { answer ->
+                    queue(toast, online, "Antwort wird an Paperclip gesendet.") { Repo.paperclipAnswer(c, answer) }
+                }
+                c.sourceError != null -> Muted("Antworten warten auf aktuelle Daten aus Paperclip.", Modifier.padding(top = 4.dp))
+                hold != null -> Muted((if (hold.state == "unknown") "Die Zustellung deiner früheren Antwort ist noch ungeklärt. " +
+                    "Bitte zuerst den aktuellen Stand in Paperclip prüfen." else "Deine frühere Antwort wartet noch auf bestätigte Zustellung.") +
+                    " Eine Aktualisierung der Karte ist keine neue Rückfrage.", Modifier.padding(top = 4.dp))
+                sentHere -> Muted("Deine Antwort ist im Ausgang. Paperclip bestätigt sie beim nächsten Abgleich.", Modifier.padding(top = 4.dp))
+                a.answerWasSubmitted(c) -> Muted("Diese Entscheidung ist beantwortet. Der neue Stand folgt aus Paperclip.", Modifier.padding(top = 4.dp))
+                else -> Muted(c.replyUnavailableMessage.ifBlank { "Diese Entscheidung ist gerade nicht offen." }, Modifier.padding(top = 4.dp))
+            }
+            if (!online && formOpen) Muted("Ohne Netz wartet die Antwort im Ausgang und geht nur an diesen Stand der Entscheidung.")
+        } else if (!canReply) Muted(c.replyUnavailableMessage.ifBlank { "Für diese Karte ist hier keine Antwort möglich." }, Modifier.padding(top = 4.dp))
         else {
             val choices = if (waitingHere) emptyList() else Attention.orderedChoices(if (c.needsOwner) c.choices else emptyList())
             choices.forEach { ChoiceButton(it, enabled = true) { draft = it } }
@@ -151,9 +206,11 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
                 Column(Modifier.padding(vertical = 4.dp)) { Muted(agoSeconds(ch.at)); Text(ch.summary, color = p.ink, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        Row(Modifier.padding(top = 14.dp, bottom = 24.dp)) {
-            if (c.unread) Outline("Gesehen") { queue(toast, online, "Als gesehen markiert.") { Repo.seen(c) } }
-            if (!c.isPaperclip && !c.ownerUnavailable) QuietButton(if (c.archived) "Wiederherstellen" else "Archivieren") {
+        // Always both, Paperclip cards included: archiving hides a card in Cuntrol only and leaves Paperclip untouched.
+        Row(Modifier.padding(top = 14.dp, bottom = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Outline("Gesehen") { queue(toast, online, "Als gesehen markiert.") { Repo.seen(c) } }
+            if (c.ownerUnavailable) Muted("Aufgabe in Codex archiviert", Modifier.padding(start = 12.dp))
+            else QuietButton(if (c.archived) "Wiederherstellen" else "Archivieren") {
                 queue(toast, online, if (c.archived) "Wird wiederhergestellt." else "Wird archiviert.") { Repo.archive(c, !c.archived) }
             }
         }

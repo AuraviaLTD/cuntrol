@@ -13,7 +13,7 @@ One notification per new question, under the app id `lol.cuntrol.Desktop`.
 | Question | Buttons in the notification | Click on the text |
 |---|---|---|
 | Support decision (Phantasia) | up to two options (the recommended one first) and "Antworten …" | answer window |
-| Cockpit decision with a reply route ("Für mich") | up to two choices and "Antworten …" | answer window |
+| Cockpit decision with a reply route ("Für mich", only new ones: seen or archived wait under "Für später") | up to two choices and "Antworten …" | answer window |
 | Claude Desktop question | "Im Chat öffnen" | window with the question |
 | Alarm, to-do | "Öffnen" (inbox page), "Ausblenden" | inbox page |
 | Cockpit card without a reply route, Paperclip form | "Im Cockpit öffnen" | cockpit |
