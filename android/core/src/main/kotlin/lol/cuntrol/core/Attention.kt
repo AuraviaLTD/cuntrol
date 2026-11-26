@@ -117,7 +117,8 @@ class Attention(
     /**
      * "Für mich" in three parts (web: forMeSplit, questions.py: Attention.for_me).
      * [ForMe.now]: decisions not seen since they last changed, in [attentionCards]
-     * order; [ForMe.later]: the same once marked seen; [ForMe.archived]: archived
+     * order, plus live Codex requests (a task is blocked on them, seen or not);
+     * [ForMe.later]: the rest once marked seen; [ForMe.archived]: archived
      * ones (the tidy rule's parked ones too) that are not also open as an active
      * card. Only `now` counts and rings. A new revision makes a card unread again,
      * so it moves back up by itself.
@@ -126,7 +127,8 @@ class Attention(
         val active = attentionCards(cards.filter { !it.archived }, locallyAnswered)
         val keys = active.map(::attentionKey).toSet()
         val archived = attentionCards(cards.filter { it.archived }, locallyAnswered).filter { attentionKey(it) !in keys }
-        return ForMe(active.filter { it.unread }, active.filter { !it.unread }, archived)
+        val now = { c: CockpitCard -> c.unread || hasRuntimeRequest(c) }
+        return ForMe(active.filter(now), active.filterNot(now), archived)
     }
 
     /**

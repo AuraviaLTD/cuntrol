@@ -51,6 +51,17 @@ class QuestionsTest {
         assertTrue(again.later.isEmpty())
     }
 
+    @Test fun `fuer mich keeps a seen live codex request on top`() {
+        // A Codex task blocked on Veit right now never hides under "Für später", seen or not.
+        val blocked = cockpitCard("task:blocked", needsOwner = false, unread = false) {
+            put("codex", JSONObject().put("state", "waiting_input").put("requests", JSONArray().put(JSONObject().put("id", 1))))
+        }
+        val seen = cockpitCard("task:seen", unread = false)
+        val split = Attention(listOf(blocked, seen)).forMe(listOf(blocked, seen))
+        assertEquals(listOf("task:blocked"), split.now.map { it.id })
+        assertEquals(listOf("task:seen"), split.later.map { it.id })
+    }
+
     @Test fun `critical deadline today sorts first`() {
         val critical = cockpitCard("task:crit") { put("urgency", "critical"); put("due_on", "2026-11-22") }
         val all = listOf(attentionCard, critical)

@@ -72,10 +72,13 @@ class NotifyTest(unittest.TestCase):
         card = notify.check(notify.build('p', 'Frage', key='k2'))
         app = mock.Mock()
         app.inbox = None
-        app.store.snapshot.return_value = [dict(card, revision='r1', replies=[])]
+        app.store.snapshot.return_value = [dict(card, revision='r1', replies=[], unread=True)]
         push = AppPush.__new__(AppPush)
         push.app = app
         self.assertEqual(push.open_questions(), {notify.push_key(card)})
+        # Once seen, the card waits under "Für später" and rings nobody.
+        app.store.snapshot.return_value = [dict(card, revision='r1', replies=[], unread=False)]
+        self.assertEqual(push.open_questions(), set())
 
 
 if __name__ == '__main__':

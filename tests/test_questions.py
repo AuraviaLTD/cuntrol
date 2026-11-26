@@ -112,6 +112,16 @@ class RuleTests(unittest.TestCase):
         now, later, _ = Q.Attention([changed, new]).for_me([changed, new])
         self.assertEqual(({c['id'] for c in now}, later), ({'new', 'seen'}, []))
 
+    def test_for_me_keeps_a_seen_live_codex_request_on_top(self):
+        # A Codex task blocked on Veit right now never hides under "Für später", seen or not.
+        codex = {'state': 'waiting_input', 'requests': [{'id': 1}]}
+        blocked = cockpit('blocked', unread=False, needs_owner=False, codex=codex, attention_group='g-blocked')
+        seen = cockpit('seen', unread=False, attention_group='g-seen')
+        now, later, _ = Q.Attention([blocked, seen]).for_me([blocked, seen])
+        self.assertEqual(([c['id'] for c in now], [c['id'] for c in later]), (['blocked'], ['seen']))
+        answered = dict(blocked, codex=dict(codex, requests=[{'id': 1, 'response': {'state': 'delivered'}}]))
+        self.assertEqual(Q.Attention([answered]).for_me([answered])[0], [])
+
     def test_group_at_work_and_due_critical_ranking(self):
         cards = [cockpit('busy', attention_group='g'), cockpit('worker', needs_owner=False, attention_group='g', codex={'state': 'active'}),
                  cockpit('later', attention_group='g3'),

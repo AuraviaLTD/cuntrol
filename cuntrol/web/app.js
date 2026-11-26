@@ -118,11 +118,13 @@ function attentionCards(cards){
  });
 }
 // "Für mich" in three parts, like Attention.forMe (Android) and Attention.for_me (questions.py):
-// now = not seen since the last change; later = the same once seen; archived = archived ones not also open.
+// now = not seen since the last change, plus live Codex requests (a task is blocked on them right now, seen or not);
+// later = the rest once seen; archived = archived ones not also open.
 // Only `now` counts and rings; a new revision makes a card unread, so it moves back up by itself.
 function forMeSplit(cards,archivedCards=[]){
  const open=attentionCards(cards.filter(c=>!c.archived)),keys=new Set(open.map(attentionKey));
- return {now:open.filter(c=>c.unread),later:open.filter(c=>!c.unread),archived:attentionCards(archivedCards.filter(c=>c.archived)).filter(c=>!keys.has(attentionKey(c)))};
+ const now=c=>c.unread||hasRuntimeRequest(c);
+ return {now:open.filter(now),later:open.filter(c=>!now(c)),archived:attentionCards(archivedCards.filter(c=>c.archived)).filter(c=>!keys.has(attentionKey(c)))};
 }
 const forLater={open:false,archive:false};
 function laterSection({later,archived}){

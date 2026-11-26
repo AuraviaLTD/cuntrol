@@ -413,7 +413,8 @@ class Attention:
         """"Für mich" in three parts (Attention.forMe in Attention.kt, forMeSplit in web/app.js).
 
         (now, later, archived): `now` are the decisions not seen since they last
-        changed, in attention_cards order; `later` the same once marked seen;
+        changed, in attention_cards order, plus live Codex requests (a task is
+        blocked on them, seen or not); `later` the rest once marked seen;
         `archived` the archived ones (tidy's parked ones too) that are not also
         open as an active card. Only `now` counts and rings; a new revision makes
         a card unread, so it moves back up by itself.
@@ -422,7 +423,8 @@ class Attention:
         keys = {self.attention_key(c) for c in active}
         archived = [c for c in self.attention_cards([c for c in cards if c.get('archived') is True], locally_answered)
                     if self.attention_key(c) not in keys]
-        return ([c for c in active if c.get('unread') is True], [c for c in active if c.get('unread') is not True], archived)
+        now = [c for c in active if c.get('unread') is True or self.has_runtime_request(c)]
+        return (now, [c for c in active if c not in now], archived)
 
     def attention_cards(self, cards, locally_answered=()):
         items = sorted((c for c in cards if (self.is_open(c) or self.has_runtime_request(c)) and self.is_attention(c)),
