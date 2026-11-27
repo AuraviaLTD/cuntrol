@@ -21,3 +21,8 @@ fun waitingShown(c: CockpitCard): String? {
     if (w.isEmpty() || w == c.next.trim()) return null
     return w.takeUnless { c.needsOwner && ownerOnlyWait(it) }
 }
+
+private fun copyKey(text: String) = text.lowercase().replace(Regex("[\\s.,;:!?–—-]+"), " ").trim()
+
+/** True when the summary only repeats the title, as a short notify question does. Same as `repeatsTitle` in app.js. */
+fun repeatsTitle(c: CockpitCard): Boolean = c.title.isNotBlank() && copyKey(c.outcome) == copyKey(c.title)

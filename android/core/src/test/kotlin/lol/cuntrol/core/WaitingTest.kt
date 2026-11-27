@@ -3,7 +3,9 @@ package lol.cuntrol.core
 import org.json.JSONObject
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class WaitingTest {
     private fun card(waiting: String, needsOwner: Boolean = true, next: String = "Ansehen") = CockpitCard(JSONObject()
@@ -22,5 +24,13 @@ class WaitingTest {
         assertEquals("Deine Antwort in Cuntrol. Danach baut Codex weiter.",
             waitingShown(card("Deine Antwort in Cuntrol. Danach baut Codex weiter.")))
         assertNull(waitingShown(card("Ansehen", needsOwner = false)))
+    }
+
+    @Test fun `a summary that only repeats the title is left out`() {
+        fun c(title: String, outcome: String) = CockpitCard(JSONObject().put("id", "c2").put("title", title).put("outcome", outcome))
+        assertTrue(repeatsTitle(c("Antwort von Maude Laberge (MUTEK) · HELIO events", "Antwort von Maude Laberge (MUTEK) · HELIO events")))
+        assertTrue(repeatsTitle(c("Mergen – ok?", "Mergen - ok")))
+        assertFalse(repeatsTitle(c("Lange Frage …", "Lange Frage mit mehr Text danach.")))
+        assertFalse(repeatsTitle(c("", "")))
     }
 }

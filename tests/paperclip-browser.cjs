@@ -215,6 +215,11 @@ let browser;
   await page.evaluate(() => refresh());
   assert.equal(await page.locator('.paperclip-reason textarea').inputValue(), '');
   assert.match(await page.locator('.paperclip-answer').innerText(), /Revised confirmation/);
+  // The summary would only repeat the title "Approve refund?", so it stays out (repeatsTitle in app.js).
+  assert.equal(await page.locator('#detail .detail-summary').count(), 0);
+  confirmation.outcome = 'Refund of 42 EUR requested.';
+  fixture.version++;
+  await page.evaluate(() => refresh());
   assert.equal(await page.locator('#detail .detail-summary').innerText(), confirmation.outcome);
   confirmation.replies.unshift({id:'synthetic-unresolved',revision:'paperclip-r1',state:'unknown',body:'Earlier answer',receipt:'Synthetic missing receipt',at:Date.now()/1000});
   fixture.version++;

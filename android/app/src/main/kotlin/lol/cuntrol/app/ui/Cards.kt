@@ -41,6 +41,7 @@ import lol.cuntrol.core.OpState
 import lol.cuntrol.core.OutboxRejected
 import lol.cuntrol.core.Priority
 import lol.cuntrol.core.answeredFromHere
+import lol.cuntrol.core.repeatsTitle
 import lol.cuntrol.core.waitingShown
 
 /** Run an outbox action and turn a refusal into a message instead of a crash. */
@@ -126,7 +127,7 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         Text(c.title, style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 6.dp))
         DeadlineLine(a, c)
         c.parkedReason?.let { Muted("Zurückgestellt: $it", Modifier.padding(top = 4.dp)) }
-        if (c.outcome.isNotBlank()) Md(c.outcome, Modifier.padding(top = 6.dp), maxLines = 4, source = c.sourceUrl)
+        if (c.outcome.isNotBlank() && !repeatsTitle(c)) Md(c.outcome, Modifier.padding(top = 6.dp), maxLines = 4, source = c.sourceUrl)
         if (c.next.isNotBlank()) Md("Als Nächstes: " + c.next, Modifier.padding(top = 4.dp), color = p.muted, maxLines = 3,
             style = MaterialTheme.typography.bodySmall, source = c.sourceUrl)
         waitingShown(c)?.let { Md("Wartet auf: " + it, Modifier.padding(top = 2.dp), color = p.muted,

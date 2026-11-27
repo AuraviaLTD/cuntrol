@@ -53,6 +53,7 @@ import lol.cuntrol.core.objects
 import lol.cuntrol.core.str
 import lol.cuntrol.core.strings
 import lol.cuntrol.core.text
+import lol.cuntrol.core.repeatsTitle
 import lol.cuntrol.core.waitingShown
 
 /** A card picture: from the phone if it is there, otherwise fetched once (and kept encrypted). */
@@ -123,7 +124,7 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet; Antworten warten auf aktuelle Daten.", color = p.warn,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
         // As in the cockpit: an open confirmation shows its prompt and details inside the form.
-        Field("Ergebnis", c.outcome.takeUnless { formOpen && it == confirmation?.prompt }, markdown = true, source = c.sourceUrl)
+        Field("Ergebnis", c.outcome.takeUnless { (formOpen && it == confirmation?.prompt) || repeatsTitle(c) }, markdown = true, source = c.sourceUrl)
         Field("Als Nächstes", c.next, markdown = true, source = c.sourceUrl)
         Field("Wartet auf", waitingShown(c), markdown = true, source = c.sourceUrl)
         // An open confirmation shows its details inside the form.
