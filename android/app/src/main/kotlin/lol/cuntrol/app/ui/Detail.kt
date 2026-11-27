@@ -53,6 +53,7 @@ import lol.cuntrol.core.objects
 import lol.cuntrol.core.str
 import lol.cuntrol.core.strings
 import lol.cuntrol.core.text
+import lol.cuntrol.core.waitingShown
 
 /** A card picture: from the phone if it is there, otherwise fetched once (and kept encrypted). */
 @Composable
@@ -124,7 +125,7 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         // As in the cockpit: an open confirmation shows its prompt and details inside the form.
         Field("Ergebnis", c.outcome.takeUnless { formOpen && it == confirmation?.prompt }, markdown = true, source = c.sourceUrl)
         Field("Als Nächstes", c.next, markdown = true, source = c.sourceUrl)
-        Field("Wartet auf", c.waitingOn.takeIf { it != c.next }, markdown = true, source = c.sourceUrl)
+        Field("Wartet auf", waitingShown(c), markdown = true, source = c.sourceUrl)
         // An open confirmation shows its details inside the form.
         if (!(formOpen && confirmation != null)) Field("Details", c.details, markdown = true, source = c.sourceUrl)
         if (c.json.str("mail_subject") != null) {
@@ -189,10 +190,12 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
             // The server's other choices act at once (with a confirmation); typed text goes along as the reason.
             val direct = if (waitingHere || !c.needsOwner || !Answers.canAnswer(a, c)) emptyList() else c.answerOffer?.choices.orEmpty().filter { !it.own }
             direct.forEach { ch -> ChoiceButton(ch.label + if (ch.confirm) "  ?" else "", enabled = true) { confirmChoice = ch.id } }
-            OutlinedTextField(draft, { if (it.length <= 8000) draft = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+            // Some cards take only their choices (script alerts): a typed text would reach no one there.
+            val freeText = c.answerOffer?.freeText != false
+            if (freeText) OutlinedTextField(draft, { if (it.length <= 8000) draft = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
                 placeholder = { Text(Answers.placeholder(c)) }, minLines = 3)
             c.answerOffer?.note?.takeIf { it.isNotBlank() }?.let { Muted(it) }
-            Outline("Antwort senden", enabled = draft.isNotBlank()) { confirm = draft.trim() }
+            if (freeText) Outline("Antwort senden", enabled = draft.isNotBlank()) { confirm = draft.trim() }
             if (!online) Muted("Ohne Netz wartet die Antwort im Ausgang und geht nur an diesen Kartenstand.")
         }
         mine.forEach { OpLine(it) }

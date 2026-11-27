@@ -23,9 +23,9 @@ def gmail_card(**extra):
 
 
 def notify_card(**extra):
-    return dict(id='notify-cuntrol-test', kind='Execution', title='Migration löscht Spalte X – ok?', project='Cuntrol',
-                status='Waiting', needs_owner=True, outcome='Frage', next='Ansehen', visibility='private',
-                verified_at='2026-11-25T03:00:00Z', evidence='Quelle: cuntrol notify', **extra)
+    return {**dict(id='notify-cuntrol-test', kind='Execution', title='Migration löscht Spalte X – ok?', project='Cuntrol',
+                   status='Waiting', needs_owner=True, outcome='Frage', next='Ansehen', visibility='private',
+                   verified_at='2026-11-25T03:00:00Z', evidence='Quelle: cuntrol notify'), **extra}
 
 
 def owner_issue_card():
@@ -68,11 +68,54 @@ class OfferTests(unittest.TestCase):
         self.assertIsNone(card_answers.offer(gmail_card(), codex_available=False))
 
     def test_notify_card_is_answered_on_the_card(self):
-        offer = card_answers.offer(notify_card(), codex_available=False)
+        offer = card_answers.offer(notify_card(outcome='Migration löscht Spalte X – ok? Empfehlung: ja'), codex_available=False)
         self.assertEqual(offer['route'], 'notify')
         self.assertTrue(offer['free_text'])
         self.assertIn('cuntrol notify --answer cuntrol-test', offer['note'])
         self.assertEqual([c['id'] for c in offer['choices']], ['notify:yes', 'notify:no', 'notify:done'])
+        self.assertEqual(offer['choices'][0]['label'], 'Ja (empfohlen)')
+
+    def test_notify_yes_names_what_it_confirms(self):
+        def labels(outcome):
+            return [c['label'] for c in card_answers.offer(notify_card(outcome=outcome), False)['choices']]
+        # No recommendation, nothing to confirm: only "Erledigt" (and free text).
+        self.assertEqual(labels('Strap-QR ist live. Bitte testen.'), ['Erledigt'])
+        self.assertEqual(labels('Kontur klebt nicht: wie genau? (a) versetzt (b) zu groß'), ['Erledigt'])
+        # A recommendation is in the button; "Nein" only where it is a yes/no question.
+        self.assertEqual(labels('Mergen? Empfehlung: ja, mergen.'), ['Wie empfohlen: ja, mergen', 'Nein', 'Erledigt'])
+        self.assertEqual(labels('Automatisch oder Knopf? Empfehlung: Knopf anbieten.'), ['Wie empfohlen: Knopf anbieten', 'Erledigt'])
+        # Asides in parentheses are dropped, long ones are cut on a word.
+        label = labels('IG getrennt. Empfehlung: in Metricool (Konto x@y.z) Instagram neu verbinden und Teil 10 neu planen, '
+                       'danach die Serie prüfen.')[0]
+        self.assertTrue(label.startswith('Wie empfohlen: in Metricool Instagram neu verbinden'), label)
+        self.assertLessEqual(len(label), card_answers.CHOICE_LABEL_MAX)
+        self.assertTrue(label.endswith('…'))
+        # Several recommendations: one button for all, each one in the stored answer.
+        card = notify_card(outcome='(1) Limit setzen? Empfehlung: Knopf anbieten. (2) Drivers.h ändern? Empfehlung: ja.')
+        offer = card_answers.offer(card, False)
+        self.assertEqual([c['label'] for c in offer['choices']], ['Beides wie empfohlen', 'Erledigt'])
+        stored = card_answers.resolve(card, offer, 'notify:yes', '')['text']
+        self.assertEqual(stored, 'Ja, alles wie empfohlen:\n- Knopf anbieten\n- ja')
+        self.assertEqual(card_answers.recommendations(notify_card(outcome='n8n r2 freigeben (Empfehlung ja), Belege 3x')), ['ja'])
+
+    def test_notify_yes_stores_the_recommendation_for_the_session(self):
+        card = notify_card(outcome='Partnerzugang oder Login teilen? Empfehlung: Partnerzugang über die Business-ID.')
+        offer = card_answers.offer(card, False)
+        self.assertEqual(card_answers.resolve(card, offer, 'notify:yes', '')['text'],
+                         'Ja, wie empfohlen: Partnerzugang über die Business-ID.')
+
+    def test_script_alert_offers_only_done_and_no_text(self):
+        alert = notify_card(title='Antwort von Maude Laberge (MUTEK) · HELIO events', outcome='Antwort von Maude Laberge (MUTEK)',
+                            next='Link öffnen und dort antworten.', source_url='https://mail.google.com/mail/#all/1',
+                            evidence='Quelle: outreach reply-alert; angelegt 2026-11-27T13:29:55Z')
+        offer = card_answers.offer(alert, False)
+        self.assertEqual([c['id'] for c in offer['choices']], ['notify:done'])
+        self.assertFalse(offer['free_text'])
+        self.assertIn('Antworten über den Link', offer['note'])
+        with self.assertRaises(card_answers.AnswerError):
+            card_answers.resolve(alert, offer, None, 'An Lola weiterleiten')
+        done = card_answers.resolve(alert, offer, 'notify:done', 'egal')
+        self.assertEqual((done['text'], done['archive']), ('Erledigt.', True))
 
     def test_owner_ticket_and_approval_choices_need_confirmation(self):
         for card, ids in ((owner_issue_card(), ['issue:done', 'issue:cancel']),

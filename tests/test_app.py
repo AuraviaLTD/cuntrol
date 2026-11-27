@@ -185,7 +185,8 @@ class HTTPTests(unittest.TestCase):
     def test_notify_card_answer_through_the_cockpit(self):
         record = card()
         record.pop('thread_id')
-        record.update(id='notify-web-test', visibility='private', team_safe=False, needs_owner=True)
+        record.update(id='notify-web-test', visibility='private', team_safe=False, needs_owner=True,
+                      outcome='Darf ich mergen? Empfehlung: ja')
         self.app.config['sources'][0]['replies'] = False
         current = self.private_card(record)
         self.assertEqual('notify', current['answer_offer']['route'])

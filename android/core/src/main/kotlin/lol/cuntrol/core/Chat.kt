@@ -60,7 +60,7 @@ fun chatTimeline(card: CockpitCard, ops: List<Op>): List<ChatMessage> {
     val sorted = out.sortedBy { if (it.at == 0L) Long.MAX_VALUE - 1 else it.at }
     // The agent's open question closes the conversation, as the next thing to answer.
     val ask = listOf(card.next.takeIf { it.isNotBlank() }?.let { "Als Nächstes: $it" },
-        card.waitingOn.takeIf { it.isNotBlank() && it != card.next }?.let { "Wartet auf: $it" }).filterNotNull()
+        waitingShown(card)?.let { "Wartet auf: $it" }).filterNotNull()
     return if (ask.isEmpty() || !card.needsOwner) sorted else sorted + ChatMessage("agent", ask.joinToString("\n"), Long.MAX_VALUE, "Offene Frage", "warn")
 }
 

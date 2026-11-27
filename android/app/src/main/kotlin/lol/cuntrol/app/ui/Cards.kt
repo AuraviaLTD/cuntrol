@@ -41,6 +41,7 @@ import lol.cuntrol.core.OpState
 import lol.cuntrol.core.OutboxRejected
 import lol.cuntrol.core.Priority
 import lol.cuntrol.core.answeredFromHere
+import lol.cuntrol.core.waitingShown
 
 /** Run an outbox action and turn a refusal into a message instead of a crash. */
 fun queue(toast: (String) -> Unit, online: Boolean, done: String, block: () -> Op?) {
@@ -128,8 +129,8 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         if (c.outcome.isNotBlank()) Md(c.outcome, Modifier.padding(top = 6.dp), maxLines = 4, source = c.sourceUrl)
         if (c.next.isNotBlank()) Md("Als Nächstes: " + c.next, Modifier.padding(top = 4.dp), color = p.muted, maxLines = 3,
             style = MaterialTheme.typography.bodySmall, source = c.sourceUrl)
-        if (c.waitingOn.isNotBlank() && c.waitingOn != c.next) Md("Wartet auf: " + c.waitingOn, Modifier.padding(top = 2.dp), color = p.muted,
-            maxLines = 2, style = MaterialTheme.typography.bodySmall, source = c.sourceUrl)
+        waitingShown(c)?.let { Md("Wartet auf: " + it, Modifier.padding(top = 2.dp), color = p.muted,
+            maxLines = 2, style = MaterialTheme.typography.bodySmall, source = c.sourceUrl) }
         c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet.", color = p.warn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
         // Paperclip decisions with a form answer through the form's quick answer (app 1.5), like the cockpit's choices.
         val formCard = a.paperclipFormOpen(c)
