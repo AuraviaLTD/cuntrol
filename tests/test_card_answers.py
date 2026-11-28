@@ -14,6 +14,7 @@ from cuntrol.paperclip_response import validate_response
 from cuntrol.server import App
 
 ISSUE, INTERACTION, APPROVAL = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+DECISION = str(uuid.uuid4())
 
 
 def gmail_card(**extra):
@@ -336,6 +337,176 @@ class PaperclipTicketTests(unittest.TestCase):
                              ('DELETE', f'/issues/{ISSUE}'), ('POST', f'/approvals/{APPROVAL}/resubmit')):
             with self.assertRaises(transport.ReplyError):
                 transport._request(method, path, {})
+
+
+
+def decision_card(**extra):
+    card = dict(id='paperclip-attention-decision-' + DECISION, title='VIES-Strafe – wie begleichen?', status='Waiting',
+                needs_owner=True, visibility='private', kind='Execution', choices=[],
+                source_url=transport.ORIGIN + '/AUR/decisions?decisionId=' + DECISION,
+                evidence=f'Paperclip issue={ISSUE}; interaction/decision={DECISION}; sourceKind=decision',
+                paperclip_decision={'options': [{'id': 'agp', 'label': 'AGP zahlt (Empfehlung)', 'style': 'primary'},
+                                                {'id': 'selbst', 'label': 'Ich zahle selbst', 'style': 'default'},
+                                                {'id': 'weg', 'label': 'Aufgeben', 'style': 'destructive'}],
+                                    'input': {'id': 'details', 'label': 'Datum, Betrag, Beleg', 'required': False,
+                                              'max_length': 2000}})
+    card.update(extra)
+    return card
+
+
+class DecisionTests(unittest.TestCase):
+    """A native Paperclip decision answered on the card: one option, the typed text as its input."""
+
+    def setUp(self):
+        self.decision = dict(id=DECISION, companyId=transport.COMPANY, status='open', metadata={},
+                             options=[dict(id='agp', label='AGP zahlt (Empfehlung)', effects=[]),
+                                      dict(id='selbst', label='Ich zahle selbst', effects=[]),
+                                      dict(id='weg', label='Aufgeben', style='destructive', effects=[])],
+                             inputs=[dict(id='details', label='Datum, Betrag, Beleg', required=False, maxLength=2000)])
+        self.calls = []
+        self.fail_post = None
+
+    def request(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if method == 'GET' and path == f'/decisions/{DECISION}':
+            return copy.deepcopy(self.decision)
+        if method == 'POST' and path == f'/decisions/{DECISION}/decide':
+            self.decision.update(status='decided', chosenOptionId=body['optionId'], inputValues=body.get('inputValues', {}),
+                                 decidedByUserId='local-board',
+                                 metadata=dict(self.decision['metadata'], decideIdempotencyKey=body['idempotencyKey']))
+            if self.fail_post:
+                raise transport.ReplyError('Paperclip-Zustellung unklar; aktuellen Stand prüfen.', True)
+            return copy.deepcopy(self.decision)
+        self.fail(f'Unexpected {method} {path}')
+
+    def run_transport(self, *args):
+        with patch.object(transport, '_request', side_effect=self.request), \
+                patch.object(transport, 'load_board_credential', return_value=None):
+            return transport.deliver_decision(*args)
+
+    def posts(self):
+        return [c for c in self.calls if c[0] == 'POST']
+
+    def test_offer_names_every_option_behind_a_confirmation(self):
+        offer = card_answers.offer(decision_card(), codex_available=False)
+        self.assertEqual(offer['route'], 'paperclip_decision')
+        self.assertEqual([c['id'] for c in offer['choices']], ['decision:0', 'decision:1', 'decision:2'])
+        self.assertTrue(all(c['confirm'] for c in offer['choices']))
+        self.assertEqual([c['tone'] for c in offer['choices']][::2], ['positive', 'negative'])
+        self.assertTrue(offer['free_text'])
+        self.assertEqual(offer['placeholder'], 'Datum, Betrag, Beleg')
+        no_input = card_answers.offer(decision_card(paperclip_decision={'options': [{'id': 'a', 'label': 'A'}], 'input': None}), False)
+        self.assertFalse(no_input['free_text'])
+
+    def test_decision_card_without_options_keeps_only_the_link(self):
+        self.assertIsNone(card_answers.offer(decision_card(paperclip_decision=None), False))
+        self.assertIsNone(card_answers.route(decision_card(paperclip_decision={'options': []}), False))
+
+    def test_choice_carries_option_id_and_only_typed_text_as_input(self):
+        card = decision_card()
+        offer = card_answers.offer(card, False)
+        tap = card_answers.resolve(card, offer, 'decision:1', 'Ich zahle selbst')  # the app sends the label
+        self.assertEqual((tap['kind'], tap['decision'], tap['input']), ('paperclip_decision', 'selbst', ''))
+        self.assertEqual(tap['text'], 'Entschieden über Cuntrol: Ich zahle selbst')
+        typed = card_answers.resolve(card, offer, 'decision:1', 'bezahlt am 03.10., 50 €')
+        self.assertEqual(typed['input'], 'bezahlt am 03.10., 50 €')
+        with self.assertRaises(card_answers.AnswerError):
+            card_answers.resolve(card, offer, None, 'nur Text')
+        with self.assertRaises(card_answers.AnswerError):
+            card_answers.resolve(card, offer, 'decision:9', '')
+
+    def test_decide_posts_exact_body_and_reads_back(self):
+        rid = str(uuid.uuid4())
+        receipt = self.run_transport(decision_card(), rid, 'selbst', 'bezahlt am 03.10.')
+        self.assertEqual(receipt, f'decision:{DECISION}:selbst')
+        self.assertEqual(self.posts(), [('POST', f'/decisions/{DECISION}/decide',
+                                         {'optionId': 'selbst', 'idempotencyKey': rid, 'inputValues': {'details': 'bezahlt am 03.10.'}})])
+        self.assertEqual(self.calls[-1][:2], ('GET', f'/decisions/{DECISION}'))
+        # The same request again: the readback shows it is ours, nothing is posted twice.
+        self.assertEqual(self.run_transport(decision_card(), rid, 'selbst', 'bezahlt am 03.10.'), receipt)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_bare_tap_sends_no_input(self):
+        self.run_transport(decision_card(), str(uuid.uuid4()), 'agp', '')
+        self.assertNotIn('inputValues', self.posts()[0][2])
+
+    def test_unclear_post_is_settled_by_readback(self):
+        self.fail_post = True
+        self.assertEqual(self.run_transport(decision_card(), str(uuid.uuid4()), 'agp', ''), f'decision:{DECISION}:agp')
+
+    def test_nothing_is_posted_when_the_decision_changed(self):
+        cases = {
+            'decided_elsewhere': lambda: self.decision.update(status='decided', chosenOptionId='agp', metadata={'decideIdempotencyKey': 'other'}),
+            'cancelled': lambda: self.decision.update(status='cancelled'),
+            'label': lambda: self.decision['options'][1].update(label='Ich zahle selbst, aber später'),
+            'gone_option': lambda: self.decision['options'].pop(1),
+            'company': lambda: self.decision.update(companyId='foreign'),
+            'required_input': lambda: self.decision['inputs'][0].update(required=True),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                change()
+                with self.assertRaises(transport.ReplyError):
+                    self.run_transport(decision_card(), str(uuid.uuid4()), 'selbst', '')
+                self.assertEqual(self.posts(), [])
+
+    def test_text_without_a_native_input_is_refused(self):
+        self.decision['inputs'] = []
+        with self.assertRaises(transport.ReplyError):
+            self.run_transport(decision_card(), str(uuid.uuid4()), 'agp', 'Bitte bis Freitag')
+        self.assertEqual(self.posts(), [])
+
+    def test_card_must_match_its_decision(self):
+        for change in (dict(source_url=transport.ORIGIN + '/AUR/decisions?decisionId=' + str(uuid.uuid4())),
+                       dict(evidence=f'Paperclip issue={ISSUE}; interaction/decision={uuid.uuid4()}; sourceKind=decision'),
+                       dict(visibility='team')):
+            with self.assertRaises(transport.ReplyError):
+                transport.validate_decision_card(decision_card(**change))
+        with self.assertRaises(transport.ReplyError):
+            self.run_transport(decision_card(), str(uuid.uuid4()), 'unbekannt', '')
+
+    def test_only_read_and_decide_are_allowed_on_a_decision(self):
+        for method, path in (('POST', f'/decisions/{DECISION}/dismiss'), ('POST', f'/decisions/{DECISION}/cancel'),
+                             ('PATCH', f'/decisions/{DECISION}'), ('GET', f'/decisions/{DECISION}/x')):
+            with self.assertRaises(transport.ReplyError):
+                transport._request(method, path, {})
+
+    def test_record_field_is_validated(self):
+        from cuntrol.sources import RecordFieldError, normalize_paperclip_decision
+        clean = normalize_paperclip_decision(decision_card())
+        self.assertEqual(clean['input']['max_length'], 2000)
+        for bad in (decision_card(id='paperclip-attention-approval-' + DECISION), decision_card(visibility='team'),
+                    decision_card(paperclip_decision={'options': []}),
+                    decision_card(paperclip_decision={'options': [{'id': 'a', 'label': 'A'}, {'id': 'a', 'label': 'B'}]})):
+            with self.assertRaises(RecordFieldError):
+                normalize_paperclip_decision(bad)
+
+    def test_app_op_decides_through_the_shared_router(self):
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        (root / 'records').mkdir()
+        (root / 'records' / 'decision.json').write_text(json.dumps(decision_card()))
+        app = App({'sources': [{'name': 'Paperclip', 'path': str(root / 'records'), 'visibility': 'private'}]}, root / 'state')
+        api = AppApi(app, start=False)
+        try:
+            card = next(c for c in app.snapshot()['cards'] if c['id'] == decision_card()['id'])
+            self.assertEqual(card['answer_offer']['route'], 'paperclip_decision')
+            self.assertTrue(card['reply_delivery']['available'])
+            op = dict(op_id=str(uuid.uuid4()), kind='reply', card=card['id'], expected=card['revision'], known_replies=[],
+                      text='AGP zahlt (Empfehlung)', choice='decision:0')
+            with patch.object(transport, '_request', side_effect=self.request), \
+                    patch.object(transport, 'load_board_credential', return_value=None):
+                result = api.submit(op)
+            self.assertEqual((result['state'], result['result']), ('done', 'delivered'), result)
+            self.assertEqual(self.posts()[0][2]['optionId'], 'agp')
+            self.assertEqual(self.posts()[0][2]['idempotencyKey'], op['op_id'])
+            reply = next(c for c in app.snapshot()['cards'] if c['id'] == card['id'])['replies'][0]
+            self.assertEqual((reply['state'], reply['body']), ('delivered', 'Entschieden über Cuntrol: AGP zahlt (Empfehlung)'))
+        finally:
+            app.close()
+            app.instance_lock.close()
+            tmp.cleanup()
 
 
 if __name__ == '__main__':
