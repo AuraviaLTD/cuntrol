@@ -159,9 +159,46 @@ class RoutingTests(unittest.TestCase):
         old = conv(8, [{'id': 'old', 'text': 'Alt', 'at': self.now - 10_000}])
         routed = self.tick(pc, todo_convs=[old])
         self.assertEqual((pc.issues, routed.todos), ({}, {}))
-        self.write(todos='live', todos_since=None)  # the backfill
+        self.write(todos='live', todos_since=self.now - 100, backfill=True)
         routed = self.tick(pc, todo_convs=[old])
         self.assertEqual(len(routed.todos), 1)
+
+    def test_a_case_with_a_new_todo_goes_over_whole(self):
+        pc = FakePaperclip()
+        mixed = conv(30, [{'id': 'old', 'text': 'Alte Aufgabe', 'at': self.now - 10_000}, {'id': 'new', 'text': 'Neue Aufgabe', 'at': self.now - 1}])
+        only_old = conv(31, [{'id': 'old', 'text': 'Alt', 'at': self.now - 10_000}])
+        routed = self.tick(pc, todo_convs=[mixed, only_old])
+        self.assertEqual(set(routed.todos), {(30, 'old:' + str(self.now - 10_000)), (30, 'new:' + str(self.now - 1))})
+        body = next(iter(pc.issues.values()))['body']['description']
+        self.assertIn('Alte Aufgabe', body)
+        self.assertIn('Neue Aufgabe', body)
+
+    def test_backfill_is_slow(self):
+        self.write(todos='live', todos_since=self.now - 100, backfill=True)
+        pc = FakePaperclip()
+        convs = [conv(40 + i, [{'id': 'x', 'text': 'Alt', 'at': self.now - 10_000 - i}]) for i in range(6)]
+        self.assertEqual(len(self.tick(pc, todo_convs=convs).todos), 2)
+        self.assertEqual(len(self.tick(pc, todo_convs=convs).todos), 4)
+        self.assertEqual(len(self.tick(pc, todo_convs=convs).todos), 4)   # 4 not started yet
+
+    def test_a_burst_like_27_11_never_reaches_veit(self):
+        """17 to-dos in 12 cases within 20 minutes; the agent starts one issue every 10 minutes."""
+        pc = FakePaperclip()
+        todos = [(i % 12, self.now + 70 * i) for i in range(17)]
+        shown_to_veit = 0
+        for minute in range(0, 40):
+            t = self.now + 60 * minute
+            convs = {}
+            for case, at in todos:
+                if at <= t:
+                    convs.setdefault(case, []).append({'id': f'{case}-{at}', 'text': 'Tun', 'at': at})
+            routed = self.tick(pc, todo_convs=[conv(500 + c, items) for c, items in convs.items()], now=t)
+            shown_to_veit += sum((500 + c, routing.todo_key(i)) not in routed.todos for c, items in convs.items() for i in items)
+            started = [i for i in pc.issues.values() if i['status'] == 'todo'][:1] if minute % 10 == 9 else []
+            for issue in started:
+                issue['status'] = 'in_progress'
+        self.assertEqual(shown_to_veit, 0)
+        self.assertEqual((len(pc.issues), len(routed.todos)), (12, 17))
 
     def test_paperclip_down_keeps_everything_with_veit(self):
         routed = self.tick(FakePaperclip(fail=True), todo_convs=[conv(9, [{'id': 'a', 'text': 'Tun', 'at': self.now}])])
@@ -183,7 +220,7 @@ class RoutingTests(unittest.TestCase):
         self.write(todos='live', todos_since=None, max_new_issues_per_run=100, max_waiting_issues=100)
         by_case = {}
         for i, t in enumerate(TODOS):
-            by_case.setdefault(t['case'], []).append({'id': t['id'], 'kind': t['kind'], 'text': t['text'], 'answer': t['answer'], 'at': self.now - 1000 + i})
+            by_case.setdefault(t['case'], []).append({'id': t['id'], 'kind': t['kind'], 'text': 'Aufgabe ' + t['id'], 'at': self.now - 1000 + i})
         convs = [conv(1000 + n, items) for n, items in enumerate(by_case.values())]
         pc = FakePaperclip()
         routed = self.tick(pc, todo_convs=convs)
@@ -213,12 +250,18 @@ class RoutingTests(unittest.TestCase):
     def test_live_b_question_goes_to_the_case_issue(self):
         self.write(todos='live', todos_since=self.now - 100, b_questions='live')
         pc = FakePaperclip()
-        q = {'id': 'k1', 'token': 'tok', 'question': 'Paket nicht angekommen',
+        q = {'id': 'k1', 'token': 'secrettoken42', 'question': 'Paket nicht angekommen',
              'options': ['Nachforschungsauftrag bei DHL über SMS starten und Kunden informieren', 'Erstattung 205,90 €'], 'recommended': 0}
         routed = self.tick(pc, questions=[(conv(14, []), q)])
-        self.assertEqual(list(routed.questions), [(14, 'k1:tok')])
+        self.assertEqual(list(routed.questions), [(14, 'k1:secrettoken42')])
         body = next(iter(pc.issues.values()))['body']['description']
-        self.assertIn('t=tok&text=Stufe%20B%20%28NEBULITE_Owner%29%3A%20', body)
+        self.assertNotIn('secrettoken42', body)
+        self.assertIn('phantasia_question', body)
+        self.assertIn('&text=Stufe%20B%20%28NEBULITE_Owner%29%3A%20', body)
+
+    def test_a_level_b_decision_by_the_agent_is_not_called_veits(self):
+        items = [{'key': 'a:1', 'text': 'Veit-Entscheidung umsetzen: Freitext: Stufe B (NEBULITE_Owner): SMS fragen', 'answer': '', 'at': None, 'kind': ''}]
+        self.assertIn('nicht Veit', routing.issue_body(1, {'id': 1}, items))
 
     def test_compare_reads_the_owner_answer(self):
         entries = [{'cid': 1, 'logged_at': 100, 'asked_at': 90, 'rec_index': 0, 'cls': 'B', 'rule': 'r', 'rec': 'x'},
@@ -283,11 +326,13 @@ class FeederIntegration(unittest.TestCase):
 
     def test_a_routed_todo_never_becomes_an_owner_card(self):
         self.todos.append(conv(20, [{'id': 'new', 'text': 'Tun', 'at': self.now - 1}, {'id': 'old', 'text': 'Alt', 'at': self.now - 10_000}]))
+        self.todos.append(conv(25, [{'id': 'old', 'text': 'Alt', 'at': self.now - 10_000}]))
         pc = FakePaperclip()
         with mock.patch.object(routing, 'CLIENT', lambda api, company: pc):
             status = feeder.run(self.config, self.bridge(), self.now)
         self.assertEqual((status['errors'], status['todo_open'], len(pc.issues)), ([], 1, 1))
-        self.assertEqual(set(self.records()), {'todo:20:old'})   # only the old one, not routed (switch time)
+        # case 20 has a new to-do and goes over whole; case 25 only has an old one and waits for the backfill
+        self.assertEqual(set(self.records()), {'todo:25:old'})
 
     def test_paperclip_down_keeps_the_card(self):
         self.todos.append(conv(21, [{'id': 'new', 'text': 'Tun', 'at': self.now - 1}]))
