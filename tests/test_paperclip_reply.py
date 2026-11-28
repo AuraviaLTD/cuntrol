@@ -56,6 +56,18 @@ class NativeReplyTests(unittest.TestCase):
         self.assertEqual([('POST', f'/issues/{ISSUE}/interactions/{INTERACTION}/accept', {})], posts)
         self.assertEqual('GET', self.calls[-1][0])
 
+    def test_anyone_question_is_answerable_by_the_owner(self):
+        self.current['effectiveResolverPolicy'] = 'anyone'
+        self.assertIn(INTERACTION, self.deliver())
+        self.assertEqual([('POST', f'/issues/{ISSUE}/interactions/{INTERACTION}/accept', {})],
+                         [c for c in self.calls if c[0] == 'POST'])
+
+    def test_anyone_question_addressed_to_an_agent_stays_blocked(self):
+        self.current.update(effectiveResolverPolicy='anyone', addresseeAgentId='agent')
+        with self.assertRaises(transport.ReplyError):
+            self.deliver()
+        self.assertFalse(any(c[0] == 'POST' for c in self.calls))
+
     def test_reject_requires_reason_and_sends_it(self):
         with self.assertRaises(transport.ReplyError):
             self.deliver('Continue?\nAntwort: No', {'decision': 'reject', 'reason': ''})
