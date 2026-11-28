@@ -12,9 +12,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from cuntrol import claude_answers as ca
 from cuntrol import inbox_feeder as feeder
+from cuntrol import notify
 from cuntrol.inbox import Inbox
 
 REPO = Path(__file__).resolve().parents[1]
@@ -30,6 +32,14 @@ def event(kind, content, ts, **extra):
 def wrap(tool_id, ts, ask, actions):
     data = {'recap': 'Synthetic recap.', 'ask': ask, 'actions': actions}
     return event('assistant', [{'type': 'tool_use', 'id': tool_id, 'name': 'mcp__ccd_turn__wrap_up', 'input': data}], ts)
+
+
+def wake(text, ts):
+    """The turn Claude Code starts for an asyncRewake hook (form seen in a stream-json session)."""
+    body = ('<task-notification>\n<summary>Antwort aus Cuntrol</summary>\n</task-notification>\n'
+            f'<system-reminder>\nAntwort aus Cuntrol: {text}\n</system-reminder>')
+    return event('user', body, ts, turnOrigin='task_notification',
+                 origin={'kind': 'task-notification', 'producer': 'session-task'})
 
 
 def human(text, ts):
@@ -50,6 +60,10 @@ class Case(unittest.TestCase):
         self.notify.mkdir()
         self.state = self.dir / 'state'
         self.state.mkdir()
+        self.index = self.dir / 'index'
+        self.index.mkdir()
+        # The Desktop session index names cli-1 as this chat's own Claude session.
+        (self.index / f'{CHAT}.json').write_text(json.dumps({'sessionId': CHAT, 'cliSessionId': 'cli-1'}))
         self.procs = []
 
     def tearDown(self):
@@ -69,16 +83,17 @@ class Case(unittest.TestCase):
         with open(self.transcript, 'a') as handle:
             handle.write(line + '\n')
 
-    def start(self, chat=CHAT, event_name='Stop'):
+    def start(self, chat=CHAT, event_name='Stop', session='cli-1'):
         env = dict(os.environ, CUNTROL_CLAUDE_ANSWERS=str(self.root), CUNTROL_CLAUDE_WAIT_TEST='1',
                    CUNTROL_NOTIFY_RECORDS=str(self.notify), CUNTROL_STATE=str(self.state),
-                   CUNTROL_TREE=str(REPO), CUNTROL_PYTHON=sys.executable)
+                   CUNTROL_TREE=str(REPO), CUNTROL_PYTHON=sys.executable,
+                   CUNTROL_CLAUDE_INDEX_GLOB=str(self.index / '{chat}.json'))
         env.pop('CLAUDE_CODE_HOST_SESSION_ID', None)
         if chat:
             env['CLAUDE_CODE_HOST_SESSION_ID'] = chat
         proc = subprocess.Popen([str(WRAPPER), '--interval', '0.1'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env, text=True)
-        proc.stdin.write(json.dumps({'session_id': 'cli-1', 'transcript_path': str(self.transcript),
+        proc.stdin.write(json.dumps({'session_id': session, 'transcript_path': str(self.transcript),
                                      'hook_event_name': event_name, 'stop_hook_active': False}))
         proc.stdin.close()
         self.procs.append(proc)
@@ -116,8 +131,15 @@ class WaiterTests(Case):
         self.assertEqual(result['result'], 'saved', result)
         self.assertEqual(proc.wait(30), 2, 'only a delivered answer exits 2, the code that wakes the chat')
         message = proc.stderr.read()
-        self.assertIn('Frage: Mergen?', message)
-        self.assertIn('Antwort: Ja, mergen\nund danach deployen', message)
+        # Claude Code shows a wake as a background notification, never as Veit's words:
+        # it only points at the answer, which the chat fetches with `cuntrol notify --answer`.
+        self.assertIn(ca.WAKE_MARK, message)
+        self.assertIn('„Mergen?“', message)
+        self.assertIn(f'cuntrol notify --answer {TOOL}', message)
+        self.assertNotIn('deployen', message)
+        with mock.patch.object(ca, 'ROOT', self.root):
+            self.assertEqual(notify.answer(TOOL)['answer'], 'Ja, mergen\nund danach deployen')
+            self.assertIsNone(notify.answer('toolu_01NOTANSWERED000'))
         self.assertIsNone(ca.waiter(self.root, CHAT))
         self.assertEqual(ca.delivered(self.root, TOOL)['text'], 'Ja, mergen\nund danach deployen')
         public = next(c for c in inbox.snapshot()['cards'] if c['id'] == card)
@@ -128,11 +150,14 @@ class WaiterTests(Case):
         # The next turn end: the delivered question is no longer waited for.
         again = self.start()
         self.assertEqual(again.wait(30), 0)
-        # The feeder closes the card with the delivered answer.
+        # The feeder closes the card with the delivered answer, also once the wake turn is in the transcript.
         questions, _ = feeder.chat_questions(self.transcript.read_text().splitlines())
         closed = feeder.close_delivered(questions, self.root)
         self.assertFalse(closed[0]['open'])
         self.assertEqual(closed[0]['answer'], 'Über Cuntrol: Ja, mergen und danach deployen')
+        self.append(wake(message, iso(time.time() + 1)))
+        questions, _ = feeder.chat_questions(self.transcript.read_text().splitlines())
+        self.assertEqual(feeder.close_delivered(questions, self.root)[0]['answer'], 'Über Cuntrol: Ja, mergen und danach deployen')
 
     def test_the_waiter_steps_aside_when_the_chat_moves_on(self):
         self.write_transcript(wrap(TOOL, iso(time.time() - 5), 'Mergen?', [{'label': 'Ja'}]))
@@ -146,6 +171,12 @@ class WaiterTests(Case):
         with self.assertRaisesRegex(ValueError, 'wartet gerade nicht'):
             inbox.answer(card, text='zu spät')
         self.assertFalse(list((self.root / 'answers').glob('*.json')))
+
+    def test_a_claude_started_from_the_chat_shell_never_waits_for_it(self):
+        # A child `claude` inherits CLAUDE_CODE_HOST_SESSION_ID; the session index tells it apart.
+        self.write_transcript(wrap(TOOL, iso(time.time() - 5), 'Mergen?', [{'label': 'Ja'}]))
+        self.assertEqual(self.start(session='child-session').wait(30), 0)
+        self.assertIsNone(ca.waiter(self.root, CHAT))
 
     def test_no_open_question_or_no_desktop_chat_exits_at_once(self):
         self.write_transcript(event('assistant', [{'type': 'tool_use', 'id': TOOL, 'name': 'mcp__ccd_turn__wrap_up',
@@ -177,8 +208,8 @@ class WaiterTests(Case):
         db.close()
         self.assertEqual(proc.wait(30), 2)
         message = proc.stderr.read()
-        self.assertIn('Ja, wie empfohlen', message)
-        self.assertIn('cuntrol notify --done notify-shop-merge', message)
+        self.assertIn('cuntrol notify --answer notify-shop-merge', message)
+        self.assertNotIn('wie empfohlen', message)
         self.assertNotIn('falsch', message)
         # Delivered once: the next turn end waits for a newer answer instead of repeating this one.
         again = self.start()
@@ -243,6 +274,17 @@ class HelperTests(unittest.TestCase):
 
 
 class FeederTests(unittest.TestCase):
+    def test_a_cuntrol_wake_closes_the_open_wrap_up_question(self):
+        # The same question as a notify card and as a wrap_up box: an answer to either closes both.
+        lines = [wrap(TOOL, '2026-11-28T00:00:00Z', 'Mergen?', [{'label': 'Ja'}]),
+                 wake(f'{ca.WAKE_MARK}: Veit hat auf deine Cuntrol-Karte geantwortet.', '2026-11-28T00:05:00Z')]
+        questions, _ = feeder.chat_questions(lines)
+        self.assertEqual((questions[0]['open'], questions[0]['answer']), (False, feeder.WAKE_ANSWERED))
+        other = event('user', '<task-notification><summary>Build fertig</summary></task-notification>',
+                      '2026-11-28T00:06:00Z', turnOrigin='task_notification')
+        questions, _ = feeder.chat_questions(lines[:1] + [other])
+        self.assertTrue(questions[0]['open'], 'other background notifications are no answer')
+
     def test_wrap_up_app_actions_are_offered_as_sentences(self):
         lines = [wrap(TOOL, '2026-11-28T00:00:00Z', 'Committen?', [{'action': 'commit'}, {'label': 'Nicht jetzt'}])]
         questions, _ = feeder.chat_questions(lines)

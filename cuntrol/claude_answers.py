@@ -39,6 +39,11 @@ CHAT = re.compile(r'^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 TOOL = re.compile(r'^toolu_[A-Za-z0-9_-]{8,80}$')
 NOTIFY_ID = re.compile(r'^notify-[a-z0-9-]{1,120}$')
 WAITER_MARK = 'cuntrol.claude_wait'
+# Opens every wake text. Claude Code shows a wake as a background notification, not as the
+# owner's words, so the wake only points at the answer; the chat fetches it with
+# `cuntrol notify --answer KEY`, the command Veit's own instructions name for his answers.
+# The feeder treats a turn with this mark like an answer: it closes the open wrap_up questions.
+WAKE_MARK = 'Neue Antwort in Cuntrol'
 ANSWER_MAX = 4000
 
 # wrap_up buttons that are app actions carry no label; as an answer they become a sentence.

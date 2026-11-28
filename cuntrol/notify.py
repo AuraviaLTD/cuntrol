@@ -55,6 +55,7 @@ try:
 except ImportError:  # installed as a single file next to the live tree
     sys.path.insert(0, str(TREE))
     from cuntrol.sources import read_records
+from cuntrol import claude_answers
 
 
 def now_iso(ts=None):
@@ -204,8 +205,15 @@ def answer(key, state=None):
     """Veit's newest answer on the card, given on the card in Cuntrol (web or app), or None.
 
     The cockpit stores it like any reply (cuntrol/card_answers.py, route "notify"); this
-    reads the cockpit database read-only, like `confirm`.
+    reads the cockpit database read-only, like `confirm`. A `toolu_…` key is a Claude
+    chat's wrap_up question answered on its Claude card (cuntrol.claude_answers).
     """
+    if claude_answers.TOOL.match(key):
+        # A wrap_up question answered on its Claude card (cuntrol.claude_wait woke the chat for it).
+        given = claude_answers.delivered(claude_answers.ROOT, key)
+        if not given or not isinstance(given.get('text'), str):
+            return None
+        return {'id': key, 'answer': given['text'], 'at': now_iso(given.get('delivered_at') or given.get('at'))}
     rid = key if key.startswith(PREFIX) else card_id(key)
     state = Path(state or STATE)
     with sqlite3.connect(f'file:{state / "cuntrol.sqlite3"}?mode=ro', uri=True, timeout=5) as db:
@@ -274,7 +282,8 @@ def main(argv=None):
     parser.add_argument('--urgency', choices=URGENCIES, help='älterer Name; critical = dringend mit Frist')
     parser.add_argument('--source', default='cuntrol notify', help='wer die Karte anlegt (für den Nachweis)')
     parser.add_argument('--done', metavar='KEY', help='Karte mit dieser Kennung (oder ID) als erledigt markieren')
-    parser.add_argument('--answer', metavar='KEY', help='Veits Antwort auf diese Karte ausgeben (Exit 2: noch keine)')
+    parser.add_argument('--answer', metavar='KEY', help='Veits Antwort auf diese Karte ausgeben (Exit 2: noch keine); '
+                                                         'auch toolu_… für eine Frage, die auf ihrer Claude-Karte beantwortet wurde')
     parser.add_argument('--list', action='store_true', help='offene Notify-Karten zeigen')
     parser.add_argument('--no-wait', action='store_true', help='nicht auf Cockpit und Push warten')
     parser.add_argument('--json', action='store_true', help='Ergebnis als JSON ausgeben')

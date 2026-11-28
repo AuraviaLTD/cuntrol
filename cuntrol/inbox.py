@@ -75,7 +75,7 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
-CLAUDE_DELIVERED = 'Zugestellt: Der wartende Chat hat deine Antwort abgeholt und wird damit geweckt.'
+CLAUDE_DELIVERED = 'Zugestellt: Der wartende Chat wurde geweckt und holt deine Antwort ab.'
 CLAUDE_UNCLAIMED = ('Übergeben, aber der Chat hat sie noch nicht abgeholt. Sie geht an ihn, sobald er wieder '
                     'auf diese Frage wartet; sonst bitte im Chat antworten.')
 
