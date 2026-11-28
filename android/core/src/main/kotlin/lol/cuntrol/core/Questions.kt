@@ -33,7 +33,7 @@ enum class ReplyMode {
     SUPPORT,
     /** A cockpit card: a choice (sent as reply text) or a written reply. */
     COCKPIT,
-    /** A Claude chat question: answered in the chat on srv0; the phone can only open it there. */
+    /** A Claude chat question that only the chat on srv0 takes; the phone can only open it there. */
     CLAUDE,
 }
 
@@ -116,8 +116,9 @@ fun questionsOf(data: SyncData, outbox: List<Op>, attention: Attention = Attenti
                 urgent = true, pin = pin, sender = "NEBULITE Support")
             c.isTodo -> Question(key, target, Channel.SUPPORT, "To-do · C${c.case ?: "?"}" + (if (c.customer.isNotEmpty()) " · ${c.customer}" else ""), c.title,
                 pin = pin, sender = "NEBULITE Support")
+            // A chat waiting through the Cuntrol Stop hook takes the answer like a support decision (inbox_answer).
             c.isClaude -> Question(key, target, Channel.CLAUDE, "Claude · " + c.chatTitle.ifEmpty { c.project }, c.title, options = c.options,
-                reply = ReplyMode.CLAUDE, pin = pin, sender = "Claude")
+                reply = if (c.answerable) ReplyMode.SUPPORT else ReplyMode.CLAUDE, freeText = c.answerable, pin = pin, sender = "Claude")
             else -> continue // SMS waits and anything new: shown in the app, never rung
         }
     }
@@ -186,8 +187,8 @@ fun resolveAnswer(data: SyncData, target: Target, pin: String, option: Int?, opt
             val card = data.inboxCard(target.id) ?: return Resolved.Refused("Diese Frage ist nicht mehr da.")
             if (pinOf(card) != pin) return Resolved.Refused("Die Frage hat sich geändert. Bitte in der App ansehen.")
             when {
-                card.isClaude -> Resolved.Claude(card)
-                !card.isSupport -> Resolved.Refused("Diese Karte nimmt keine Antwort.")
+                card.isClaude && !card.answerable -> Resolved.Claude(card)
+                !card.isSupport && !card.isClaude -> Resolved.Refused("Diese Karte nimmt keine Antwort.")
                 !card.isOpen -> Resolved.Refused("Diese Frage ist schon beantwortet.")
                 option != null -> if (card.options.getOrNull(option) == optionLabel) Resolved.Support(card, option, null)
                     else Resolved.Refused("Die Optionen haben sich geändert. Bitte in der App ansehen.")

@@ -112,6 +112,10 @@ class InboxCard(val json: JSONObject) {
     /** Kind of a Phantasia to-do (for example a refund to make by hand). */
     val todoKind: String? = json.str("todo_kind")
     val sent: Sent? = json.obj("sent")?.let { Sent(it.text("result"), it.text("answer"), it.text("message"), it.str("op")) }
+    /** A Claude question whose chat waits through the Cuntrol Stop hook: answered on the card, the chat wakes up with it. */
+    val answerable: Boolean = json.bool("answerable") == true
+    /** Why a Claude question is answered only in the chat. */
+    val answerNote: String? = json.str("answer_note")
 
     /**
      * The question instance. Phantasia reuses a case's question id for a follow-up

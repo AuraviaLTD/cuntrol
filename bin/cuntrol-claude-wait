@@ -1,0 +1,13 @@
+#!/bin/sh
+# Claude Code Stop hook (asyncRewake) for Claude Desktop chats: waits in the background
+# for Veit's answer on a Cuntrol card and wakes the chat with it (cuntrol/claude_wait.py).
+# Only the module's own WAKE code becomes 2, the one exit code that wakes a chat; every
+# other outcome (missing tree, Python error, usage error) is 0 and wakes nobody.
+case "$CLAUDE_CODE_HOST_SESSION_ID" in local_*) ;; *) cat >/dev/null; exit 0 ;; esac
+TREE="${CUNTROL_TREE:-$HOME/git/cuntrol}"
+PY="${CUNTROL_PYTHON:-$TREE/.venv/bin/python}"
+[ -x "$PY" ] && [ -f "$TREE/cuntrol/claude_wait.py" ] || { cat >/dev/null; exit 0; }
+cd "$TREE" || exit 0
+"$PY" -m cuntrol.claude_wait "$@"
+[ $? -eq 42 ] && exit 2
+exit 0

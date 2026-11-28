@@ -25,12 +25,13 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import claude_answers
 from .sources import read_records
 
 HOME = Path.home()
 LOCAL_ID = re.compile(r'^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 KEEP_ANSWERED = 24 * 3600
-PARSER_VERSION = 3  # bump when chat_questions changes, so cached transcripts are read again
+PARSER_VERSION = 4  # bump when chat_questions changes, so cached transcripts are read again
 
 
 def iso(ts):
@@ -113,8 +114,8 @@ def chat_questions(lines):
                 if data.get('ask'):
                     # A new question replaces an unanswered earlier one; a plain recap does not.
                     close(lambda q: q['kind'] == 'wrap', 'Durch eine spätere Frage ersetzt.', at)
-                    options = [a.get('label') or a.get('action') for a in data.get('actions') or []
-                               if isinstance(a, dict) and (a.get('label') or a.get('action'))]
+                    # As answer texts: an app action (commit, create_pr …) becomes a sentence, see claude_answers.
+                    options = claude_answers.answer_options(data.get('actions'))
                     questions.append({'kind': 'wrap', 'id': part['id'], 'tool_id': part['id'], 'question': clip(data['ask'], 300),
                                       'options': [clip(o, 120) for o in options][:8], 'context': last_recap,
                                       'asked_at': at, 'open': True})
@@ -127,6 +128,18 @@ def chat_questions(lines):
                                       'question': clip(q['question'], 300), 'options': [clip(o, 120) for o in options][:8],
                                       'context': last_recap, 'asked_at': at, 'open': True})
     return questions, last_recap
+
+
+def close_delivered(questions, answers):
+    """An answer from a Cuntrol card that the chat's waiter delivered closes its question."""
+    out = []
+    for q in questions:
+        given = claude_answers.delivered(answers, q.get('tool_id')) if q['open'] and q['kind'] == 'wrap' else None
+        if given and isinstance(given.get('text'), str):
+            q = dict(q, open=False, answer=clip('Über Cuntrol: ' + given['text'], 300),
+                     answered_at=given.get('delivered_at') or time.time())
+        out.append(q)
+    return out
 
 
 def project_name(cwd):
@@ -143,6 +156,7 @@ def claude_records(cfg, cache, now, previous=None):
     if not metas:
         raise RuntimeError('Der Sitzungsindex von Claude Desktop wurde nicht gefunden.')
     days = float(cfg.get('days', 14))
+    answers = Path(cfg.get('answers', claude_answers.ROOT))
     records, new_cache, unreadable = [], {}, set()
     for meta_file in metas:
         try:
@@ -174,6 +188,7 @@ def claude_records(cfg, cache, now, previous=None):
                 continue
             questions, recap = chat_questions(lines)
         new_cache[chat] = {'stamp': stamp, 'parser': PARSER_VERSION, 'questions': questions, 'recap': recap}
+        questions = close_delivered(questions, answers)
         title = clip(meta.get('title') or project_name(meta.get('cwd', '')), 200)
         project = project_name(meta.get('cwd', ''))
         parent_id = f'claude:{chat}'

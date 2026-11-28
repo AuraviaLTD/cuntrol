@@ -29,7 +29,9 @@ fun supportCard(id: String = "phantasia:7:q1", token: String = "tokA", needsOwne
         put("instance_key", sha("$id|$token"))
     })
 
-fun claudeCard(id: String = "claude:local_x:toolu_1"): InboxCard = InboxCard(JSONObject().apply {
+fun claudeCard(id: String = "claude:local_x:toolu_1", answerable: Boolean = false, options: List<String> = emptyList()): InboxCard = InboxCard(JSONObject().apply {
+    if (answerable) put("answerable", true)
+    if (options.isNotEmpty()) put("options", org.json.JSONArray(options))
     put("id", id); put("title", "Soll ich deployen?"); put("project", "helio"); put("kind", "Execution")
     put("status", "Waiting"); put("needs_owner", true); put("type", "claude"); put("chat", "local_x")
     put("chat_title", "HELIO Deploy"); put("asked_at", "2026-11-21T11:00:00Z"); put("dismissed", false)

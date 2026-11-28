@@ -208,13 +208,33 @@ function chatGroup(parent, list) {
 }
 
 function claudeCard(c) {
+  // A chat that waits through the Cuntrol Stop hook takes the answer here and wakes up with it.
+  const answerable = isOpen(c) && c.answerable;
+  const options = answerable ? (c.options || []).map((o, i) => {
+    const key = c.id + ':' + i;
+    return h('button', {type: 'button', class: 'option' + (armed === key ? ' armed' : ''), disabled: busy.has(c.id),
+      onclick: () => choose(c, i, key)}, (armed === key ? 'Senden: ' : '') + o);
+  }) : [];
+  let own = null;
+  if (answerable) {
+    const text = h('textarea', {rows: 3, maxlength: 4000, placeholder: 'Deine Antwort an den Chat …', 'data-draft': c.id});
+    text.value = drafts.get(c.id) || '';
+    text.addEventListener('input', () => { if (text.value) drafts.set(c.id, text.value); else drafts.delete(c.id); });
+    own = h('div', {class: 'own'}, text,
+      h('button', {type: 'button', class: 'primary', disabled: busy.has(c.id), onclick: () => send(c, {text: text.value})}, 'Antwort senden'));
+  }
   return cardShell(c,
     h('p', {class: 'question'}, c.title),
     h('div', {class: 'meta muted'}, `gefragt ${ago(c.asked_at)}`),
-    (c.options || []).length ? h('div', {class: 'chips'}, c.options.map(o => h('span', {class: 'chip'}, o))) : null,
-    !isOpen(c) && c.answer ? h('p', {class: 'result ok'}, `Antwort: ${c.answer}`) : null,
+    options.length ? h('div', {class: 'options'}, options)
+      : (c.options || []).length ? h('div', {class: 'chips'}, c.options.map(o => h('span', {class: 'chip'}, o))) : null,
+    own,
+    answerable ? h('p', {class: 'muted'}, 'Geht direkt an den wartenden Chat; er wacht damit auf und arbeitet weiter.') : null,
+    isOpen(c) && c.answer_note ? h('p', {class: 'muted'}, c.answer_note) : null,
+    result(c),
+    !isOpen(c) && c.answer && !c.sent ? h('p', {class: 'result ok'}, `Antwort: ${c.answer}`) : null,
     h('div', {class: 'links'},
-      h('button', {type: 'button', class: 'primary', disabled: busy.has(c.id), onclick: () => openChat(c)}, 'Auf srv0 öffnen'),
+      h('button', {type: 'button', class: answerable ? '' : 'primary', disabled: busy.has(c.id), onclick: () => openChat(c)}, 'Auf srv0 öffnen'),
       dismissButton(c)));
 }
 
@@ -235,7 +255,7 @@ function choose(c, i, key) {
 }
 
 async function send(c, answer) {
-  if (answer.text !== undefined && !answer.text.trim()) return toast('Bitte zuerst eine Anweisung schreiben.');
+  if (answer.text !== undefined && !answer.text.trim()) return toast(c.type === 'claude' ? 'Bitte zuerst eine Antwort schreiben.' : 'Bitte zuerst eine Anweisung schreiben.');
   busy.add(c.id); render();
   try {
     const r = await api('api/answer', {id: c.id, instance: c.instance_key, ...answer});

@@ -1,0 +1,253 @@
+"""Answers on Claude cards: the Stop-hook waiter, the inbox hand-over and the feeder closing the card.
+
+The waiter runs for real: `bin/cuntrol-claude-wait` as a child process with a
+synthetic transcript, exactly as Claude Code starts it as an asyncRewake hook.
+"""
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from cuntrol import claude_answers as ca
+from cuntrol import inbox_feeder as feeder
+from cuntrol.inbox import Inbox
+
+REPO = Path(__file__).resolve().parents[1]
+WRAPPER = REPO / 'bin/cuntrol-claude-wait'
+CHAT = 'local_11111111-2222-3333-4444-555555555555'
+TOOL = 'toolu_01ABCDEFGHijklmnop'
+
+
+def event(kind, content, ts, **extra):
+    return json.dumps({'type': kind, 'timestamp': ts, 'message': {'content': content}, **extra})
+
+
+def wrap(tool_id, ts, ask, actions):
+    data = {'recap': 'Synthetic recap.', 'ask': ask, 'actions': actions}
+    return event('assistant', [{'type': 'tool_use', 'id': tool_id, 'name': 'mcp__ccd_turn__wrap_up', 'input': data}], ts)
+
+
+def human(text, ts):
+    return event('user', text, ts, turnOrigin='human', origin={'kind': 'human'})
+
+
+def iso(at):
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(at)) + f'.{int(at * 1000) % 1000:03d}Z'
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.root = self.dir / 'claude'
+        self.transcript = self.dir / 'chat.jsonl'
+        self.notify = self.dir / 'notify'
+        self.notify.mkdir()
+        self.state = self.dir / 'state'
+        self.state.mkdir()
+        self.procs = []
+
+    def tearDown(self):
+        for proc in self.procs:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            for stream in (proc.stdout, proc.stderr):
+                if stream:
+                    stream.close()
+        self.tmp.cleanup()
+
+    def write_transcript(self, *lines):
+        self.transcript.write_text(''.join(line + '\n' for line in lines))
+
+    def append(self, line):
+        with open(self.transcript, 'a') as handle:
+            handle.write(line + '\n')
+
+    def start(self, chat=CHAT, event_name='Stop'):
+        env = dict(os.environ, CUNTROL_CLAUDE_ANSWERS=str(self.root), CUNTROL_CLAUDE_WAIT_TEST='1',
+                   CUNTROL_NOTIFY_RECORDS=str(self.notify), CUNTROL_STATE=str(self.state),
+                   CUNTROL_TREE=str(REPO), CUNTROL_PYTHON=sys.executable)
+        env.pop('CLAUDE_CODE_HOST_SESSION_ID', None)
+        if chat:
+            env['CLAUDE_CODE_HOST_SESSION_ID'] = chat
+        proc = subprocess.Popen([str(WRAPPER), '--interval', '0.1'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=env, text=True)
+        proc.stdin.write(json.dumps({'session_id': 'cli-1', 'transcript_path': str(self.transcript),
+                                     'hook_event_name': event_name, 'stop_hook_active': False}))
+        proc.stdin.close()
+        self.procs.append(proc)
+        return proc
+
+    def until(self, check, seconds=30):
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if check():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def inbox(self):
+        records = self.dir / 'records'
+        records.mkdir(exist_ok=True)
+        card = {'id': f'claude:{CHAT}:{TOOL}', 'kind': 'Execution', 'title': 'Mergen?', 'project': 'shop',
+                'visibility': 'private', 'status': 'Waiting', 'needs_owner': True,
+                'inbox': {'type': 'claude', 'chat': CHAT, 'chat_title': 'Shop', 'options': ['Ja, mergen', 'Nein'],
+                          'asked_at': '2026-11-28T00:00:00Z'}}
+        (records / 'claude.json').write_text(json.dumps(card))
+        return Inbox({'state': str(self.dir / 'server'), 'records': str(records), 'claude_answers': str(self.root),
+                      'claude_pickup_seconds': 5}), card['id']
+
+
+class WaiterTests(Case):
+    def test_an_answer_on_the_card_wakes_the_waiting_chat_once(self):
+        self.write_transcript(wrap(TOOL, iso(time.time() - 5), 'Mergen?', [{'label': 'Ja, mergen'}, {'label': 'Nein'}]))
+        proc = self.start()
+        self.assertTrue(self.until(lambda: ca.waiter(self.root, CHAT)), 'the hook registers as the chat waiter')
+        inbox, card = self.inbox()
+        public = next(c for c in inbox.snapshot()['cards'] if c['id'] == card)
+        self.assertTrue(public['answerable'])
+        result = inbox.answer(card, option=0, text='und danach deployen', instance=public['instance_key'])
+        self.assertEqual(result['result'], 'saved', result)
+        self.assertEqual(proc.wait(30), 2, 'only a delivered answer exits 2, the code that wakes the chat')
+        message = proc.stderr.read()
+        self.assertIn('Frage: Mergen?', message)
+        self.assertIn('Antwort: Ja, mergen\nund danach deployen', message)
+        self.assertIsNone(ca.waiter(self.root, CHAT))
+        self.assertEqual(ca.delivered(self.root, TOOL)['text'], 'Ja, mergen\nund danach deployen')
+        public = next(c for c in inbox.snapshot()['cards'] if c['id'] == card)
+        self.assertFalse(public['answerable'])
+        self.assertEqual(public['sent']['result'], 'saved')
+        with self.assertRaises(ValueError):
+            inbox.answer(card, text='nochmal', instance=public['instance_key'])
+        # The next turn end: the delivered question is no longer waited for.
+        again = self.start()
+        self.assertEqual(again.wait(30), 0)
+        # The feeder closes the card with the delivered answer.
+        questions, _ = feeder.chat_questions(self.transcript.read_text().splitlines())
+        closed = feeder.close_delivered(questions, self.root)
+        self.assertFalse(closed[0]['open'])
+        self.assertEqual(closed[0]['answer'], 'Über Cuntrol: Ja, mergen und danach deployen')
+
+    def test_the_waiter_steps_aside_when_the_chat_moves_on(self):
+        self.write_transcript(wrap(TOOL, iso(time.time() - 5), 'Mergen?', [{'label': 'Ja'}]))
+        proc = self.start()
+        self.assertTrue(self.until(lambda: ca.waiter(self.root, CHAT)))
+        self.append(human('Ja, mach', iso(time.time() + 1)))
+        self.assertEqual(proc.wait(30), 0)
+        self.assertEqual(proc.stderr.read(), '')
+        self.assertIsNone(ca.waiter(self.root, CHAT))
+        inbox, card = self.inbox()
+        with self.assertRaisesRegex(ValueError, 'wartet gerade nicht'):
+            inbox.answer(card, text='zu spät')
+        self.assertFalse(list((self.root / 'answers').glob('*.json')))
+
+    def test_no_open_question_or_no_desktop_chat_exits_at_once(self):
+        self.write_transcript(event('assistant', [{'type': 'tool_use', 'id': TOOL, 'name': 'mcp__ccd_turn__wrap_up',
+                                                   'input': {'recap': 'Fertig.'}}], iso(time.time())))
+        self.assertEqual(self.start().wait(30), 0)
+        self.write_transcript(wrap(TOOL, iso(time.time()), 'Mergen?', [{'label': 'Ja'}]))
+        self.assertEqual(self.start(chat=None).wait(30), 0)
+        self.assertEqual(self.start(event_name="SubagentStop").wait(30), 0)
+        self.assertFalse((self.root / 'waiters').exists() and list((self.root / 'waiters').glob('*.json')))
+
+    def test_a_notify_answer_from_this_chat_wakes_it(self):
+        now = time.time()
+        self.write_transcript(event('assistant', [{'type': 'text', 'text': 'Frage gestellt.'}], iso(now - 60)))
+        record = {'id': 'notify-shop-merge', 'title': 'Mergen? Empfehlung: ja', 'needs_owner': True, 'status': 'Waiting',
+                  'verified_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - 120)),
+                  'evidence': f'Quelle: cuntrol notify; angelegt x; chat={CHAT}'}
+        (self.notify / 'notify-shop-merge.json').write_text(json.dumps(record))
+        other = dict(record, id='notify-other', evidence='Quelle: cuntrol notify; chat=local_99999999-2222-3333-4444-555555555555')
+        (self.notify / 'notify-other.json').write_text(json.dumps(other))
+        db = sqlite3.connect(self.state / 'cuntrol.sqlite3')
+        db.execute('CREATE TABLE replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, body TEXT, state TEXT, receipt TEXT, at REAL)')
+        db.commit()
+        proc = self.start()
+        self.assertTrue(self.until(lambda: ca.waiter(self.root, CHAT)))
+        self.assertEqual([n['id'] for n in ca.waiter(self.root, CHAT)['notify']], ['notify-shop-merge'])
+        db.execute("INSERT INTO replies VALUES ('r1','notify-other','x','falsch','delivered','',?)", (time.time(),))
+        db.execute("INSERT INTO replies VALUES ('r2','notify-shop-merge','x','Ja, wie empfohlen','delivered','',?)", (time.time(),))
+        db.commit()
+        db.close()
+        self.assertEqual(proc.wait(30), 2)
+        message = proc.stderr.read()
+        self.assertIn('Ja, wie empfohlen', message)
+        self.assertIn('cuntrol notify --done notify-shop-merge', message)
+        self.assertNotIn('falsch', message)
+        # Delivered once: the next turn end waits for a newer answer instead of repeating this one.
+        again = self.start()
+        self.assertTrue(self.until(lambda: ca.waiter(self.root, CHAT)))
+        time.sleep(0.4)
+        self.assertIsNone(again.poll())
+        again.kill()
+
+    def test_an_answer_the_chat_already_read_is_not_delivered_again(self):
+        now = time.time()
+        read = event('assistant', [{'type': 'tool_use', 'id': 'toolu_read0000001', 'name': 'Bash',
+                                    'input': {'command': 'cuntrol notify --answer "shop-merge"'}}], iso(now - 10))
+        self.write_transcript(read)
+        record = {'id': 'notify-shop-merge', 'title': 'Mergen?', 'needs_owner': True, 'status': 'Waiting',
+                  'verified_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - 120)),
+                  'evidence': f'Quelle: cuntrol notify; chat={CHAT}'}
+        (self.notify / 'notify-shop-merge.json').write_text(json.dumps(record))
+        db = sqlite3.connect(self.state / 'cuntrol.sqlite3')
+        db.execute('CREATE TABLE replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, body TEXT, state TEXT, receipt TEXT, at REAL)')
+        db.execute("INSERT INTO replies VALUES ('r1','notify-shop-merge','x','Ja','delivered','',?)", (now - 60,))
+        db.commit()
+        db.close()
+        proc = self.start()
+        self.assertTrue(self.until(lambda: ca.waiter(self.root, CHAT)))
+        time.sleep(0.4)
+        self.assertIsNone(proc.poll(), 'the answer read with --answer before the turn ended does not wake the chat')
+        proc.kill()
+
+
+class HelperTests(unittest.TestCase):
+    def test_app_actions_become_sentences_and_labels_stay(self):
+        self.assertEqual(ca.answer_options([{'label': 'Ja, fix 1'}, {'action': 'commit', 'label': 'ignored'},
+                                            {'action': 'new_session'}, 'x', {'label': ''}]),
+                         ['Ja, fix 1', 'Ja, committen.'])
+
+    def test_answers_need_a_private_folder_and_a_real_question(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / 'claude'
+            with self.assertRaises(ValueError):
+                ca.put_answer(base, CHAT, 'toolu_bad id', 'c', 'q', 'Ja')
+            with self.assertRaises(ValueError):
+                ca.put_answer(base, 'local_x', TOOL, 'c', 'q', 'Ja')
+            ca.put_answer(base, CHAT, TOOL, 'c', 'q', 'Ja')
+            self.assertEqual(os.stat(base / 'answers').st_mode & 0o777, 0o700)
+            self.assertEqual(os.stat(base / 'answers' / f'{TOOL}.json').st_mode & 0o777, 0o600)
+            os.chmod(base / 'answers' / f'{TOOL}.json', 0o644)
+            self.assertIsNone(ca.claim_answer(base, TOOL, CHAT), 'a file others can read is not trusted')
+            os.chmod(base / 'answers' / f'{TOOL}.json', 0o600)
+            self.assertIsNone(ca.claim_answer(base, TOOL, 'local_99999999-2222-3333-4444-555555555555'))
+            self.assertEqual(ca.claim_answer(base, TOOL, CHAT)['text'], 'Ja')
+            self.assertIsNone(ca.claim_answer(base, TOOL, CHAT), 'claimed exactly once')
+
+    def test_a_dead_or_reused_pid_is_no_waiter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = ca.ensure(Path(tmp) / 'claude')
+            ca.register(base, CHAT, [{'tool_id': TOOL, 'question': 'q'}], [])
+            self.assertIsNone(ca.waiter(base, CHAT), 'this test process is not a cuntrol.claude_wait process')
+            entry = json.loads((base / 'waiters' / f'{CHAT}.json').read_text())
+            entry['pid'] = 999999999
+            ca.write_json(base / 'waiters' / f'{CHAT}.json', entry)
+            self.assertIsNone(ca.waiter(base, CHAT))
+
+
+class FeederTests(unittest.TestCase):
+    def test_wrap_up_app_actions_are_offered_as_sentences(self):
+        lines = [wrap(TOOL, '2026-11-28T00:00:00Z', 'Committen?', [{'action': 'commit'}, {'label': 'Nicht jetzt'}])]
+        questions, _ = feeder.chat_questions(lines)
+        self.assertEqual(questions[0]['options'], ['Ja, committen.', 'Nicht jetzt'])
+
+
+if __name__ == '__main__':
+    unittest.main()

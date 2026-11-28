@@ -523,8 +523,10 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
         elif kind == 'todo':
             q.update(channel=SUPPORT, title=f'To-do · C{case}{customer}', text=_text(c, 'title'), dismiss=True)
         elif kind == 'claude':
+            # A chat that waits through the Cuntrol Stop hook takes the answer on the card (route "inbox").
             q.update(channel=CLAUDE, title='Claude · ' + (_text(c, 'chat_title') or _text(c, 'project')),
-                     text=_text(c, 'title'), options=_strings(c.get('options')), open_chat=True)
+                     text=_text(c, 'title'), options=_strings(c.get('options')), open_chat=True,
+                     answer='inbox' if c.get('answerable') is True else None)
         else:
             continue  # anything new: shown in the inbox, never rung
         out.append(q)
@@ -579,22 +581,23 @@ def _op(kind, q, **extra):
 
 def answer_op(q, option=None, text=None):
     """The op for one answer: an option index or free text, never both."""
-    if q.get('answer') not in ('support', 'reply'):
+    if q.get('answer') not in ('support', 'inbox', 'reply'):
         raise ValueError('Diese Frage wird nicht hier beantwortet.')
+    inbox = q['answer'] in ('support', 'inbox')
     text = text.strip() if isinstance(text, str) else ''
     if option is not None:
         if not isinstance(option, int) or isinstance(option, bool) or not 0 <= option < len(q['options']):
             raise ValueError('Diese Option gibt es nicht.')
-        if q['answer'] == 'support':
+        if inbox:
             return _op('inbox_answer', q, option=option)
         choice = (q.get('choice_ids') or [None] * len(q['options']))[option]
         if choice:  # a server choice: the cockpit maps its id to the text and side effects
             return _op('reply', q, text=q['options'][option], choice=choice)
         return _op('reply', q, text=q['options'][option])  # the cockpit answers a choice with its label
-    limit, words = (2000, '2.000') if q['answer'] == 'support' else (8000, '8.000')
+    limit, words = {'support': (2000, '2.000'), 'inbox': (4000, '4.000')}.get(q['answer'], (8000, '8.000'))
     if not 0 < len(text) <= limit:
         raise ValueError(f'Bitte eine Option wählen oder eine Antwort mit höchstens {words} Zeichen schreiben.')
-    return _op('inbox_answer' if q['answer'] == 'support' else 'reply', q, text=text)
+    return _op('inbox_answer' if inbox else 'reply', q, text=text)
 
 
 def open_op(q):
