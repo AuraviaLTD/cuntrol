@@ -31,7 +31,7 @@ from .codex_requests import NativeResponses
 from .inbox import Inbox, STATIC as INBOX_STATIC
 from .app_api import AppApi
 from .paperclip_reply import (ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card,
-                              deliver_issue_status, deliver_approval)
+                              deliver_issue_status, deliver_approval, deliver_decision)
 from . import card_answers
 from .paperclip_response import validate_response
 from .runtime import RuntimeObserver, scope_runtime
@@ -562,7 +562,7 @@ class App:
         if choice is None and isinstance(response, dict) and set(response) == {'choice'}:
             choice, response = response['choice'], None
         offer = self.answer_offer(card)
-        if choice is None and not (offer and offer['route'] in ('notify', 'paperclip_issue', 'paperclip_approval')):
+        if choice is None and not (offer and offer['route'] in ('notify', 'paperclip_issue', 'paperclip_approval', 'paperclip_decision')):
             return None, response
         if choice is not None and response is not None:
             raise ValueError('Eine Auswahl und eine Formularantwort zugleich sind nicht möglich.')
@@ -575,7 +575,7 @@ class App:
         kind, text = resolved['kind'], resolved['text']
         if not text or len(text) > 8000:
             raise ValueError('Bitte eine Antwort mit höchstens 8.000 Zeichen eingeben.')
-        if kind in ('paperclip_issue', 'paperclip_approval') and self.config.get('demo'):
+        if kind in ('paperclip_issue', 'paperclip_approval', 'paperclip_decision') and self.config.get('demo'):
             raise ValueError('Demo: keine Paperclip-Zustellung.')
         decision = resolved['status'] or resolved['decision']
         # A ticket close or a decision is exclusive and keeps its choice for "Erneut zustellen".
@@ -593,8 +593,12 @@ class App:
                     receipt = deliver_issue_status(card, rid, text, resolved['status'])
                 elif kind == 'paperclip_issue':
                     receipt = deliver_paperclip_reply(card, rid, text)
-                else:
+                elif kind == 'paperclip_decision':
+                    receipt = deliver_decision(card, rid, resolved['decision'], resolved.get('input') or '')
+                elif kind == 'paperclip_approval':
                     receipt = deliver_approval(card, rid, text, resolved['decision'])
+                else:
+                    raise ValueError('Unbekannter Antwortweg.')
                 state = 'delivered'
             except PaperclipReplyError as exc:
                 state, receipt = ('unknown' if exc.ambiguous else 'blocked'), str(exc)

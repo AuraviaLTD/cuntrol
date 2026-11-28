@@ -11,7 +11,7 @@ from .attachments import normalize_attachments
 FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waiting_on',
           'needs_owner', 'thread_id', 'paperclip_issue_id', 'paperclip_owner_agent_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'parent_id', 'choices', 'actions', 'attachments',
           'urgency', 'due_at', 'due_on', 'source_url', 'details', 'mail_preview', 'mail_from', 'mail_to', 'mail_subject', 'mail_status',
-          'paperclip_confirmation', 'paperclip_questions', 'paperclip_execution')
+          'paperclip_confirmation', 'paperclip_questions', 'paperclip_execution', 'paperclip_decision')
 STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done', 'Failed'}
 URGENCIES = {'normal', 'urgent', 'critical', 'low'}
 MAIL_STATUSES = {'draft', 'approved', 'sending', 'sent', 'failed', 'unknown'}
@@ -20,6 +20,34 @@ DUE_PATTERN = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9
 
 class RecordFieldError(ValueError):
     """A user-facing field error containing no source paths or record contents."""
+
+
+DECISION_STYLES = ('primary', 'default', 'destructive')
+
+
+def normalize_paperclip_decision(card):
+    """The options (and at most one text input) of a native Paperclip decision."""
+    value = card.get('paperclip_decision')
+    if (card.get('visibility') != 'private' or not str(card.get('id', '')).startswith('paperclip-attention-decision-')
+            or not isinstance(value, dict) or not isinstance(value.get('options'), list) or not 0 < len(value['options']) <= 8):
+        raise RecordFieldError('Die Paperclip-Entscheidung ist ungültig.')
+    options, seen = [], set()
+    for option in value['options']:
+        if not isinstance(option, dict) or not isinstance(option.get('id'), str) or not 0 < len(option['id']) <= 120 or option['id'] in seen:
+            raise RecordFieldError('Eine Option der Paperclip-Entscheidung ist ungültig.')
+        seen.add(option['id'])
+        options.append({'id': option['id'], 'label': normalize_plain_text(option.get('label'), 'label', 240),
+                        'style': option.get('style') if option.get('style') in DECISION_STYLES else 'default'})
+    field = value.get('input')
+    clean = None
+    if field is not None:
+        if not isinstance(field, dict) or not isinstance(field.get('id'), str) or not 0 < len(field['id']) <= 120:
+            raise RecordFieldError('Das Eingabefeld der Paperclip-Entscheidung ist ungültig.')
+        limit = field.get('max_length')
+        clean = {'id': field['id'], 'label': normalize_plain_text(field.get('label'), 'label', 240),
+                 'required': field.get('required') is True,
+                 'max_length': limit if isinstance(limit, int) and not isinstance(limit, bool) and 0 < limit <= 20000 else 20000}
+    return {'options': options, 'input': clean}
 
 
 def normalize_source_url(value):
@@ -152,6 +180,8 @@ def read_records(config, attachments=None):
                                       'selection_mode': question.get('selection_mode') if question.get('selection_mode') in ('single', 'multiple') else 'single',
                                       'options': options})
                     card['paperclip_questions'] = clean
+            if 'paperclip_decision' in card:
+                card['paperclip_decision'] = normalize_paperclip_decision(card)
             if card.get('mail_preview') is not None:
                 if card.get('kind') != 'Mail':
                     raise RecordFieldError('Die Mailvorschau mail_preview ist nur für Karten vom Typ Mail erlaubt.')

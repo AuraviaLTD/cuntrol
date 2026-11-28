@@ -29,6 +29,8 @@ OWNER_ISSUE_RE = re.compile(r"^paperclip-attention-owner_issue-([0-9a-f-]{36})$"
 OWNER_EVIDENCE_RE = re.compile(r"^Paperclip issue=([0-9a-f-]{36}); status=[a-z_]+; assigneeUserId=[^;]+; owner_issue$")
 APPROVAL_RE = re.compile(r"^paperclip-attention-approval-([0-9a-f-]{36})$")
 APPROVAL_EVIDENCE_RE = re.compile(r"^Paperclip issue=([0-9a-f-]{36}|none); interaction/decision=([0-9a-f-]{36}); sourceKind=approval$")
+DECISION_RE = re.compile(r"^paperclip-attention-decision-([0-9a-f-]{36})$")
+DECISION_EVIDENCE_RE = re.compile(r"^Paperclip issue=([0-9a-f-]{36}|none); interaction/decision=([0-9a-f-]{36}); sourceKind=decision$")
 # Statuses a card may close an owner ticket to, and the ones it may close from.
 CLOSE_STATUSES = ("done", "cancelled")
 OWNER_OPEN_STATUSES = ("blocked", "in_review")
@@ -54,11 +56,13 @@ def _uuid(value):
 
 def _request(method, path, body=None):
     reads = (path in ("/health", "/cli-auth/me") or re.fullmatch(r"/issues/[0-9a-f-]{36}(?:/interactions|/comments)?", path)
-             or re.fullmatch(r"/approvals/[0-9a-f-]{36}(?:/comments)?", path))
+             or re.fullmatch(r"/approvals/[0-9a-f-]{36}(?:/comments)?", path)
+             or re.fullmatch(r"/decisions/[0-9a-f-]{36}", path))
     response = re.fullmatch(r"/issues/[0-9a-f-]{36}/interactions/[0-9a-f-]{36}/(?:accept|reject|respond)", path)
     approval = re.fullmatch(r"/approvals/[0-9a-f-]{36}/(?:approve|reject|comments)", path)
+    decide = re.fullmatch(r"/decisions/[0-9a-f-]{36}/decide", path)
     if not ((method == "GET" and reads) or
-            (method == "POST" and (response or approval or re.fullmatch(r"/issues/[0-9a-f-]{36}/comments", path))) or
+            (method == "POST" and (response or approval or decide or re.fullmatch(r"/issues/[0-9a-f-]{36}/comments", path))) or
             # Only a status change with its comment (deliver_issue_status checks the body).
             (method == "PATCH" and re.fullmatch(r"/issues/[0-9a-f-]{36}", path))):
         raise ReplyError("Ungültiger Paperclip-Pfad.")
@@ -338,3 +342,82 @@ def _approval(card, request_id, text, decision, board_user_id):
 def deliver_approval(card, request_id, text, decision=None):
     """Approve or reject a Paperclip approval (decision), or comment on it (None). Verified by readback."""
     return _board(lambda board_user_id: _approval(card, request_id, text, decision, board_user_id))
+
+
+def validate_decision_card(card):
+    """The native decision behind a decision card, and the options the owner saw."""
+    if card.get("visibility") != "private":
+        raise ReplyError("Nur private Paperclip-Karten dürfen antworten.")
+    match = DECISION_RE.fullmatch(card.get("id") or "")
+    evidence = DECISION_EVIDENCE_RE.search(card.get("evidence") or "")
+    if not match or not evidence or _uuid(evidence.group(2)) != _uuid(match.group(1)):
+        raise ReplyError("Die Entscheidung hat keinen verifizierten Bezug.")
+    decision_id = _uuid(match.group(1))
+    if card.get("source_url") != f"{ORIGIN}/AUR/decisions?decisionId={decision_id}":
+        raise ReplyError("Die Entscheidung hat keinen passenden Paperclip-Link.")
+    projected = card.get("paperclip_decision")
+    if not isinstance(projected, dict) or not isinstance(projected.get("options"), list) or not projected["options"]:
+        raise ReplyError("Die Karte zeigt keine Optionen dieser Entscheidung.")
+    return decision_id, projected
+
+
+def _decided_by_us(current, option_id, request_id):
+    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    return (current.get("status") == "decided" and current.get("chosenOptionId") == option_id
+            and metadata.get("decideIdempotencyKey") == request_id)
+
+
+def _decision(card, request_id, option_id, text):
+    request_id = _uuid(request_id)
+    decision_id, projected = validate_decision_card(card)
+    shown = next((o for o in projected["options"] if isinstance(o, dict) and o.get("id") == option_id), None)
+    if not shown:
+        raise ReplyError("Diese Option steht nicht auf der Karte.")
+    text = text.strip() if isinstance(text, str) else ""
+    current = _request("GET", f"/decisions/{decision_id}")
+    if current.get("id") != decision_id or current.get("companyId") != COMPANY:
+        raise ReplyError("Die Entscheidung gehört nicht zur privaten Firma.")
+    if _decided_by_us(current, option_id, request_id):
+        return f"decision:{decision_id}:{option_id}"  # a retry of our own, already delivered
+    if current.get("status") != "open":
+        raise ReplyError("Diese Entscheidung ist nicht mehr offen. Bitte den aktuellen Stand in Paperclip prüfen.")
+    # The option must still be what the owner saw: same id and same label.
+    native = next((o for o in current.get("options") or [] if isinstance(o, dict) and o.get("id") == option_id), None)
+    if not native or " ".join(str(native.get("label") or "").split()) != " ".join(str(shown.get("label") or "").split()):
+        raise ReplyError("Die Optionen haben sich geändert. Bitte die Karte neu laden.")
+    inputs = [i for i in current.get("inputs") or [] if isinstance(i, dict) and isinstance(i.get("id"), str)]
+    shown_input = projected.get("input") if isinstance(projected.get("input"), dict) else None
+    values = {}
+    if text:
+        target = next((i for i in inputs if shown_input and i["id"] == shown_input.get("id")), None)
+        if not target:
+            raise ReplyError("Diese Entscheidung nimmt keinen Text an. Bitte nur die Option wählen.")
+        limit = target.get("maxLength") if isinstance(target.get("maxLength"), int) else 20000
+        if len(text) > min(limit, 20000):
+            raise ReplyError(f"Der Text ist zu lang (höchstens {min(limit, 20000)} Zeichen).")
+        values[target["id"]] = text
+    missing = [i.get("label") or i["id"] for i in inputs if i.get("required") and not values.get(i["id"], "").strip()]
+    if missing:
+        raise ReplyError("Bitte zuerst ausfüllen: " + ", ".join(missing) + ".")
+    payload = {"optionId": option_id, "idempotencyKey": request_id}
+    if values:
+        payload["inputValues"] = values
+    try:
+        _request("POST", f"/decisions/{decision_id}/decide", payload)
+    except ReplyError as exc:
+        if not exc.ambiguous:
+            raise
+    try:
+        current = _request("GET", f"/decisions/{decision_id}")
+    except ReplyError as exc:
+        raise ReplyError(str(exc), True) from None
+    if _decided_by_us(current, option_id, request_id):
+        return f"decision:{decision_id}:{option_id}"
+    raise ReplyError("Paperclip hat die Entscheidung noch nicht eindeutig bestätigt; aktuellen Stand prüfen.", True)
+
+
+def deliver_decision(card, request_id, option_id, text=""):
+    """Decide a native Paperclip decision with one of its options (and the typed text as
+    its input). Paperclip runs the option's effects and continues the task. Verified by readback."""
+    validate_decision_card(card)
+    return _board(lambda board_user_id: _decision(card, request_id, option_id, text))

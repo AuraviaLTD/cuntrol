@@ -20,6 +20,9 @@ Routes:
   that comment, both behind a confirmation.
 * ``paperclip_approval``: approve or reject a Paperclip approval (confirmed),
   free text is a comment on the approval.
+* ``paperclip_decision``: decide a native Paperclip decision with one of its
+  options (confirmed). Text typed with the option goes along as the decision's
+  input; text alone has nowhere to go (a decision takes no comments).
 * ``notify``: a `cuntrol notify` question. No agent is bound to the card, so
   the answer is stored on it; the asking session reads it with
   `cuntrol notify --answer KEY`.
@@ -34,6 +37,8 @@ from .questions import choice_tone, ordered_choices
 
 OWNER_ISSUE = re.compile(r'^paperclip-attention-owner_issue-[0-9a-f-]{36}$')
 APPROVAL = re.compile(r'^paperclip-attention-approval-[0-9a-f-]{36}$')
+DECISION = re.compile(r'^paperclip-attention-decision-[0-9a-f-]{36}$')
+DECISION_TONES = {'primary': 'positive', 'destructive': 'negative'}
 INTERACTION = re.compile(r'^paperclip-attention-issue_thread_interaction-[0-9a-f-]{36}$')
 ISSUE = re.compile(r'^paperclip-issue-[0-9a-f-]{36}$')
 NOTIFY_PREFIX = 'notify-'
@@ -131,6 +136,8 @@ def route(card, codex_available, demo=False):
             return 'paperclip_issue'
         if APPROVAL.match(card_id):
             return 'paperclip_approval'
+        if DECISION.match(card_id) and decision_options(card):
+            return 'paperclip_decision'
         if INTERACTION.match(card_id) or ISSUE.match(card_id):
             return 'paperclip'
         return None
@@ -139,6 +146,22 @@ def route(card, codex_available, demo=False):
     if is_notify(card):
         return 'notify'
     return 'codex' if demo else None
+
+
+def decision_options(card):
+    """The options of a projected Paperclip decision: [(index, option)]."""
+    projected = card.get('paperclip_decision')
+    options = projected.get('options') if isinstance(projected, dict) else None
+    if not isinstance(options, list):
+        return []
+    return [(i, o) for i, o in enumerate(options)
+            if isinstance(o, dict) and isinstance(o.get('id'), str) and isinstance(o.get('label'), str) and o['label'].strip()]
+
+
+def decision_input(card):
+    projected = card.get('paperclip_decision')
+    value = projected.get('input') if isinstance(projected, dict) else None
+    return value if isinstance(value, dict) and isinstance(value.get('id'), str) else None
 
 
 def _choice(cid, label, confirm=False, tone=None):
@@ -219,6 +242,17 @@ def offer(card, codex_available, demo=False):
         note = ('„Freigeben“ und „Ablehnen“ entscheiden die Freigabe in Paperclip, ein Text dazu wird die Begründung. '
                 'Nur Text geht als Kommentar an die Freigabe.')
         delivered = 'In Paperclip entschieden'
+    elif where == 'paperclip_decision':
+        choices = [_choice(f'decision:{i}', _short(o['label']), confirm=True, tone=DECISION_TONES.get(o.get('style')))
+                   for i, o in decision_options(card)] if needs else []
+        field = decision_input(card)
+        target = 'Paperclip'
+        placeholder = (field.get('label') or 'Angabe zur Entscheidung …') if field else ''
+        note = ('Eine Option entscheidet in Paperclip und setzt die Aufgabe fort. '
+                + (f'Ein Text dazu geht als „{field.get("label") or "Angabe"}“ mit.' if field else 'Diese Entscheidung nimmt keinen Text an.'))
+        delivered = 'In Paperclip entschieden'
+        return {'route': where, 'target': target, 'choices': choices, 'free_text': bool(field),
+                'placeholder': placeholder, 'note': note, 'delivered_label': delivered}
     else:  # notify
         choices = [_choice(cid, label, tone={'notify:done': 'positive', 'notify:no': 'negative'}.get(cid))
                    for cid, label, _ in _notify_choices(card)] if needs else []
@@ -246,14 +280,17 @@ def resolve(card, current_offer, choice_id, text):
     * kind 'notify': store the answer on the card.
     * kind 'paperclip_issue': comment, and with `status` close the ticket.
     * kind 'paperclip_approval': with `decision` approve/reject, else comment.
+    * kind 'paperclip_decision': `decision` is the option id, `input` the typed text.
     """
     if not current_offer:
         raise AnswerError('Für diese Karte ist hier keine Antwort möglich.')
     where = current_offer['route']
     text = text.strip() if isinstance(text, str) else ''
     result = {'kind': 'reply' if where in ('codex', 'paperclip') else where, 'text': text, 'response': None,
-              'archive': False, 'status': None, 'decision': None, 'choice': None}
+              'archive': False, 'status': None, 'decision': None, 'choice': None, 'input': ''}
     if choice_id is None:
+        if where == 'paperclip_decision':
+            raise AnswerError('Bitte eine Option wählen. Ein Text geht nur zusammen mit einer Option an Paperclip.')
         if not text:
             raise AnswerError('Bitte eine Antwort eingeben.')
         if current_offer.get('free_text') is False:
@@ -281,6 +318,13 @@ def resolve(card, current_offer, choice_id, text):
         decision = next(d for cid, _, d in APPROVAL_CHOICES if cid == choice_id)
         result.update(decision=decision, text=(text if text and text != label
                                                 else ('Freigegeben' if decision == 'approve' else 'Abgelehnt') + ' über Cuntrol.'))
+    elif choice_id.startswith('decision:'):
+        index = int(choice_id[len('decision:'):])
+        option = dict(decision_options(card))[index]
+        typed = text if text and text != label else ''
+        # The log text names the option; only what the owner typed becomes the decision's input.
+        result.update(decision=option['id'], input=typed,
+                      text=f"Entschieden über Cuntrol: {option['label']}" + (f'\n{typed}' if typed else ''))
     elif choice_id in ('pc:accept', 'pc:reject'):
         confirmation = card['paperclip_confirmation']
         decision = 'accept' if choice_id == 'pc:accept' else 'reject'
