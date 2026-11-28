@@ -40,17 +40,26 @@ wake one. `bin/cuntrol-claude-wait` runs as an `asyncRewake` Stop hook
 (`cuntrol/claude_wait.py`). When a turn ends with an open `wrap_up` question,
 or the chat has open `cuntrol notify` cards (`chat=local_…` in their evidence),
 it registers as the chat's waiter under `~/.local/state/cuntrol-inbox/claude/`
-and waits in the background:
+and waits in the background. It runs only for the chat's own Claude session
+(the Desktop session index names the hook's `session_id`); a `claude` started
+from a chat's shell inherits the chat id and is ignored.
 
 - The inbox writes the answer (`/inbox/api/answer`, app op `inbox_answer`) into
   `answers/<tool_id>.json` only while that waiter waits for exactly this
   question, after login, CSRF and the instance check. The folder is 0700, the
   files 0600; the waiter trusts nothing else.
 - The waiter claims the answer once, writes `delivered/<tool_id>.json` and
-  exits; only its own code becomes 2, which wakes the chat with the answer as
-  hook feedback. The card shows "Zugestellt", and the feeder closes the question
-  with it. An answer the waiter has not picked up within 8 s reads as handed
-  over, not delivered; it goes to the chat when it waits for that question again.
+  exits; only its own code becomes 2, which wakes the chat. Claude Code shows a
+  wake as a background notification, never as the owner's words, so the wake
+  text carries no answer. It only says that one is there and how to fetch it:
+  `cuntrol notify --answer <tool_id>` (or the notify card's key), the command
+  the owner's instructions name for his answers.
+- The card shows "Zugestellt", and the feeder closes the question: a wake turn
+  (its text starts with `Neue Antwort in Cuntrol`) closes the chat's open
+  `wrap_up` questions like a message in the chat, so a notify answer also
+  closes the matching wrap-up card. An answer the waiter has not picked up
+  within 8 s reads as handed over, not delivered; it goes to the chat when it
+  waits for that question again.
 - A notify answer (stored in the cockpit's `replies`) wakes the chat too, unless
   the chat already read it with `cuntrol notify --answer` before its turn ended.
 - The waiter stops without a word when the chat moves on by itself (a new
@@ -58,12 +67,13 @@ and waits in the background:
   Every other outcome, errors included, exits 0 and wakes nobody. Log:
   `~/.local/state/cuntrol-inbox/claude/wait.log`.
 
-Settings entry in `~/.claude/settings.json` (only chats started after the entry
-get it; the answer text reaches the chat as the owner's hook feedback):
+Settings entry in `~/.claude/settings.json` (chats started after the entry get
+it):
 
 ```json
-"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "~/git/cuntrol/bin/cuntrol-claude-wait",
-  "asyncRewake": true, "timeout": 349200}]}]}
+"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/home/veit/git/cuntrol/bin/cuntrol-claude-wait",
+  "asyncRewake": true, "timeout": 349200,
+  "rewakeMessage": "Cuntrol-Stop-Hook:", "rewakeSummary": "Antwort aus Cuntrol"}]}]}
 ```
 
 To remove it, delete that entry (or restore the backup taken before it was

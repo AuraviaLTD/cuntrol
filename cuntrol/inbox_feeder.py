@@ -31,7 +31,7 @@ from .sources import read_records
 HOME = Path.home()
 LOCAL_ID = re.compile(r'^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 KEEP_ANSWERED = 24 * 3600
-PARSER_VERSION = 4  # bump when chat_questions changes, so cached transcripts are read again
+PARSER_VERSION = 5  # bump when chat_questions changes, so cached transcripts are read again
 
 
 def iso(ts):
@@ -74,6 +74,18 @@ def human_text(event):
     return None
 
 
+WAKE_ANSWERED = 'Über Cuntrol beantwortet.'
+
+
+def is_cuntrol_wake(event):
+    """The turn the Cuntrol Stop hook starts with its notice (claude_wait, WAKE_MARK)."""
+    if event.get('type') != 'user' or event.get('turnOrigin') != 'task_notification':
+        return False
+    content = (event.get('message') or {}).get('content')
+    text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+    return claude_answers.WAKE_MARK in text
+
+
 def chat_questions(lines):
     """Return (questions, last_recap) from transcript lines. Each question is a dict."""
     questions, last_recap, seen = [], '', set()
@@ -94,6 +106,10 @@ def chat_questions(lines):
         text = human_text(event)
         if text is not None:
             close(lambda q: True, clip(text, 300), at)
+            continue
+        if is_cuntrol_wake(event):
+            # Veit answered on a Cuntrol card and the chat was woken for it: like an answer in the chat.
+            close(lambda q: q['kind'] == 'wrap', WAKE_ANSWERED, at)
             continue
         content = (event.get('message') or {}).get('content')
         for part in content if isinstance(content, list) else []:
@@ -134,7 +150,8 @@ def close_delivered(questions, answers):
     """An answer from a Cuntrol card that the chat's waiter delivered closes its question."""
     out = []
     for q in questions:
-        given = claude_answers.delivered(answers, q.get('tool_id')) if q['open'] and q['kind'] == 'wrap' else None
+        given = (claude_answers.delivered(answers, q.get('tool_id'))
+                 if q['kind'] == 'wrap' and (q['open'] or q.get('answer') == WAKE_ANSWERED) else None)
         if given and isinstance(given.get('text'), str):
             q = dict(q, open=False, answer=clip('Über Cuntrol: ' + given['text'], 300),
                      answered_at=given.get('delivered_at') or time.time())

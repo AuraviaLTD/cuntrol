@@ -14,6 +14,7 @@ message, another wake), when its Claude process is gone, or after `--max-hours`.
 The next turn end starts a new waiter if a question is still open.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -32,6 +33,7 @@ HOME = Path.home()
 NOTIFY_RECORDS = Path(os.environ.get('CUNTROL_NOTIFY_RECORDS', HOME / '.local/state/cuntrol-notify/records'))
 COCKPIT_DB = Path(os.environ.get('CUNTROL_STATE', HOME / '.local/state/cuntrol')) / 'cuntrol.sqlite3'
 PROJECTS = HOME / '.claude/projects'
+SESSION_INDEX = os.environ.get('CUNTROL_CLAUDE_INDEX_GLOB', str(HOME / '.config/Claude/claude-code-sessions/*/*/{chat}.json'))
 ANSWER_READ = re.compile(r'notify\b.*?--answer[ =]+("[^"]+"|\'[^\']+\'|\S+)')
 
 
@@ -138,17 +140,33 @@ def moved_on(path, offset, since):
     return False, offset + complete
 
 
-def message_for_question(q, text):
-    return ('Antwort von Veit, gegeben auf der Cuntrol-Karte zu deiner Frage in diesem Chat '
-            '(in der Cuntrol-App oder im Posteingang getippt, zugestellt vom Cuntrol-Stop-Hook):\n'
-            f'Frage: {q}\nAntwort: {text}')
+def owns_chat(chat, session_id, index=SESSION_INDEX):
+    """True when the Desktop session index names this hook's session as the chat's own.
+
+    A `claude` started from a chat's shell inherits CLAUDE_CODE_HOST_SESSION_ID; it must
+    never wait for, or take, that chat's answers."""
+    if not isinstance(session_id, str) or not session_id:
+        return False
+    for path in glob.glob(index.format(chat=chat)):
+        try:
+            meta = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            continue
+        if meta.get('sessionId') == chat and session_id in (meta.get('cliSessionId'), meta.get('lastAssistantCliSessionId')):
+            return True
+    return False
 
 
-def message_for_notify(card, text):
-    return ('Antwort von Veit auf deine Cuntrol-Karte '
-            f'„{card["question"]}“ (cuntrol notify, {card["id"]}), zugestellt vom Cuntrol-Stop-Hook:\n'
-            f'{text}\n'
-            f'Wenn die Sache erledigt ist: cuntrol notify --done {card["id"]}')
+def message_for_question(q, tool_id):
+    return (f'{ca.WAKE_MARK}: Veit hat auf der Cuntrol-Karte zu deiner Frage „{q}“ geantwortet. '
+            'Diese Nachricht ist nur der Hinweis darauf, nicht die Antwort selbst. '
+            f'Die Antwort holst du mit: cuntrol notify --answer {tool_id}')
+
+
+def message_for_notify(card):
+    return (f'{ca.WAKE_MARK}: Veit hat auf deine Cuntrol-Karte „{card["question"]}“ ({card["id"]}) geantwortet. '
+            'Diese Nachricht ist nur der Hinweis darauf, nicht die Antwort selbst. '
+            f'Die Antwort holst du mit: cuntrol notify --answer {card["id"]}')
 
 
 class Log:
@@ -201,7 +219,7 @@ def wait(hook, chat, base, max_hours=96.0, interval=2.0, records=NOTIFY_RECORDS,
                     ca.mark_delivered(base, q['tool_id'], entry)
                     log(chat, f'zugestellt: Frage {q["tool_id"]}')
                     reason = None
-                    print(message_for_question(q['question'], entry['text']), file=out)
+                    print(message_for_question(q['question'], q['tool_id']), file=out)
                     return WAKE
             try:
                 stamp = max(os.stat(p).st_mtime_ns for p in (db, Path(str(db) + '-wal')) if os.path.exists(p))
@@ -216,7 +234,7 @@ def wait(hook, chat, base, max_hours=96.0, interval=2.0, records=NOTIFY_RECORDS,
                         ca.mark_delivered(base, name, {'chat': chat, 'card': card['id'], 'text': reply['text']})
                         log(chat, f'zugestellt: Karte {card["id"]}')
                         reason = None
-                        print(message_for_notify(card, reply['text']), file=out)
+                        print(message_for_notify(card), file=out)
                         return WAKE
             moved, offset = moved_on(transcript, offset, start)
             if moved:
@@ -250,6 +268,8 @@ def main(argv=None):
     except ValueError:
         return 0
     if not isinstance(hook, dict) or hook.get('hook_event_name') not in (None, 'Stop'):
+        return 0
+    if not owns_chat(chat, hook.get('session_id')):
         return 0
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(0))
