@@ -193,7 +193,10 @@ def inspect(broker, issue_id, request_id, action):
         if raw.startswith('```json') and raw.endswith('```'):
             raw = raw[7:-3].strip()
         try:
-            reply = json.loads(raw)
+            # Owners often write the reply text with real line breaks inside the
+            # JSON string. Strict parsing rejected every such final answer, so
+            # nothing reached Telegram (13-27 Nov 2026). All other checks stay.
+            reply = json.loads(raw, strict=False)
         except (ValueError, TypeError):
             continue
         if (not isinstance(reply, dict) or reply.get('request_id') != request_id

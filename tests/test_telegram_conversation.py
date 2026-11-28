@@ -69,6 +69,18 @@ class ConversationTests(unittest.TestCase):
         self.transport.comments[0]['body'] = self.transport.comments[0]['body'].replace('Tests passed.', 'password=secret')
         self.assertEqual([], conv.inspect(self.broker, ISSUE, self.first, self.action)[1])
 
+    def test_reply_with_raw_line_breaks_in_text_is_forwarded(self):
+        conv.submit(self.broker, self.first, self.action)
+        body = ('{"request_id": "' + self.first + '", "kind": "conversation", "state": "completed", '
+                '"text": "Ursache gefunden.\n\nBitte noch einmal testen.", "files": []}')
+        self.assertIn('\n', body)  # a real newline inside the JSON string
+        self.transport.comments = [dict(id='1', createdAt='2026', authorAgentId=OWNER, body=body)]
+        state, replies = conv.inspect(self.broker, ISSUE, self.first, self.action)
+        self.assertEqual('verified', state)
+        self.assertEqual('Ursache gefunden.\n\nBitte noch einmal testen.', replies[0]['text'])
+        self.transport.comments[0]['body'] = body.replace('Bitte', 'password=secret')
+        self.assertEqual([], conv.inspect(self.broker, ISSUE, self.first, self.action)[1])
+
     def test_media_limits_content_signature_and_output_confinement(self):
         with self.assertRaises(ValueError):
             conv.media_descriptor({'document': {'file_id':'a','file_size':1,'mime_type':'application/x-executable'}})
