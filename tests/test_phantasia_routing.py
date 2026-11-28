@@ -1,0 +1,332 @@
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from cuntrol import inbox_feeder as feeder
+from cuntrol import phantasia_routing as routing
+
+FIXTURES = Path(__file__).parent / 'fixtures'
+QUESTIONS = json.loads((FIXTURES / 'phantasia_owner_questions_20261128.json').read_text())['questions']
+TODOS = json.loads((FIXTURES / 'phantasia_todos_20261128.json').read_text())['todos']
+B_RULES = {'supplier_question', 'support_info', 'unsubscribe', 'order_change_same_price'}
+
+
+def verdict(q):
+    return routing.classify_question({'question': q['question'], 'options': q['options'], 'recommended': q['recommended']})
+
+
+class ClassificationOnTheRealSample(unittest.TestCase):
+    """89 Phantasia owner questions of 21.-28.11.2026, anonymized; `gold` was set by hand."""
+
+    def test_no_question_that_needs_veit_is_routed(self):
+        wrong = [(q['id'], verdict(q)['rule'], verdict(q)['rec']) for q in QUESTIONS if q['gold'] == 'A' and verdict(q)['cls'] == 'B']
+        self.assertEqual(wrong, [])
+
+    def test_most_level_b_questions_are_found(self):
+        gold = [q for q in QUESTIONS if q['gold'] == 'B']
+        found = [q['id'] for q in gold if verdict(q)['cls'] == 'B']
+        self.assertEqual((len(QUESTIONS), len(gold)), (89, 18))
+        self.assertGreaterEqual(len(found), 16, [q['id'] for q in gold if q['id'] not in found])
+        self.assertTrue(all(verdict(q)['rule'] in B_RULES for q in gold if q['id'] in found))
+
+    def test_launch_days_and_after(self):
+        """For the expected effect: questions from 24.11. on (after the launch backlog of 21.-23.11.)."""
+        later = [q for q in QUESTIONS if q['day'] >= '2026-11-24']
+        self.assertEqual(len(later), 20)
+        self.assertEqual(sum(verdict(q)['cls'] == 'B' for q in later), 2)
+
+    def test_every_refund_stays_with_veit_while_the_regelwerk_has_no_refund_rule(self):
+        self.assertEqual(routing.REFUND_RULES, ())
+        q = {'question': 'Powerbank fehlte im Paket.', 'options': ['Erstattung 19,90 € für die Powerbank', 'Nichts tun']}
+        self.assertEqual((verdict({**q, 'recommended': 0})['cls'], verdict({**q, 'recommended': 0})['rule']), ('A', 'refund_without_rule'))
+        big = {'question': 'Rock kam nie an.', 'options': ['Erstattung 199 € ausführen', 'Nachforschung'], 'recommended': 0}
+        self.assertEqual(verdict(big)['rule'], 'refund')
+
+    def test_an_explicit_refund_rule_would_allow_only_up_to_50_eur(self):
+        rule = {'name': 'test', 'pattern': re.compile('powerbank fehlte', re.I), 'max_eur': 50}
+        with mock.patch.object(routing, 'REFUND_RULES', (rule,)):
+            small = {'question': 'Powerbank fehlte im Paket.', 'options': ['Erstattung 19,90 € ausführen', 'Nichts'], 'recommended': 0}
+            large = {'question': 'Powerbank fehlte im Paket.', 'options': ['Erstattung 59,90 € ausführen', 'Nichts'], 'recommended': 0}
+            self.assertEqual(verdict(small)['cls'], 'B')
+            self.assertEqual(verdict(large)['cls'], 'A')
+
+    def test_money_goods_promises_and_owner_topics_stay_a(self):
+        cases = [
+            ('SMS nach Express-Preis fragen und den Aufpreis per Zahlungslink schicken', 'money_goods_commitment'),
+            ('Bei SMS Sendungsnachweis anfordern und neues Paket nach Ort schicken lassen', 'money_goods_commitment'),
+            ('Reconnect selbst durchführen und danach beim Lager nachhaken', 'owner_only'),
+            ('Bei @handle nachfragen und den Kunden informieren', 'third_party'),
+            ('Freundlich absagen', 'money_goods_commitment'),
+        ]
+        for option, rule in cases:
+            self.assertEqual((verdict({'question': 'Wie weiter?', 'options': [option, 'Nichts'], 'recommended': 0})['rule']), rule, option)
+        q = {'question': 'DHL-Nachforschung?', 'options': ['Nachforschung bei DHL über SMS starten', 'x'], 'recommended': 0}
+        self.assertEqual(verdict(q)['cls'], 'B')
+        self.assertEqual(routing.classify_question({**q, 'owner_action': 'refund_or_money'})['cls'], 'A')
+        self.assertEqual(verdict({**q, 'question': 'Kunde droht mit Anwalt. DHL-Nachforschung?'})['rule'], 'legal')
+
+    def test_the_recommended_option_is_judged_and_alternatives_are_recorded(self):
+        q = {'question': 'Paket nicht angekommen.', 'options': ['Erstattung 205,90 €', 'Nachforschungsauftrag bei DHL über SMS starten'], 'recommended': 1}
+        v = verdict(q)
+        self.assertEqual((v['cls'], v['rec_index'], v['alt_money_goods']), ('B', 1, True))
+
+
+class FakePaperclip:
+    def __init__(self, fail=False):
+        self.issues, self.comments, self.fail = {}, [], fail
+
+    def create_issue(self, body):
+        if self.fail:
+            raise routing.RoutingError('Paperclip nicht erreichbar (URLError)')
+        key = body['idempotencyKey']
+        for issue in self.issues.values():
+            if issue['key'] == key:
+                return issue
+        n = len(self.issues) + 1
+        issue = {'id': f'00000000-0000-0000-0000-{n:012d}', 'identifier': f'AUR-{900 + n}', 'status': body['status'], 'key': key, 'body': body}
+        self.issues[issue['id']] = issue
+        return issue
+
+    def get_issue(self, issue_id):
+        if self.fail:
+            raise routing.RoutingError('down')
+        return self.issues[issue_id]
+
+    def comment(self, issue_id, body, request_key):
+        if self.fail:
+            raise routing.RoutingError('down')
+        self.comments.append((issue_id, body))
+        return {'id': f'c{len(self.comments)}'}
+
+
+def conv(cid, todos, name='Ann Beispiel', email='ann@example.org'):
+    return {'id': cid, 'meta': {'sender': {'name': name, 'email': email}}, 'labels': ['veit-todo'],
+            'custom_attributes': {'phantasia_todo': json.dumps(todos)}}
+
+
+class RoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.config_path = root / 'routing.json'
+        self.cfg = {'routing_config': str(self.config_path), 'routing_state_dir': str(root / 'state')}
+        self.now = 1_800_000_000
+        self.write(todos='live', todos_since=self.now - 100, b_questions='shadow')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, **values):
+        self.config_path.write_text(json.dumps(values))
+
+    def tick(self, pc, questions=None, todo_convs=None, now=None):
+        return routing.tick(self.cfg, questions, todo_convs, now or self.now, client=pc)
+
+    def test_one_issue_per_case_later_todos_become_comments(self):
+        pc = FakePaperclip()
+        c = conv(7, [{'id': 'q1', 'kind': 'goods_or_shipping', 'text': 'Veit-Entscheidung umsetzen: Kabel für ann@example.org schicken',
+                      'answer': '1) Kabel schicken', 'at': self.now - 10},
+                     {'id': 'm1', 'kind': 'goods_or_shipping', 'text': 'Kabel an Ann, Musterstraße 4, 10115 Berlin, +49 170 1234567', 'at': self.now - 5}])
+        routed = self.tick(pc, todo_convs=[c])
+        self.assertEqual(len(pc.issues), 1)
+        issue = next(iter(pc.issues.values()))
+        self.assertEqual((issue['body']['assigneeAgentId'], issue['body']['projectId'], issue['body']['status']),
+                         (routing.DEFAULTS['agent_id'], routing.DEFAULTS['project_id'], 'todo'))
+        text = issue['body']['title'] + issue['body']['description']
+        for secret in ('ann@example.org', 'Musterstraße', '10115', '1234567', 'Ann'):
+            self.assertNotIn(secret, text)
+        self.assertIn('veit-todo', text)
+        self.assertEqual(set(routed.todos), {(7, 'q1:' + str(self.now - 10)), (7, 'm1:' + str(self.now - 5))})
+        self.assertEqual(routed.todos[(7, 'm1:' + str(self.now - 5))][0], 'AUR-901')
+        # same run again: nothing new
+        self.tick(pc, todo_convs=[c])
+        self.assertEqual((len(pc.issues), len(pc.comments)), (1, 0))
+        # a later to-do in the same case: comment on the open issue
+        c2 = conv(7, json.loads(c['custom_attributes']['phantasia_todo']) + [{'id': 'm2', 'text': 'Tracking nachreichen', 'at': self.now + 30}])
+        self.tick(pc, todo_convs=[c2], now=self.now + 60)
+        self.assertEqual((len(pc.issues), len(pc.comments)), (1, 1))
+        # closed issue: the next to-do gets a new issue
+        issue['status'] = 'done'
+        c3 = conv(7, json.loads(c2['custom_attributes']['phantasia_todo']) + [{'id': 'm3', 'text': 'Noch etwas', 'at': self.now + 90}])
+        self.tick(pc, todo_convs=[c3], now=self.now + 120)
+        self.assertEqual(len(pc.issues), 2)
+
+    def test_only_todos_since_the_switch_are_routed(self):
+        pc = FakePaperclip()
+        old = conv(8, [{'id': 'old', 'text': 'Alt', 'at': self.now - 10_000}])
+        routed = self.tick(pc, todo_convs=[old])
+        self.assertEqual((pc.issues, routed.todos), ({}, {}))
+        self.write(todos='live', todos_since=None)  # the backfill
+        routed = self.tick(pc, todo_convs=[old])
+        self.assertEqual(len(routed.todos), 1)
+
+    def test_paperclip_down_keeps_everything_with_veit(self):
+        routed = self.tick(FakePaperclip(fail=True), todo_convs=[conv(9, [{'id': 'a', 'text': 'Tun', 'at': self.now}])])
+        self.assertEqual(routed.todos, {})
+        self.assertTrue(routed.summary['errors'])
+
+    def test_pacing_limits_new_issues(self):
+        self.write(todos='live', todos_since=None, max_new_issues_per_run=2, max_waiting_issues=3)
+        pc = FakePaperclip()
+        convs = [conv(10 + i, [{'id': 'x', 'text': 'Tun', 'at': self.now - i}]) for i in range(5)]
+        self.assertEqual(len(self.tick(pc, todo_convs=convs).todos), 2)
+        self.assertEqual(len(self.tick(pc, todo_convs=convs).todos), 3)   # 3 waiting now
+        self.assertEqual(len(self.tick(pc, todo_convs=convs).todos), 3)
+        for issue in pc.issues.values():
+            issue['status'] = 'in_progress'
+        self.assertEqual(len(self.tick(pc, todo_convs=convs, now=self.now + routing.STATUS_TTL).todos), 5)
+
+    def test_the_real_todo_sample_gives_one_issue_per_case(self):
+        self.write(todos='live', todos_since=None, max_new_issues_per_run=100, max_waiting_issues=100)
+        by_case = {}
+        for i, t in enumerate(TODOS):
+            by_case.setdefault(t['case'], []).append({'id': t['id'], 'kind': t['kind'], 'text': t['text'], 'answer': t['answer'], 'at': self.now - 1000 + i})
+        convs = [conv(1000 + n, items) for n, items in enumerate(by_case.values())]
+        pc = FakePaperclip()
+        routed = self.tick(pc, todo_convs=convs)
+        self.assertEqual((len(TODOS), len(by_case), len(pc.issues), len(routed.todos)), (74, 51, 51, 74))
+
+    def test_switch_off_is_the_rollback(self):
+        pc = FakePaperclip()
+        self.tick(pc, todo_convs=[conv(11, [{'id': 'a', 'text': 'Tun', 'at': self.now}])])
+        self.assertEqual(len(routing.confirmed(self.cfg).todos), 1)
+        self.write(todos='off', b_questions='off')
+        self.assertEqual(routing.confirmed(self.cfg).todos, {})
+        self.assertEqual(self.tick(pc, todo_convs=[]).todos, {})
+
+    def test_shadow_logs_b_questions_and_routes_nothing(self):
+        pc = FakePaperclip()
+        q = {'id': 'k1', 'token': 'tok', 'question': 'Paket nicht angekommen', 'asked_at': self.now - 50,
+             'options': ['Nachforschungsauftrag bei DHL über SMS starten und Kunden informieren', 'Erstattung 205,90 €'], 'recommended': 0}
+        a = {'id': 'k2', 'token': 't2', 'question': 'Rock fehlt', 'options': ['Erstattung 199 €', 'Nichts'], 'recommended': 0}
+        routed = self.tick(pc, questions=[(conv(12, []), q), (conv(13, []), a)])
+        self.assertEqual((routed.questions, pc.issues, routed.summary['logged'], routed.summary['b_open']), ({}, {}, 2, 1))
+        log = [json.loads(line) for line in (Path(self.cfg['routing_state_dir']) / 'routing-shadow.jsonl').read_text().splitlines()]
+        self.assertEqual([(e['cid'], e['cls']) for e in log], [(12, 'B'), (13, 'A')])
+        self.assertNotIn('tok', json.dumps(log))
+        self.tick(pc, questions=[(conv(12, []), q)])
+        self.assertEqual(len((Path(self.cfg['routing_state_dir']) / 'routing-shadow.jsonl').read_text().splitlines()), 2)
+
+    def test_live_b_question_goes_to_the_case_issue(self):
+        self.write(todos='live', todos_since=self.now - 100, b_questions='live')
+        pc = FakePaperclip()
+        q = {'id': 'k1', 'token': 'tok', 'question': 'Paket nicht angekommen',
+             'options': ['Nachforschungsauftrag bei DHL über SMS starten und Kunden informieren', 'Erstattung 205,90 €'], 'recommended': 0}
+        routed = self.tick(pc, questions=[(conv(14, []), q)])
+        self.assertEqual(list(routed.questions), [(14, 'k1:tok')])
+        body = next(iter(pc.issues.values()))['body']['description']
+        self.assertIn('t=tok&text=Stufe%20B%20%28NEBULITE_Owner%29%3A%20', body)
+
+    def test_compare_reads_the_owner_answer(self):
+        entries = [{'cid': 1, 'logged_at': 100, 'asked_at': 90, 'rec_index': 0, 'cls': 'B', 'rule': 'r', 'rec': 'x'},
+                   {'cid': 2, 'logged_at': 100, 'asked_at': 90, 'rec_index': 0, 'cls': 'B', 'rule': 'r', 'rec': 'x'},
+                   {'cid': 3, 'logged_at': 100, 'asked_at': 90, 'rec_index': 1, 'cls': 'A', 'rule': 'r', 'rec': 'x'}]
+        notes = {1: [{'private': True, 'content': 'Veit-Entscheidung: 1) Nachforschung', 'created_at': 120}],
+                 2: [{'private': True, 'content': 'Veit-Entscheidung: Freitext: anders', 'created_at': 120}],
+                 3: [{'private': False, 'content': 'Veit-Entscheidung: 2) x', 'created_at': 120}]}
+        rows = routing.compare(entries, lambda cid: notes[cid])
+        self.assertEqual([r['answer'] for r in rows], ['Empfehlung', 'Freitext', 'offen'])
+        self.assertIn('Veit wählte 1× die Empfehlung', routing._report(rows))
+
+    def test_a_name_opening_the_text_is_scrubbed_too(self):
+        c = {'id': 5, 'meta': {'sender': {'name': 'cr4szz', 'email': 'cr4szz@example.org'}}}
+        items = [{'key': 'a:1', 'text': 'Christian (cr4szz@example.org, #6939) meldet einen Fehler. Christian bitten, Details zu schicken.', 'answer': '', 'at': None, 'kind': ''}]
+        text = routing.issue_title(5, c, items) + routing.issue_body(5, c, items)
+        self.assertNotIn('Christian', text)
+        self.assertNotIn('cr4szz', text)
+        self.assertIn('#6939', text)
+        shop = [{'key': 'b:1', 'text': 'Shopify-Bestellung #6932 (Kunde): Variante ändern', 'answer': '', 'at': None, 'kind': ''}]
+        self.assertIn('Shopify-Bestellung', routing.issue_title(5, c, shop))
+
+    def test_todo_key_matches_health_js(self):
+        self.assertEqual(routing.todo_key({'id': 'C1-m2-v', 'at': 1764300000}), 'C1-m2-v:1764300000')
+        self.assertEqual(routing.todo_key({'id': 'old'}), 'old:undefined')
+        self.assertEqual(routing.todo_key({'id': None, 'at': 5.0}), 'null:5')
+
+
+class FeederIntegration(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.now = 1_800_000_000
+        (root / 'routing.json').write_text(json.dumps({'todos': 'live', 'todos_since': self.now - 100, 'b_questions': 'shadow'}))
+        self.config = {'records': str(root / 'records'), 'state': str(root / 'feeder'), 'claude': {'enabled': False},
+                       'phantasia': {'enabled': True, 'bridge_state': str(root / 'bridge.json'), 'sms_wait': False, 'alerts': False,
+                                     'routing_config': str(root / 'routing.json'), 'routing_state_dir': str(root / 'state')}}
+        self.todos = []
+        self.questions = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def bridge(self):
+        test = self
+
+        class Bridge:
+            CW = 'https://chatwoot.example'
+
+            def admin_token(self):
+                return 'x'
+
+            def open_questions(self, token):
+                return test.questions
+
+            def http(self, method, url, headers=None, body=None):
+                return {'payload': test.todos if body['payload'][0]['values'][0] == 'veit-todo' else []}
+        return Bridge()
+
+    def records(self):
+        return {json.loads(p.read_text())['id']: json.loads(p.read_text()) for p in Path(self.config['records']).glob('*.json')}
+
+    def test_a_routed_todo_never_becomes_an_owner_card(self):
+        self.todos.append(conv(20, [{'id': 'new', 'text': 'Tun', 'at': self.now - 1}, {'id': 'old', 'text': 'Alt', 'at': self.now - 10_000}]))
+        pc = FakePaperclip()
+        with mock.patch.object(routing, 'CLIENT', lambda api, company: pc):
+            status = feeder.run(self.config, self.bridge(), self.now)
+        self.assertEqual((status['errors'], status['todo_open'], len(pc.issues)), ([], 1, 1))
+        self.assertEqual(set(self.records()), {'todo:20:old'})   # only the old one, not routed (switch time)
+
+    def test_paperclip_down_keeps_the_card(self):
+        self.todos.append(conv(21, [{'id': 'new', 'text': 'Tun', 'at': self.now - 1}]))
+        with mock.patch.object(routing, 'CLIENT', lambda api, company: FakePaperclip(fail=True)):
+            status = feeder.run(self.config, self.bridge(), self.now)
+        self.assertEqual((status['errors'], status['todo_open']), ([], 1))
+        self.assertTrue(status['routing']['errors'])
+        self.assertTrue(self.records()['todo:21:new']['needs_owner'])
+
+    def test_an_open_card_routed_later_shows_one_day_as_handed_over(self):
+        self.todos.append(conv(22, [{'id': 'a', 'text': 'Tun', 'at': self.now - 10_000}]))
+        pc = FakePaperclip()
+        with mock.patch.object(routing, 'CLIENT', lambda api, company: pc):
+            feeder.run(self.config, self.bridge(), self.now)
+            self.assertTrue(self.records()['todo:22:a']['needs_owner'])
+            Path(self.config['phantasia']['routing_config']).write_text(json.dumps({'todos': 'live', 'todos_since': None}))
+            feeder.run(self.config, self.bridge(), self.now + 60)
+            card = self.records()['todo:22:a']
+            self.assertEqual((card['status'], card['needs_owner'], card['next']), ('Done', False, 'An NEBULITE_Owner übergeben (AUR-901).'))
+            feeder.run(self.config, self.bridge(), self.now + 60 + feeder.KEEP_ANSWERED + 1)
+        self.assertNotIn('todo:22:a', self.records())
+
+    def test_shadow_mode_keeps_b_questions_with_veit(self):
+        q = {'id': 'k1', 'token': 'tok', 'question': 'Paket nicht angekommen', 'options': ['Nachforschungsauftrag bei DHL über SMS starten', 'x'], 'recommended': 0}
+        self.questions.append(({'id': 23}, q))
+        with mock.patch.object(routing, 'CLIENT', lambda api, company: FakePaperclip()):
+            status = feeder.run(self.config, self.bridge(), self.now)
+            self.assertEqual((status['phantasia_open'], status['routing']['b_open']), (1, 1))
+            Path(self.config['phantasia']['routing_config']).write_text(json.dumps({'todos': 'live', 'b_questions': 'live'}))
+            status = feeder.run(self.config, self.bridge(), self.now + 60)
+        self.assertEqual(status['phantasia_open'], 0)
+        self.assertEqual(self.records()['phantasia:23:k1']['status'], 'Done')
+
+    def test_without_routing_config_nothing_changes(self):
+        del self.config['phantasia']['routing_config']
+        self.todos.append(conv(24, [{'id': 'new', 'text': 'Tun', 'at': self.now - 1}]))
+        status = feeder.run(self.config, self.bridge(), self.now)
+        self.assertEqual((status['todo_open'], 'routing' in status), (1, False))
+
+
+if __name__ == '__main__':
+    unittest.main()

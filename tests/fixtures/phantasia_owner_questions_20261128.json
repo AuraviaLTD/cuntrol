@@ -1,0 +1,1183 @@
+{
+ "about": "Phantasia-Owner-Fragen 21.-28.11.2026 aus Chatwoot, anonymisiert (keine Namen, Mails, Adressen, Telefon-, Sendungs- oder Bestellnummern). gold = Einstufung von Hand: B nur ohne Geld, Ware und Zusage. owner_answer = was Veit tatsaechlich waehlte.",
+ "questions": [
+  {
+   "id": "F01",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, bezahlt am 16.11., unfulfilled, von der Lagerverzögerung betroffen) möchte die NEBUlux Fur Jacket in L statt M. L ist laut Shop verfügbar, gleicher Preis. Wie gehen wir vor?",
+   "options": [
+    "Bestellung #NNNN auf Größe L ändern",
+    "Kunden bitten, zu stornieren und neu in L zu bestellen",
+    "Größenänderung ablehnen und M wie bestellt versenden"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F02",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, 07.01.2026, Rock M + Powerbank 5000, 211,60 € via Klarna, ON_HOLD) bestätigt die Lieferadresse Ort 82, (Ort im Fall) und wünscht den Rock in L statt M; Rock L ist laut Katalog verfügbar, und du hast am 18.10. zugesagt, vor dem Versand die Versandbedingungen nach Norwegen zu prüfen. Wie soll ich vorgehen?",
+   "options": [
+    "Größe auf L ändern und Versand nach Ort veranlassen",
+    "Bei Größe M bleiben und Versand nach Ort veranlassen",
+    "Größenwechsel ablehnen und Stornierung mit Erstattung anbieten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F03",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, 129 €) hat die Bauchtasche am 24.09. erhalten, aber vorher per PayPal eine Rückbuchung gemacht und bietet jetzt von sich aus an, die Tasche erneut zu bezahlen (Gutschein SUPPORT20 und angebotene kostenlose Rücksendung sind bereits zugesagt, Rücksendung wird nicht gewünscht). Wie soll er zahlen?",
+   "options": [
+    "Kunden bitten, den PayPal-Fall zu schließen bzw. die Rückbuchung zurückzunehmen, falls noch möglich",
+    "PayPal-Zahlungsanforderung über 129 € an (E-Mail im Fall) schicken",
+    "Bankverbindung für Überweisung von 129 € mitteilen",
+    "Auf erneute Zahlung verzichten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F04",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, Top nie angekommen): Du hast am 22.10. eine Rückzahlung von 179,10 € per Banküberweisung zugesagt. Er hat am 22.10. IBAN/BIC geschickt und am 18.11. mit einer leeren Nachricht nachgehakt; eine Ausführung ist im Verlauf nicht bestätigt. Wie soll es weitergehen?",
+   "options": [
+    "Überweisung 179,10 € jetzt ausführen und Kunden informieren",
+    "Überweisung ist bereits erfolgt – Kunden mit Datum bestätigen",
+    "Erstattung anders abwickeln (z. B. PayPal) und Kunden informieren"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F05",
+   "day": "2026-11-21",
+   "question": "Name (Name.Name, #NNNN) hat den 3XL-Rock mit deinem DHL-Label an SMS zurückgeschickt und wartet auf den zugesagten XL-Rock. Die Reservierung lief bis 6.11., und im Shop ist Rock XL aktuell ausverkauft, ein Rückeingang ist in Shopify nicht vermerkt. Wie soll es weitergehen?",
+   "options": [
+    "Eingang bei SMS prüfen und zurückgelegten XL-Rock versenden",
+    "XL nicht mehr da: Name Größe L als Alternative anbieten",
+    "XL nicht mehr da: Name Erstattung des Rocks anbieten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F06",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, (E-Mail im Fall)) bittet um Abmeldung von Bewertungsanfragen und Werbe-Mails; Bestätigung ist raus. Wie umsetzen?",
+   "options": [
+    "Von Bewertungsanfragen und Marketing-Mails abmelden",
+    "Nur von Bewertungsanfragen abmelden"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F07",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, Kimono fehlte seit 2025): Du hast am 09.10. zwei schwarze Kimonos (L + 3XL) kostenlos inkl. freiem Rückversand zugesagt (Reservierung bis 16.10.). Die Sendung ist wegen der internen Mengenprüfung (nur ein Kimono effektiv bezahlt) auf Hold, und er fragt am 15.11. erneut, ob wir abschließen können. Zusätzlich bat er um eine Powerbank (unklar, ob gratis oder über den 20-€-Gutschein). L und 3XL Schwarz sind laut Shop aktuell verfügbar. Wie soll der Fall abgeschlossen werden?",
+   "options": [
+    "Beide zugesagten Kimonos (L + 3XL Schwarz) jetzt wie versprochen versenden, mit freiem Rückversand",
+    "Name eine der beiden Größen wählen lassen und einen Kimono versenden",
+    "Kimono-Anteil von #NNNN erstatten statt Versand (sein Erstattungswunsch vom 25.09.)",
+    "Name persönlich anrufen und die Lösung direkt mit ihm klären"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F08",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, ausgefallene Ersatztasche Classic Medium mit Fanny Pack 4) wartet seit 17.10. auf das zugesagte kostenlose DHL-Retourenetikett und den kompletten Austausch; seine Bitte um Vorabversand (23.10.) ist offen, und Classic/Medium ist aktuell ausverkauft. Wie lösen wir die offene Zusage ein?",
+   "options": [
+    "Alternative anbieten (Wavy Medium oder Classic Slim, Kunde wählt) und sofort vorab versenden, defekte Tasche nicht zurückholen",
+    "Neues DHL-Retourenetikett buchen und senden, Ersatz Classic Medium nach Rücklauf und Wiederverfügbarkeit",
+    "Classic Medium vorab versenden, sobald wieder verfügbar, Etikett für die Rücksendung parallel nachreichen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F09",
+   "day": "2026-11-21",
+   "question": "Name (Kickstarter-Smart-Drawstring-Backpack, #NNNN, CH) fragt nach dem Newsletter, ob die HELIO-App mit seinem alten Smart-Controller läuft bzw. ob es inzwischen das ihm im Juli 2024 angebotene WLED-Upgrade-Set gibt; laut letzter Nachricht (10.11.) ist kein geprüftes, lieferbares Set geklärt, Fotos liegen vor, 15-€-Gutschein bereits gegeben. Wie soll es mit der offenen Upgrade-Zusage weitergehen?",
+   "options": [
+    "Mitteilen, dass aktuell kein Set lieferbar ist, und ihn bei Verfügbarkeit aktiv benachrichtigen",
+    "Passenden Basic Controller 5 mit Adapter prüfen und als Upgrade kostenlos anbieten",
+    "Passenden Upgrade-Controller prüfen und zum Kauf anbieten",
+    "Alternative Kulanz anbieten (z. B. Rabatt auf eine neue Tasche)"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F10",
+   "day": "2026-11-21",
+   "question": "Name (Cxxxx, Bestellung #NNNN über Name): Du hast am 09.10. kostenlosen Ersatz zugesagt (Fanny Pack 4 Wavy M, gewählt), sobald der Eingang bei SMS bestätigt ist. Laut DHL wurde ihre Retoure am 10.10. mit unserem Label bei SMS zugestellt, und sie wartet seit dem 13.11. auf eine Antwort. Wavy M ist laut Shop verfügbar. Wie soll es weitergehen?",
+   "options": [
+    "Eingang bei SMS bestätigen und Ersatz Fanny Pack 4 Wavy M kostenlos versenden",
+    "Erst die SMS-Antwort zur Reparatur abwarten und Name einen Zwischenstand geben",
+    "Name Slim (S) Wavy als Alternative zur zugesagten Medium anbieten (sie wählt)"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F11",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN) hat die Classic Slim mit unserem Gratis-Label (DHL (Nummer im Fall)) an SMS zurückgeschickt; zugesagt ist der Tausch gegen Classic Medium nach Retoureneingang, er wartet seit über einem Monat ohne Nachricht – in Shopify ist keine Retoure erfasst und Classic Medium ist im Shop aktuell ausverkauft. Wie soll es weitergehen?",
+   "options": [
+    "SMS-Eingang prüfen und Classic Medium aus reserviertem Bestand sofort versenden",
+    "SMS-Eingang prüfen und Kunden Wavy Medium als sofort lieferbare Alternative anbieten (Kunde wählt, Classic-M-Zusage bleibt)",
+    "SMS-Eingang prüfen und Classic Medium nachliefern, sobald wieder auf Lager (Kunden über Wartezeit informieren)",
+    "Eingang nicht auffindbar: DHL-Nachforschung zur Retourensendung starten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F12",
+   "day": "2026-11-21",
+   "question": "Name (Name, Gutschein-/Affiliate-Website, bereits bei GoAffPro angemeldet) fragt nach einem exklusiven Rabattcode WELCOME10–WELCOME50 für ihre Besucher; ich habe nach Website-Link, Reichweite und Kanälen gefragt. Wie soll ich antworten?",
+   "options": [
+    "Nur reguläres GoAffPro-Partnerprogramm ohne eigenen Rabattcode anbieten",
+    "Eigenen Rabattcode WELCOME10 (10 %) für Name anlegen",
+    "Anfrage höflich ablehnen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F13",
+   "day": "2026-11-21",
+   "question": "Interner Testkontakt (Konversation 3022, keine Shopify-Bestellung gefunden) meldet, die Powerbank sei nach einer Woche kaputt, und möchte das Geld zurück; Bestellnummer, Modell und Fehlerbild habe ich angefragt. Wie soll ich weiter vorgehen?",
+   "options": [
+    "Erst Bestellnummer und Fehlerdiagnose abwarten, dann entscheiden",
+    "Ersatz-Powerbank kostenlos schicken",
+    "Kaufpreis der Powerbank erstatten",
+    "Als internen Test schließen, keine Aktion"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F14",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, XL-Rock 199 €, Retoure am 4.8. bei SMS verbucht): Du hast am 8.10. die Erstattung von 199 € auf PayPal zugesagt, Shopify zeigt weiterhin keine Erstattung und die Kundin meldet am 20.11., dass nichts angekommen ist. Wie soll es weitergehen?",
+   "options": [
+    "Erstattung 199 € jetzt auf die ursprüngliche PayPal-Zahlung ausführen und Beleg an Kundin schicken",
+    "Erstattung wurde bereits außerhalb von Shopify ausgeführt – Beleg an Kundin weiterleiten",
+    "Erstattung prüfen und der Kundin ein konkretes Datum nennen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F15",
+   "day": "2026-11-21",
+   "question": "Name ((E-Mail im Fall), Bestellung #NNNN) meldet per Screenshot einen Darstellungsfehler bei den Warenkorbempfehlungen (getestet in Chrome und Firefox); im separaten Gespräch 3019 schreibt er außerdem, dass QR-Clip und Rucksackkordelclip aus dem Warenkorb verschwunden sind. Wie soll ich weiter verfahren?",
+   "options": [
+    "Bug prüfen und Name nach dem Fix Rückmeldung geben",
+    "Bug ist bekannt/behoben, Name kurz danken und Gespräch schließen",
+    "Bug prüfen, aber keine weitere Rückmeldung an Name"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F16",
+   "day": "2026-11-21",
+   "question": "Name ((E-Mail im Fall)) möchte zu seiner bezahlten, noch unversendeten Bestellung #NNNN (Fanny Pack 4 Classic/Medium) den Universal QR Clip und den Backpack Drawstring Clip (3D-Druck, im Shop als Gratis-Beigabe gelistet) nachträglich hinzufügen, die durch einen Cookie-/Warenkorbfehler herausgefallen sind; er bietet an, die Differenz nachzuzahlen. Wie soll ich verfahren?",
+   "options": [
+    "Beide Clips kostenlos zur Bestellung #NNNN hinzufügen",
+    "Beide Clips hinzufügen und Differenz per Zahlungslink berechnen",
+    "Kunde bitten, die Clips separat neu zu bestellen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F17",
+   "day": "2026-11-21",
+   "question": "Name ((E-Mail im Fall), Stammkunde, T-Shirt #NNNN) antwortet auf den App-Newsletter und fragt nach einem APK-Link für NEBULITE | HELIO, da sein Android-Handy keine Google-Dienste hat. Wie sollen wir antworten?",
+   "options": [
+    "APK-Direktlink an Name schicken (Link bitte nennen)",
+    "Mitteilen, dass es aktuell keine APK gibt und sie später kommt",
+    "Mitteilen, dass die App nur über Google Play/App Store verfügbar ist"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F18",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, FP4 Classic Slim, schaltet nach ~10 Min ab, auch mit 2. Powerbank) fragt seit 29.10. unbeantwortet, ob sie ohne Etikett zurücksenden darf; offen sind deine Zusagen vom 8./19.10. (vorfrankiertes Etikett, kostenloser Austausch gegen Classic Medium – laut Katalog derzeit AUSVERKAUFT), deine Entscheidung vom 10.11. lautet Ferndiagnose, keine Sendung – wie geht es weiter?",
+   "options": [
+    "Ferndiagnose über Instagram (Cxxxx) abschließen, Kundin bis dahin nicht senden lassen",
+    "Etikett erstellen und Austausch wie zugesagt durchführen, wegen ausverkaufter Classic M Wavy M oder Classic S anbieten",
+    "Rücksendung ohne Etikett freigeben und Porto gegen Beleg erstatten"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F19",
+   "day": "2026-11-21",
+   "question": "Name (#NNNN, LED-Rock 3XL, 199 €, Anfang Oktober erhalten) hat seit 2.10. kein Anschlusskabel (runde DC-Buchse). Du hast ihr eine kostenlose passende Lösung zugesagt, der 20-€-Gutschein ist bereits gesendet. Kabelausführung und Polung sind weiter ungeklärt, und sie droht seit 11.11. mit Stornierung (10 Tage ohne Antwort). Wie gehen wir vor?",
+   "options": [
+    "Kabelausführung jetzt verbindlich festlegen, Kabel kostenlos per Express senden und Kundin ein konkretes Versanddatum nennen",
+    "Kundin wählen lassen: kostenloses Kabel, sobald geklärt, oder Rückgabe mit voller Erstattung von 199 € auf unsere Kosten",
+    "Rückgabe mit voller Erstattung von 199 € inkl. kostenlosem Rücksendelabel anbieten",
+    "Kundin nur Zwischenstand geben, Kabelklärung läuft weiter"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F20",
+   "day": "2026-11-21",
+   "question": "Eshop Guide (Name, Lexware-Office-App) hat am 11.11. auf unsere drei Fragen geantwortet: Für den leeren App-Bereich in Brave sehen sie keinen Einfluss (Chrome testen). Die gespeicherten Einstellungen bleiben bei einer Wiederverbindung erhalten, solange die App nicht deinstalliert wird; laut ihrer früheren Antwort stehen Rechnungs- und Refunderstellung aktuell auf aktiv. Beim Trennen werden keine Daten im Funkelfetisch-Konto gelöscht, zu einer getrennten AURAVIA-Zuordnung äußern sie sich nicht. Die Verbindung ist seit 10.11. getrennt, die acht Rechnungen #NNNN–#NNNN (Belege NNNNN–NNNNN) sind ungeprüft. Wie soll es weitergehen?",
+   "options": [
+    "Verbindung getrennt lassen und Fall bis zur eigenen Prüfung der acht Belege und der AURAVIA-Einrichtung offen halten",
+    "Nachfrage an Eshop Guide senden: wie die Automatiken vor einer Wiederverbindung deaktiviert werden können (z. B. Test mit Chrome) und wie ein separates AURAVIA-Lexware-Konto angebunden wird",
+    "Anbieterfall als beantwortet schließen, Veit kümmert sich selbst um Lexware und die Belege"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "abgelöst"
+  },
+  {
+   "id": "F21",
+   "day": "2026-11-21",
+   "question": "Name (Name, UK-Partyveranstalterin, 2025 X/X) möchte Teile gegen Content tragen und hat jetzt nach Produktlinks gefragt; ich habe Links geschickt und Details (Teile, Größen, Events, Content, Reichweite) angefragt, ohne Ware oder Konditionen zuzusagen. Wie soll es weitergehen?",
+   "options": [
+    "Kooperation weiterverfolgen, nach Eingang der Details Umfang selbst festlegen",
+    "Nur Rabattcode bzw. Partnerprogramm anbieten, keine Gratisware",
+    "Kooperation freundlich absagen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F22",
+   "day": "2026-11-21",
+   "question": "Eshop Guide (Name, Lexware-Office-App) hat am 11.11. auf unsere drei Fragen geantwortet: Die leere App in Brave liegt nicht bei ihnen (Chrome testen). Die Einstellungen bleiben bis zur Deinstallation erhalten, also stünde die Rechnungs- und Refunderstellung bei einer Wiederverbindung weiter auf aktiv. Das Trennen löscht keine Daten im alten Funkelfetisch-Konto. Zur AURAVIA-Trennung äußern sie sich nicht. Die Verbindung ist seit 10.11. getrennt, und die acht Rechnungen #NNNN–#NNNN (Belege NNNNN–NNNNN) sind noch ungeprüft. Wie soll es weitergehen?",
+   "options": [
+    "Verbindung getrennt lassen, App in Chrome öffnen und Automatiken vor jeder Wiederverbindung selbst deaktivieren",
+    "App deinstallieren und für AURAVIA mit eigenem Lexware-Konto neu einrichten",
+    "Eshop Guide noch einmal schriftlich um Anleitung zur AURAVIA-Trennung bitten",
+    "Anbieterfall schließen, nichts weiter unternehmen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F23",
+   "day": "2026-11-21",
+   "question": "HeartCoding (Christmas Calendar Sale Boost) bestätigt die Kündigung zum 17.01.2026; der angeforderte Original-Beleg ging am 10.11. als EML in deren Ticket NNNNN, seitdem keine Antwort. Shopify kündigt weiterhin 99,99 USD zum 08.12.2026 an. Wie weiter?",
+   "options": [
+    "Bis 01.12. auf HeartCoding warten, dann im Ticket NNNNN nachhaken",
+    "Jetzt zusätzlich Shopify-Support direkt zur Abrechnung kontaktieren",
+    "Nichts weiter tun; bei Abbuchung Rückerstattung bei HeartCoding einfordern"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F24",
+   "day": "2026-11-22",
+   "question": "Name (#NNNN, Top nie angekommen): Du hast am 22.10. schriftlich 179,10 € per Banküberweisung zugesagt, er hat am 22.10. IBAN/BIC geschickt und am 18.10. ausdrücklich geschrieben, dass er für 2 Tops keine Verwendung hat und die Rückzahlung möchte. Dein Vorschlag 'Top rausschicken' würde die Zusage zurücknehmen; heute Abend wurde ihm bereits geschrieben, dass die Erstattung bestehen bleibt und er in 1–2 Werktagen hört. Wie soll ich weiter vorgehen?",
+   "options": [
+    "Überweisung 179,10 € wie zugesagt ausführen und Kunden informieren",
+    "Kunden fragen, ob er statt der Überweisung freiwillig ein Top möchte (Erstattung bleibt Standard)",
+    "Überweisung ist bereits erfolgt – Kunden mit Datum bestätigen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F25",
+   "day": "2026-11-22",
+   "question": "Name (#NNNN) hat eine Fanny Pack 4 Classic Medium. Sie ist bereits die Ersatztasche für seine erste Tasche, die wegen Problemen mit den Fasern getauscht wurde. Die Tasche war seit September nicht mehr per Bluetooth sichtbar. Seit dem 12.10. lässt sie sich mit Powerbank gar nicht mehr einschalten, und auch die Fernbedienung geht nicht mehr. Kabel hat er schon neu gesteckt. Du hast ihm am 17.10. persönlich den kompletten Austausch und ein kostenloses DHL-Retourenetikett zugesagt. Ich habe ihn jetzt um Ferndiagnose gebeten (Test mit zweiter Powerbank, Foto von Controller und Steckern, Video) und ihm gesagt, dass er nichts zurückschicken soll. Wie gehen wir mit deiner offenen Austausch-Zusage um, wenn die Diagnose vorliegt?",
+   "options": [
+    "Nach Diagnose passendes Ersatzteil (z. B. Basic Controller 5) mit Anleitung kostenlos schicken und Kunden um Zustimmung statt Komplettaustausch bitten",
+    "Komplettaustausch wie am 17.10. zugesagt beibehalten, Ferndiagnose nur ergänzend",
+    "Veit schreibt Name persönlich zur Ablösung der Austausch-Zusage durch Reparatur"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F26",
+   "day": "2026-11-22",
+   "question": "Name (Kickstarter-Smart-Drawstring-Backpack, #NNNN, CH, 15-€-Gutschein SUPPORT15-Cxxxx-379C05 bereits erhalten, nicht kombinierbar) wurde mitgeteilt, dass du ihm statt des Upgrade-Sets eine Kulanz (Rabatt auf eine neue Tasche) anbietest; Drawstring Backpack ist ausverkauft, Fanny Pack 4 verfügbar. Welchen konkreten Rabatt soll ich ihm nennen und als Code bereitstellen lassen?",
+   "options": [
+    "30 % Rabattcode auf eine neue Tasche (z. B. Fanny Pack 4) anbieten",
+    "20 % Rabattcode auf eine neue Tasche anbieten",
+    "Festen Rabatt von 40 € auf eine neue Tasche anbieten",
+    "50 % Rabattcode auf eine neue Tasche anbieten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F27",
+   "day": "2026-11-22",
+   "question": "Name (Cxxxx, #NNNN über Name): Du hast ihr am 09.10. schriftlich zugesagt, dass ihre Tasche bei uns bleibt, nicht repariert oder zurückgeschickt wird und sie nach Eingang bei SMS kostenlos eine Fanny Pack 4 Wavy M bekommt. Die Tasche liegt seit 10.10. bei SMS, Wavy M ist verfügbar, und sie hat heute erst eine Zwischennachricht bekommen. Deine Antwort (SMS-Reparatur prüfen, Videotermin) ist für mich unklar: Name hat die Tasche nicht mehr, ein Videotermin mit ihr ist also nicht möglich, und eine Reparatur würde die Zusage nicht ersetzen. Wie soll ich vorgehen?",
+   "options": [
+    "Wavy M an Name wie zugesagt versenden und die SMS-Reparatur ihrer alten Tasche nur intern prüfen (Videotermin mit SMS)",
+    "Name nur einen Zwischenstand geben (Eingang bei SMS bestätigt, Ersatz folgt) und den Versand erst nach der SMS-Prüfung auslösen",
+    "Videotermin mit SMS zur Reparatur vereinbaren, Name vorerst nicht schreiben"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F28",
+   "day": "2026-11-22",
+   "question": "Name ((E-Mail im Fall), Cxxxx; inhaltlich ähnlich dem von dir beantworteten Cxxxx, aber kein verifizierter Kontakt-Merge, keine Shopify-Bestellung zu diesem Kontakt, im Juni wurde #NNNN als nicht angekommen gemeldet) schreibt am 12.10.: sie möchte den 'langersehnten' Schal und die Classic-Bauchtasche M (die sie nach erfolglosen Kontaktversuchen entsorgt hat) sowie das fehlende Verbindungskabel für ihr T-Shirt; Classic M ist aktuell ausverkauft. Wie soll ich weiter vorgehen?",
+   "options": [
+    "Gemäß bestehender Zusage aus Cxxxx abwickeln und ihr hier den Stand mitteilen",
+    "Erst Bestellnummer und Identität prüfen, bis dahin nichts zusagen",
+    "Verbindungskabel fürs T-Shirt kostenlos schicken, Schal und Bauchtasche gesondert klären",
+    "Für die Bauchtasche Wavy M oder Classic S zur Wahl anbieten (Classic M ausverkauft)"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F29",
+   "day": "2026-11-22",
+   "question": "CedCommerce (Etsy-Integration, Ticket NNNNN) hat am 12.10.2026 nur geantwortet, dass du bei „Invalid Token“ den Shop neu verbinden sollst (Anleitung als 2 Screenshots angehängt), und ist auf den veralteten Fanny-Pack-3-Datensatz, die vier FP4-Varianten und die Lagerquelle „SMS Fulfillment - DE“ nicht eingegangen. Wie soll es weitergehen?",
+   "options": [
+    "Reconnect selbst laut Screenshots durchführen und danach bei CedCommerce wegen Produkt-Sync und Lagerort nachhaken",
+    "Sofort bei CedCommerce nachhaken, dass der Reconnect bereits erfolglos war, und Sync- und Lagerort-Fragen erneut stellen",
+    "Etsy-Integration vorerst pausieren und nicht weiter verfolgen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F30",
+   "day": "2026-11-22",
+   "question": "Name ((E-Mail im Fall)) hat sich im Januar 2025 auf die Designer-Ausschreibung beworben (Korsett-/Hochzeitskleid). Du hattest eine Aufwandsentschädigung grundsätzlich zugesagt. Ihre letzte Nachricht vom 03.02.2025 ist unbeantwortet: Sie nennt ca. 550 € und fragt nach den Wochenstunden. Wie soll es weitergehen?",
+   "options": [
+    "Name freundlich mitteilen, dass die Ausschreibung nicht mehr aktuell ist, und sich für die Bewerbung bedanken",
+    "Name fragen, ob sie noch Interesse hat; du meldest dich persönlich zu Umfang und Vergütung",
+    "Du antwortest Name selbst persönlich, Vorgang nur zuordnen",
+    "Vorgang ohne Antwort schließen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F31",
+   "day": "2026-11-22",
+   "question": "Name F. ((E-Mail im Fall)) hat am 12.03.2025 auf die Design-Ausschreibung (Hochzeitskleid) geantwortet und gefragt, ob das Projekt nur Entwurf/Umsetzung des Kleides umfasst oder langfristig ein Teammitglied gesucht wird; bisher keine Antwort von uns. Was soll ich ihr mitteilen?",
+   "options": [
+    "Mitteilen, dass das Projekt abgeschlossen ist und aktuell keine Stelle offen ist",
+    "Mitteilen, dass das Projekt auf das Kleid beschränkt war, und um Portfolio für künftige Anfragen bitten",
+    "Mitteilen, dass langfristige Mitarbeit möglich ist, und um Portfolio und Verfügbarkeit bitten",
+    "Veit antwortet ihr persönlich"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F32",
+   "day": "2026-11-22",
+   "question": "Name (Masterstudentin, Uniprojekt LED-Rucksack mit FFT-Audioreaktion) hat im März 2026 gefragt, ob sie neben dem Master bei NEBULITE arbeiten kann; sie hat jetzt eine verspätete Antwort bekommen mit der Bitte um Details. Wie soll ich antworten?",
+   "options": [
+    "Freundlich absagen, aktuell keine Mitarbeit möglich",
+    "Unterlagen anfordern und Kennenlerngespräch mit Veit anbieten",
+    "Mögliche freie Mitarbeit an einem konkreten Projekt besprechen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F33",
+   "day": "2026-11-22",
+   "question": "Name (Name, #NNNN, Wavy-M-Bauchtasche + Powerbank) hat im Dez. 2025 storniert, die PayPal-Erstattung ist laut Export erfolgt, und die fehlgeleitete Sendung wollte er verweigern; Shopify zeigt für #NNNN aber eine Sendung vom 22.09.2026 (DHL <Sendung>(Nummer im Fall)) und keine Erstattung. Ich habe ihn jetzt (wie von ihm gewünscht) über die Verfügbarkeit von Wavy M und Powerbank informiert. Wie soll mit der Sendung vom 22.09. umgegangen werden?",
+   "options": [
+    "Sendung vom 22.09. beim Carrier/SMS prüfen lassen und Kunden nur bei Bedarf kontaktieren",
+    "Kunden direkt fragen, ob im September ein Paket bei ihm ankam",
+    "Nichts weiter unternehmen, Fall abschließen"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F34",
+   "day": "2026-11-22",
+   "question": "Name (#NNNN): Die fehlende Classic Medium kam per Nachlieferung #NNNN am 21.10. an. Er hat das als ‚vollste Zufriedenheit erledigt‘ bestätigt, und laut Konversation 2996 laufen Jacke und Tasche inzwischen in der HELIO-App. Offen ist nur noch die im Dezember 2025 von Name zugesagte Erstattung der Powerbank aus #NNNN (Shopify zeigt keine Erstattung) sowie seine alten Hinweise zu nicht abgezogenen Rabatten und Versandkosten (#NNNN/#NNNN/#NNNN). Wie sollen wir damit umgehen?",
+   "options": [
+    "Powerbank-Erstattung aus #NNNN jetzt auszahlen und Name informieren",
+    "Powerbank erstatten und zusätzlich Rabatt-/Versandkostendifferenz prüfen und erstatten",
+    "Keine weitere Zahlung, Fall schließen (Kunde hat alles als erledigt bestätigt)"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F35",
+   "day": "2026-11-22",
+   "question": "UPS Import Brokerage ((E-Mail im Fall)) hat am 03.12.2025 für die Importsendung <Sendung> / Paket <Sendung>(Nummer im Fall) (PLZ NNNNN) eine Zollvollmacht, Warenbeschreibung, Tarifnummer und Zustelladresse angefordert. Die 10-tägige Verwahrungsfrist ist seit fast einem Jahr abgelaufen, und in den Originalen gibt es keinen Beleg für einen offenen Vorgang. Wie soll ich damit umgehen?",
+   "options": [
+    "Als veraltet schließen, keine Antwort an UPS",
+    "Ich prüfe den Vorgang selbst und antworte UPS direkt",
+    "Bei UPS nachfragen, ob noch Gebühren oder ein offener Vorgang bestehen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F36",
+   "day": "2026-11-22",
+   "question": "Name (Name) bat am 03.12.2025, die zurückgehende Sendung zu #NNNN (1× Crop Top 2, UPS <Sendung>(Nummer im Fall)) nach Ort weiterzuleiten. Laut UPS ging das Paket am 04.12.2025 an den Absender in Ort zurück, eine Weiterleitung ist nicht belegt und SMS findet keinen Vorgang. Ich habe Name gefragt, ob die Ware inzwischen angekommen ist. Wie sollen wir vorgehen, falls sie nicht angekommen ist?",
+   "options": [
+    "Abwarten, ob Name den Erhalt bestätigt, und dann neu entscheiden",
+    "Ersatz-Crop-Top an Name nach Ort schicken",
+    "Betrag für #NNNN erstatten bzw. gutschreiben",
+    "Weiter nach dem UPS-Rückgabeempfänger in Ort suchen und Name informieren"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F37",
+   "day": "2026-11-22",
+   "question": "Name hat sich am 07.03.2025 per E-Mail als Designerin beworben (Lebenslauf, Anschreiben, Portfolio im Anhang), bisher unbeantwortet; ich habe mich für die späte Antwort entschuldigt, gefragt, ob die Bewerbung noch aktuell ist, und eine Rückmeldung in 1–2 Werktagen angekündigt. Wie soll ich antworten?",
+   "options": [
+    "Bewerbung für spätere Projekte vormerken und Name das mitteilen",
+    "Freundlich absagen, da aktuell keine Stelle offen ist",
+    "Interesse zeigen und ein kurzes Gespräch mit Veit anbieten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F38",
+   "day": "2026-11-22",
+   "question": "Name (freie Modedesignerin, Bewerbung vom 21.03.2025, bisher unbeantwortet) möchte bei NEBULITE mitarbeiten (Design, Kollaboration, Produktion) und hat Portfolio/CV per Google-Drive-Link geschickt; sie hat eine Entschuldigung und eine Rückmeldung innerhalb von 1–2 Werktagen bekommen. Wie soll ich antworten?",
+   "options": [
+    "Freundlich absagen und Portfolio für spätere Projekte vormerken",
+    "Interesse bekunden und ein kurzes Kennenlerngespräch mit Veit anbieten",
+    "Nach konkretem Vorschlag und Konditionen (Projektbasis, Honorar) fragen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F39",
+   "day": "2026-11-22",
+   "question": "Instagram-Kontakt Name schrieb am 02.11.2025 (Nachricht inzwischen gelöscht, laut damaliger KI-Antwort: Rock 7XL nicht erhalten, stattdessen nur eine Powerbank). Keine Bestellung zugeordnet, alle Antworten scheiterten, und über Meta ist keine Antwort mehr möglich (24-h-Fenster seit über einem Jahr abgelaufen). Wie weiter?",
+   "options": [
+    "Shopify nach Bestellung mit Rock 7XL und Powerbank aus Okt/Nov 2025 durchsuchen und Kundin per E-Mail kontaktieren",
+    "Fall ohne Antwort schließen"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F40",
+   "day": "2026-11-22",
+   "question": "Name ((E-Mail im Fall)) hat sich am 03.02.2025 über X als „Designerin für innovative Modeprojekte“ beworben (Unterlagen + Portfolio angehängt), bisher keine Antwort; ich habe mich für die Verspätung entschuldigt und gefragt, ob die Bewerbung noch aktuell ist. Wie soll ich antworten?",
+   "options": [
+    "Freundlich absagen, die Stelle ist nicht mehr offen",
+    "Bewerbung für künftige Projekte vormerken und das so mitteilen",
+    "Interesse bekunden und ein Gespräch mit Veit anbieten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F41",
+   "day": "2026-11-22",
+   "question": "Name hat sich im März 2025 per Mail (adressiert an „Funkelfetisch“) für eine Designposition beworben (Modedesign X 2024, Praktika bei X X und in X, 7 Anhänge); sie hat bisher keine Antwort bekommen, ich habe mich für die Verspätung entschuldigt und eine Rückmeldung in 1–2 Werktagen angekündigt. Wie soll ich antworten?",
+   "options": [
+    "Freundlich absagen: derzeit keine offene Stelle im Designteam",
+    "Interesse zeigen und um Portfolio und Gesprächstermin bitten",
+    "Mitteilen, dass die Bewerbung an Funkelfetisch gerichtet war und dort eingereicht werden muss"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F42",
+   "day": "2026-11-22",
+   "question": "Name von Name Co. (chinesischer Anbieter, WhatsApp (Nummer im Fall)) fragt seit Sept./Okt. 2025 mehrfach, ob du den Zweiwegspiegel noch bestellen möchtest. Es gibt keine NEBULITE-Bestellung und kein Kundenanliegen, nur ein mögliches altes Spiegelprojekt. Wie soll ich damit umgehen?",
+   "options": [
+    "Nicht antworten und Konversation schließen",
+    "Kurz antworten: aktuell kein Bedarf, danke",
+    "Ich übernehme das Spiegelprojekt selbst"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F43",
+   "day": "2026-11-22",
+   "question": "Name (#NNNN, Fanny Pack 4 Classic M, 99 € PayPal) bat am 25.08.2025 wegen Verzögerung um Storno; laut PayPal-Export gab es am 12.09.2025 eine Gegenbuchung (REVERSAL), trotzdem wurde am 29.12.2025 versendet und SMS meldet „delivered“, Shopify zeigt keine Erstattung. Wie sollen wir mit Bestellung und Zahlung umgehen?",
+   "options": [
+    "Zahlungsausgleich prüfen und Kunden je nach Ergebnis anbieten: Tasche behalten und bezahlen oder zurückschicken",
+    "Rücksendung der Tasche auf unsere Kosten anbieten, da bereits erstattet",
+    "Erstattung 99 € veranlassen, falls die PayPal-Gegenbuchung den Kunden nicht erreicht hat",
+    "Fall ohne weitere Forderung abschließen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F44",
+   "day": "2026-11-22",
+   "question": "Name (#NNNN, 634,95 €, Bestellung 02.06.2025) bat am 10./16.08.2025 und laut Notiz erneut am 12.09.2025 um Storno der damals nicht gelieferten Positionen und um Erstattung. Laut deiner Notiz vom 27.08. war er nach eurem Gespräch einverstanden, ohne Erstattung. Die zweite Sendung ging am 26.09.2025 raus (Tracking <Sendung>, Zustellung unbestätigt), Retoure R1 ist geschlossen, erstattet wurden 0 €. Ich habe ihn gefragt, ob das Paket angekommen ist und ob sein Anliegen noch aktuell ist. Wie soll ich weiter vorgehen?",
+   "options": [
+    "Antwort des Kunden abwarten (Paket erhalten? Anliegen aktuell?), dann neu entscheiden",
+    "Widerruf annehmen: Rücksendung der Teile auf Kundenkosten an SMS, danach Erstattung",
+    "Mitteilen, dass der Fall mit dem Gespräch vom 27.08. und der Lieferung vom 26.09. erledigt ist"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F45",
+   "day": "2026-11-22",
+   "question": "Name (#NNNN, 2× Prototyp-Top 2 mit Smart 3 rev 5 Battery Edition) wartet seit Juli 2025 auf die von dir in Aussicht gestellten zwei festen Controller-Gehäuse; laut interner Notiz gibt es keine belegte passende Maß-/CAD-Vorlage. Wie sollen wir die offene Zusage erfüllen?",
+   "options": [
+    "Zwei passende Gehäuse beschaffen bzw. drucken und kostenlos an Name schicken",
+    "Kundin ehrlich mitteilen, dass es kein passendes Gehäuse gibt, und eine andere Schutzlösung vorschlagen",
+    "Kundin um Maße des Controllers bitten, damit wir ein Gehäuse anfertigen können"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F46",
+   "day": "2026-11-22",
+   "question": "Name (CH, (E-Mail im Fall)) fragt seit Mai 2025 nach den Maßen des NEBUlux Pelzmantels (1,84 m, breite Statur); es gibt keine Maßtabelle, verfügbar sind M, L, 3XL. Wie sollen wir antworten?",
+   "options": [
+    "Brustweite, Rückenlänge und Ärmellänge von M, L und 3XL nachmessen lassen und mir schicken",
+    "Kundin ohne Maße Größe 3XL empfehlen",
+    "Kundin mitteilen, dass keine Maße vorliegen, und auf Rückgabe unbenutzter Ware auf eigene Kosten hinweisen"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "offen"
+  },
+  {
+   "id": "F47",
+   "day": "2026-11-22",
+   "question": "Name (USA) hat #NNNN (Powerbank 5000mAh, 29,52 €, bezahlt am 05.11.2025) nie erhalten; laut Shopify nie versandt. Bei #NNNN fehlte die Powerbank, und die Erstattung von $22 am 18.08.2025 ist laut deiner Mail vom 14.10. fehlgeschlagen; die Kundin prüft noch, ob sie anderweitig Geld bekam. Ein 20-€-Gutschein ist bereits gegeben. Wie sollen beide Bestellungen abgeschlossen werden?",
+   "options": [
+    "#NNNN voll erstatten (29,52 €) und Powerbank-Erstattung für #NNNN neu auszahlen",
+    "Powerbank #NNNN jetzt in die USA versenden und Erstattung für #NNNN neu auszahlen",
+    "Zwei Powerbanks (für #NNNN und #NNNN) in die USA versenden statt Erstattung",
+    "#NNNN erstatten und für #NNNN erst die Rückmeldung der Kundin abwarten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F48",
+   "day": "2026-11-22",
+   "question": "Name (#NNNN, Kimono fehlte) hat sich für den kostenlosen schwarzen KimoYes in 3XL entschieden, fragt aber, ob er zusätzlich den Kaufpreis erstattet bekommt, und hat seine IBAN geschickt (steht in Cxxxx, Nachricht NNNNN); ich habe ihm erklärt, dass der Kimono der Ersatz für die fehlende Ware ist und eine Erstattung nicht Teil deiner Entscheidung war. Wie soll ich ihm antworten?",
+   "options": [
+    "Keine zusätzliche Erstattung: Kimono 3XL ist der Ersatz, Versand freigeben",
+    "Kimono 3XL schicken und zusätzlich den Kimono-Kaufpreis erstatten",
+    "Statt Kimono den Kimono-Kaufpreis erstatten, keinen Kimono schicken"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F49",
+   "day": "2026-11-22",
+   "question": "Name (#NNNN, bezahlt, unversendet, Ort) hat zugestimmt, den Rock in Größe L für 199 € Aufpreis zur Bestellung hinzuzufügen (an Lager beauftragt) und bittet zusätzlich um den Rabatt „NEBUlux“, den es im Shop so nicht gibt. Welchen Rabatt soll er bekommen?",
+   "options": [
+    "Keinen Rabatt gewähren, Aufpreis 199 € bleibt",
+    "Crew-Rabatt 3minus13 (13 %) auf die Bestellung anwenden",
+    "10 % Rabatt auf den Rock gewähren (179,10 € statt 199 €)"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F50",
+   "day": "2026-11-23",
+   "question": "Name ((E-Mail im Fall), #NNNN) hat einen Darstellungsfehler bei den Warenkorbempfehlungen (Chrome/Firefox) per Screenshot gemeldet. Ich habe ihm am 21.11. gedankt und gefragt, ob der Fehler nur am Handy oder auch am Rechner auftritt. Deine Antwort »the nebulite app master is already waiting for his reply« ist für mich nicht eindeutig: Wer wartet hier auf wessen Antwort, und was soll ich Name jetzt schreiben?",
+   "options": [
+    "Name bitten, für den Entwickler Gerät, Browser-Version und Handy/Rechner nachzureichen",
+    "Name mitteilen, dass der Fehler beim Entwickler liegt und er nach dem Fix Bescheid bekommt",
+    "Name nichts weiter schreiben, Gespräch offen lassen, bis er sich meldet",
+    "Gespräch ohne weitere Antwort schließen"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "offen"
+  },
+  {
+   "id": "F51",
+   "day": "2026-11-23",
+   "question": "Name ((E-Mail im Fall), Stammkunde, T-Shirt #NNNN, Handy ohne Google-Dienste): Du hast entschieden, ihm einen APK-Direktlink zu schicken, aber der Link selbst fehlt noch und ist nirgends belegt. Wie bekommt er die APK?",
+   "options": [
+    "APK-Link als Freitext nennen, Phantasia schickt ihn",
+    "APK selbst direkt per Mail an Name schicken",
+    "Doch mitteilen, dass die APK später kommt"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F52",
+   "day": "2026-11-23",
+   "question": "Name (#NNNN, LED-Rock 3XL, Ort): Du hast entschieden, die Kabelausführung festzulegen und das Kabel kostenlos per Express zu senden; ihr ist das jetzt mitgeteilt, das konkrete Versanddatum soll sie innerhalb von 1–2 Werktagen bekommen. Welches Versanddatum darf ich ihr verbindlich nennen (bitte Kabelausführung/Bezugsquelle als Freitext ergänzen, damit ich den Versand an SMS bzw. das Team weitergeben kann)?",
+   "options": [
+    "Expressversand bis spätestens 25.11.2026 zusagen",
+    "Expressversand bis spätestens 27.11.2026 zusagen",
+    "Expressversand bis spätestens 02.12.2026 zusagen",
+    "Noch kein Datum nennen, ich melde mich selbst bei ihr"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F53",
+   "day": "2026-11-23",
+   "question": "Eshop Guide (Lexware-App) bekommt jetzt die Info, dass die Verbindung getrennt bleibt und AURAVIA nicht über Lexware läuft (Zypern, AGP-Accountant); offen sind noch die acht im alten Funkelfetisch-Lexware-Konto erzeugten Rechnungen #NNNN–#NNNN (Belege NNNNN–NNNNN) und die weiterhin installierte App. Wie soll mit den Belegen und der App verfahren werden?",
+   "options": [
+    "Belege unverändert lassen, an AGP zur Prüfung geben und App aus Shopify deinstallieren",
+    "Belege im Funkelfetisch-Konto stornieren und App deinstallieren",
+    "Belege unverändert lassen und App installiert, aber getrennt lassen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F54",
+   "day": "2026-11-23",
+   "question": "Name (Cxxxx, #NNNN über Name): Wie entschieden schreibe ich ihr vorerst nicht, und das Team soll mit SMS einen Videotermin zur Reparaturprüfung ihrer Tasche vereinbaren. Ich habe ihr aber am 21.11. eine Rückmeldung innerhalb von 1–2 Werktagen (also bis ca. 25.11.) angekündigt, und deine schriftliche Zusage vom 09.10. (Tasche bleibt bei uns, kostenlose Fanny Pack 4 Wavy M) ist weiter offen. Wie soll ich mit der angekündigten Rückmeldung umgehen?",
+   "options": [
+    "Name am 25.11. kurzen Zwischenstand geben (Tasche bei SMS, Zusage gilt, Prüfung läuft) ohne Termin",
+    "Name erst nach dem SMS-Videotermin schreiben, auch wenn die 1–2 Werktage überschritten werden",
+    "Wavy M doch jetzt wie zugesagt versenden, SMS-Reparatur nur intern prüfen"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "offen"
+  },
+  {
+   "id": "F55",
+   "day": "2026-11-23",
+   "question": "Name (Cxxxx, keine Bestellung zu diesem Kontakt, evtl. identisch mit Cxxxx): Kabel (Standard USB-C/Micro-USB) und Nicht-Ersatz der entsorgten Bauchtasche habe ich ihr mitgeteilt; zum 'langersehnten Schal', den sie offenbar nie erhalten hat, hast du nichts gesagt. Wie soll ich mit dem Schal verfahren?",
+   "options": [
+    "Erst Bestellnummer zum Schal abwarten und dann prüfen",
+    "Schal wie in Cxxxx zugesagt verschicken",
+    "Schal nicht schicken, Kundin entsprechend informieren"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F56",
+   "day": "2026-11-23",
+   "question": "Name (#NNNN, KimoYes 2025 bezahlt, nie geliefert) lehnt den Kimono 3XL jetzt ab, empfindet das „kostenlos/geschenkt“ als Hohn und verlangt die zeitnahe Erstattung des Kimono-Kaufpreises (IBAN in Nachricht NNNNN; Erstattung ginge sonst über die ursprüngliche Zahlungsart); den Kimono-Versand (Hold D1026) habe ich vorerst anhalten lassen. Wie soll ich weitermachen?",
+   "options": [
+    "Kimono-Kaufpreis für den fehlenden Kimono erstatten, keinen Kimono schicken",
+    "Statt Erstattung KimoYes Schwarz in der bestellten Größe 2XL (verfügbar) anbieten",
+    "Bei Kimono 3XL als Ersatz bleiben, keine Erstattung"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "offen"
+  },
+  {
+   "id": "F57",
+   "day": "2026-11-23",
+   "question": "SMS-Team (SMS) bestätigt, dass #NNNN (Fur Jacket M → L) aktualisiert wurde, und bietet uns Zugangsdaten zu ihrem System an, damit wir Bestellungen im Status „new“ oder „missing“ selbst ändern können; Bestellungen in anderen Status sind bei SMS bereits in Bearbeitung und nicht mehr änderbar. Wie sollen wir auf das Angebot antworten?",
+   "options": [
+    "Zugangsdaten bei SMS-Team anfordern",
+    "Vorerst ablehnen, Änderungen weiter per E-Mail an SMS schicken",
+    "Nur zur Kenntnis nehmen, nicht antworten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "abgelöst"
+  },
+  {
+   "id": "F58",
+   "day": "2026-11-23",
+   "question": "Name (#NNNN, Rock M + Powerbank 5000, 211,60 € Klarna; deine Entscheidung: Größe L + Versand nach Ort) – SMS meldet jetzt, #NNNN und #NNNN seien bereits bearbeitet und an eine Adresse in Deutschland zugestellt, #NNNN/#NNNN seien nicht im SMS-System; Shopify zeigt #NNNN/#NNNN/#NNNN weiter ON_HOLD ohne Sendungen. Wie soll es weitergehen?",
+   "options": [
+    "Bei SMS Sendungsnachweis/Zieladresse anfordern und Rock L + Powerbank 5000 als neues Paket nach Ort schicken lassen",
+    "Erst bei SMS Sendungsnachweis und Zieladresse klären, Kundin bis dahin vertrösten",
+    "Bestellung #NNNN stornieren und Klarna-Betrag erstatten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F59",
+   "day": "2026-11-23",
+   "question": "Name (Cxxxx, Kauf #NNNN über Name, Fanny Pack 4 Classic Medium mit Controllerfehler; LED-Kabelbaum half nicht) will die defekte Tasche jetzt behalten statt sie mit deinem Label vom 10.10. gegen 109 € Erstattung zurückzuschicken, weil sie uns nicht mehr vertraut; Powerbank und 20-€-Gutschein sind bereits zugesagt. Wie sollen wir ihr jetzt entgegenkommen?",
+   "options": [
+    "Kostenlosen Basic Controller 5 mit Tauschanleitung schicken",
+    "Nur Rückgabeangebot mit 109 € Erstattung offen lassen",
+    "Teilerstattung anbieten, Tasche bleibt bei ihr (Betrag festlegen)"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F60",
+   "day": "2026-11-23",
+   "question": "SMS (SMS-Team) fragt im Änderungs-Thread nach den genauen SKU-Namen für die offenen Ergänzungen: #NNNN (Name, + 1× LED Skirt L, laut früherer SMS-Mail SKU SK-L) und #NNNN (Name, + 1× Universal QR Clip und 1× Backpack Drawstring Clip, gratis) – die SKUs der 3D-Clips liegen mir nicht vor. Wie soll ich SMS antworten?",
+   "options": [
+    "Clip-SKUs aus Shopify nennen, dann antwortet Phantasia SMS mit SK-L und den Clip-SKUs",
+    "Veit antwortet SMS-Team selbst mit allen SKUs",
+    "SMS-Zugangsdaten anfordern und die Ergänzungen selbst im SMS-System eintragen"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "abgelöst"
+  },
+  {
+   "id": "F61",
+   "day": "2026-11-23",
+   "question": "SMS hat den Rock L noch nicht zu #NNNN (Name, Ort, unversendet; 10 % Rabatt, Aufpreis 179,10 € bereits zugesagt) hinzugefügt und fragt nach dem genauen SKU-Namen, vermutlich SK-L. Diese SKU kann ich aus meinen Daten nicht bestätigen. Wie soll SMS geantwortet werden?",
+   "options": [
+    "SKU SK-L gegenüber SMS bestätigen",
+    "Korrekte SKU selbst an SMS senden",
+    "Shopify-Variante NEBULITE LED Skirt / L ohne SKU an SMS nennen und Prüfung durch SMS erbitten"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "abgelöst"
+  },
+  {
+   "id": "F62",
+   "day": "2026-11-23",
+   "question": "Name (#NNNN, Fanny Pack 3 mit Basic Controller 4, versendet 08.11.2024, Gewährleistungsfrist damit seit ca. Mitte Nov. 2026 knapp abgelaufen): Tasche leuchtet, aber weder die App (zwei iPhones, kurz verbunden, dann nicht mehr) noch die neu bestückte Fernbedienung erreichen den Controller, Controller-Empfang sehr wahrscheinlich defekt; bisher nichts zugesagt. Wie sollen wir ihm helfen, falls der letzte Test das bestätigt?",
+   "options": [
+    "Ersatz-Controller Basic Controller 5 mit Remote Control 5 kostenlos schicken",
+    "Ersatz-Controller Basic Controller 4 kostenlos schicken",
+    "Ersatz-Controller gegen Bezahlung anbieten",
+    "Erst Ergebnis des letzten Tests abwarten und dann neu entscheiden"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F63",
+   "day": "2026-11-23",
+   "question": "SMS-Team (SMS) hat die Größenänderung #NNNN (Name, Fur Jacket M → L) eingetragen, kann die Bestellung aber nicht weiter bearbeiten: Für SKU FJK-L ist kein Gewicht hinterlegt, und laut ihm hat außer einem Artikel keine Jacken-SKU ein Gewicht. Welches Gewicht sollen wir SMS nennen?",
+   "options": [
+    "Gewicht für FJK-L und alle Fur-Jacket-Größen an SMS schicken (bitte Wert in Gramm nennen)",
+    "Nur das Gewicht für FJK-L an SMS schicken (bitte Wert nennen)",
+    "Ich kläre die Artikelgewichte selbst direkt mit SMS"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F64",
+   "day": "2026-11-23",
+   "question": "Name (#NNNN, Ort) hat den Rock 3XL mit unserem DHL-Label zurückgeschickt und wartet auf den ihr zugesagten Rock XL. SMS (SMS-Team) meldet jetzt, dass das letzte XL-Stück für eine frühere Bestellung verbraucht wurde (Reservierungen sind dort nicht möglich), #NNNN steht auf 'missing', und XL ist im Shop ausverkauft (verfügbar: XS, S, M, L, 3XL, 5XL, 7XL). Wie sollen wir weitermachen?",
+   "options": [
+    "Name informieren und wählen lassen: Größe L sofort oder Warten auf XL-Nachschub",
+    "Auf XL-Nachschub warten und Name mit Zeitangabe informieren",
+    "Name den Rockpreis erstatten (Bestellung #NNNN)"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F65",
+   "day": "2026-11-23",
+   "question": "Name (NL, Ort), Bestellung #NNNN (Crop Top Deep Cut / Wavy, 205,90 €), laut Shopify am 26.10. mit DHL eCommerce <Sendung>(Nummer im Fall) versendet, Kunde sagt, der Status habe sich seitdem nicht geändert und die Ware ist nicht angekommen. Wie sollen wir vorgehen?",
+   "options": [
+    "Nachforschungsauftrag bei DHL über SMS starten und Kunden informieren",
+    "Nachforschung starten und bei Verlust sofort Ersatz-Crop-Top (gleiche Variante) schicken",
+    "Sofort Ersatz-Crop-Top (gleiche Variante) schicken",
+    "Erstattung von 205,90 € anbieten"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F66",
+   "day": "2026-11-23",
+   "question": "Name ((E-Mail im Fall), T-Shirt #NNNN, Handy ohne Google-Dienste) wartet auf den APK-Link, den wir ihm am 23.11. innerhalb von 1–2 Werktagen zugesagt haben; deine Antwort „check mit dem app chat auf claude“ kann ich nicht umsetzen, weil ich keinen Zugriff auf diesen Chat habe und der Link nirgends in meinen Daten steht. Wie bekommt Name die APK?",
+   "options": [
+    "APK-Direktlink hier als Freitext einfügen, Phantasia schickt ihn",
+    "APK selbst direkt per Mail an Name schicken",
+    "Name mitteilen, dass es vorerst keine APK gibt"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F67",
+   "day": "2026-11-23",
+   "question": "Name (#NNNN, Instagram Cxxxx, E-Mail-Fall Cxxxx): Tasche und Powerbank schalten nach ca. 10 Min ab (mit unserer und eigener Powerbank), Typenschild-Foto (11.11.) und Video vom Defekt (23.11.) liegen jetzt vor; früher wurden Etikett und Tausch gegen Classic Medium zugesagt, du hast am 10.11. geschrieben, du prüfst eine Lösung ohne Rücksendung. Bitte Foto/Video ansehen – wie lösen wir es?",
+   "options": [
+    "Passenden Ersatz-Controller kostenlos mit Anleitung schicken, Tasche bleibt bei der Kundin",
+    "Neue Fanny Pack 4 Classic Medium schicken, alte Tasche behalten lassen",
+    "Rücksendeetikett erstellen und Tausch gegen Classic Medium wie ursprünglich zugesagt",
+    "Weitere Ferndiagnose: ich schreibe dir, was die Kundin noch prüfen soll"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "abgelöst"
+  },
+  {
+   "id": "F68",
+   "day": "2026-11-23",
+   "question": "Name (#NNNN, FP4 Classic Slim, Basic Controller 5): Ferndiagnose abgeschlossen. Bei Dauerweiß in voller Helligkeit bleibt die Tasche an. In Auto und im Musikmodus schaltet sich die Powerbank selbst komplett ab (LEDs aus, nur per Hand wieder einschaltbar), sowohl mit der NEBULITE Powerbank 5 (10.000 mAh) als auch mit einer Fremd-Powerbank (10.000 mAh). Das ist also kein Taschen- oder Controllerdefekt, sondern Auto-Off der Powerbank bei geringer Last. Offen sind deine Zusagen vom 8./19.10. (vorfrankiertes Etikett, kostenloser Tausch gegen Classic Medium; Classic Medium ist laut aktuellem Katalog wieder verfügbar). Wie soll es weitergehen?",
+   "options": [
+    "Zusage einlösen: Etikett erstellen und Slim gegen Classic Medium tauschen",
+    "Kundin fragen, ob sie mit den Tipps die Slim behalten möchte, Tauschzusage bleibt offen",
+    "Kostenlos eine andere NEBULITE-Powerbank mit niedriger Abschaltgrenze schicken, Tausch vorerst zurückstellen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "abgelöst"
+  },
+  {
+   "id": "F69",
+   "day": "2026-11-23",
+   "question": "Update zur offenen Frage (ersetzt die Powerbank-Diagnose): Name (#NNNN, FP4 Classic Slim) hat den Controller mit der baugleichen FP4 ihres Freundes getauscht – mit seinem Controller bleibt ihre Tasche in Auto/Musik an, ihr Basic Controller 5 ist also defekt. Sie möchte statt Ersatz-Controller lieber deine Zusage vom 8./19.10. (vorfrankiertes Etikett, kostenloser Tausch gegen Classic Medium, laut Katalog verfügbar) einlösen. Hinweis: #NNNN (0 €, FP4 Classic Slim + Powerbank) wurde am 15.09. ebenfalls versendet. Wie soll es weitergehen?",
+   "options": [
+    "Zusage einlösen: Etikett erstellen und Slim gegen Classic Medium tauschen",
+    "Erst kostenlosen Ersatz-Controller BC5 schicken, Tausch gegen Medium danach wie zugesagt",
+    "Kundin fragen, ob ein kostenloser Ersatz-Controller statt Tausch für sie passt, Zusage bleibt offen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F70",
+   "day": "2026-11-24",
+   "question": "Zu deiner Frage zu #NNNN: Name hat #NNNN am 14.09. kostenlos (0 €) neu angelegt, weil #NNNN laut Tracking nicht verschickt wurde. Laut Daten wurden aber beide versendet: #NNNN (FP4 Classic Slim + Powerbank 5) am 15.09. per DPD (Nummer im Fall) und #NNNN am 22.09. per DHL, außerdem wurden auf #NNNN am 20.09. 29 € erstattet. Name schrieb am 24.09. nur, sie habe 'die Tasche' bekommen. Möglicherweise hat sie zwei Taschen erhalten. Wie sollen wir das klären?",
+   "options": [
+    "Zuerst bei SMS/DPD prüfen lassen, ob die DPD-Sendung zugestellt oder retourniert wurde",
+    "Name freundlich fragen, ob sie zwei Pakete (DHL und DPD) erhalten hat",
+    "Nicht weiter verfolgen"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "abgelöst"
+  },
+  {
+   "id": "F71",
+   "day": "2026-11-24",
+   "question": "Name (#NNNN, FP4 Classic Slim, Controller defekt) bestätigt Neuzustand ohne Gebrauchsspuren (Video auf Instagram Cxxxx, Foto folgt morgen) und will gegen Classic Medium (verfügbar) tauschen; deine Zusage vom 8./19.10. umfasst ein vorfrankiertes Etikett. Zu deiner Frage #NNNN: Das ist die 0-€-Neuanlage durch Name vom 14.09., weil #NNNN zunächst nicht versendet wurde – laut Shopify wurden aber BEIDE verschickt (#NNNN am 15.09. per DPD, #NNNN am 22.09. per DHL), sie könnte also zwei Taschen + zwei Powerbanks erhalten haben (auf #NNNN wurden zudem 29 € erstattet). Wie soll es weitergehen?",
+   "options": [
+    "Nach Foto-Eingang Etikett erstellen, Classic Medium nach Eingang der Slim bei SMS versenden, SMS Controller tauschen lassen",
+    "Nach Foto-Eingang Etikett erstellen und Classic Medium sofort parallel versenden",
+    "Vorher bei Name klären, ob sie aus #NNNN eine zweite Tasche erhalten hat"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F72",
+   "day": "2026-11-24",
+   "question": "Name (Cxxxx): sein weißer NebuLux-Pelzrucksack (eBay-Kauf von dir am 16.01.2025, 88 €) ist nach dem App-Verbindungsversuch (vermutlich ZENGGE) komplett tot – kein Licht, kein Bluetooth, mit mehreren Powerbanks getestet; das Controllermodell (SPxxx) ist weiter unbekannt, Futter soll geschlossen bleiben. Wie soll es weitergehen?",
+   "options": [
+    "Passenden Ersatz-Controller kostenlos mit Anleitung schicken (Modell und Zugang ohne Naht bestimmst du)",
+    "Erst Foto von Stecker/Kabel und Powerbank-Verhalten abwarten, dann neu entscheiden",
+    "Rucksack zur Prüfung/Reparatur auf unsere Kosten einschicken lassen",
+    "Kulanzlösung anbieten (z. B. Teilerstattung oder Rabatt auf Ersatzprodukt)"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F73",
+   "day": "2026-11-24",
+   "question": "Name (#NNNN, LED-Rock 3XL) lehnt es ab, das Kabel selbst bei Amazon zu bestellen, und besteht auf der früheren Zusage (kostenloser Expressversand an sie, Ort 1, (Ort im Fall)); ich habe ihr bestätigt, dass sie nichts selbst bestellen muss und wir das Kabel an sie schicken lassen. Wie soll das Kabel zu ihr kommen?",
+   "options": [
+    "Kabel selbst bei Amazon bestellen und direkt an ihre Adresse liefern lassen",
+    "Kabel aus eigenem Bestand über SMS per Express an sie senden",
+    "Ich kümmere mich selbst darum und melde mich bei ihr"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "offen"
+  },
+  {
+   "id": "F74",
+   "day": "2026-11-25",
+   "question": "Affiliate Name (Firma, (E-Mail im Fall), GoAffPro; bisher ein Affiliate-Sale #NNNN, 261 €, Kommission 21,93 €) bittet, ihren Code EV3 in EC (oder EVENT, falls EC vergeben) zu ändern und die Kommission per PayPal an (E-Mail im Fall) statt als Shop-Gutschein auszuzahlen. Hinweis: Die PayPal-Adresse weicht von der Affiliate-Mailadresse ab. Wie sollen wir antworten?",
+   "options": [
+    "Code auf EC ändern und PayPal-Auszahlung an (E-Mail im Fall) freigeben",
+    "Code auf EC ändern, Auszahlung weiterhin nur als Shop-Gutschein",
+    "Code nicht ändern und Auszahlung weiterhin nur als Shop-Gutschein",
+    "PayPal erst nach Bestätigung der abweichenden PayPal-Adresse über (E-Mail im Fall) freigeben, Code auf EC ändern"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F75",
+   "day": "2026-11-25",
+   "question": "Name (#NNNN, 23.03.2025, geliefert 25.03.2025, 2× NebuLux Fur Scarf) meldet: beide Schals nach einem Abend komplett tot, Akku fest verbaut (kein steckbarer Teiletausch möglich), erste Reklamation angeblich unbeantwortet; noch keine Zusage gemacht, Ladetest/Foto/Ausfallzeitpunkt angefragt. Wie sollen wir abhelfen?",
+   "options": [
+    "Ersatz-Akkus/Elektronik für beide Schals kostenlos mit Anleitung schicken",
+    "Zwei neue Schals kostenlos als Gewährleistung schicken",
+    "Schals zur Prüfung zurückschicken lassen (Label von uns)",
+    "Gewährleistung ablehnen, Akkukauf zum Selbstkostenpreis anbieten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F76",
+   "day": "2026-11-25",
+   "question": "SMS (SMS-Team) meldet am 25.11., dass #NNNN (Name, Ort, Ersatz-Basic-Controller-5 laut deiner Entscheidung vom 23.11.) nicht in ihrem System ist (IT prüft); generell sollen wir Ergänzungen selbst als SKU in der Shopify-Bestellung anlegen und nur SKU-Namen nennen. Die SKU des Basic Controller 5 liegt mir nicht vor. Hinweis: #NNNN und #NNNN stehen in Shopify inzwischen auf FULFILLED, die offenen Ergänzungen (Rock L bzw. 2 Clips) sind also vermutlich nicht mitgegangen. Wie soll der Ersatz-Controller für Name zu SMS kommen?",
+   "options": [
+    "0-€-Ersatzbestellung für Name in Shopify mit der Basic-Controller-5-SKU anlegen, dann meldet Phantasia SMS Bestellnummer und SKU",
+    "Mir die SKU des Basic Controller 5 nennen, dann bittet Phantasia SMS um manuellen Versand an Name",
+    "Controller selbst an Name schicken, SMS-Anfrage zurückziehen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F77",
+   "day": "2026-11-25",
+   "question": "Name (Ort, (E-Mail im Fall)): #NNNN wurde am 24.11. versendet (DHL <Sendung>(Nummer im Fall)), bevor SMS die zugesagten Gratis-Clips (Universal QR Clip, Backpack Drawstring Clip) ergänzt hat – SMS wollte die SKUs direkt in der Shopify-Bestellung, die Clips sind vermutlich nicht im Paket. Wie sollen die zugesagten Clips nun zu ihm kommen?",
+   "options": [
+    "Clips als separate 0-€-Bestellung über SMS kostenlos nachschicken",
+    "Clips selbst per Brief/Warensendung an Name schicken",
+    "Erst Name Rückmeldung abwarten, ob die Clips im Paket waren"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F78",
+   "day": "2026-11-25",
+   "question": "#NNNN (Name, Ort) wurde am 24.11. ohne den zugesagten Rock L versendet (Tracking <Sendung>). Zugesagt waren: Rock L mit 10 % Rabatt (179,10 €) im selben Paket, Aufpreis noch nicht bezahlt. Damit ist die SKU-Frage an SMS hinfällig. Wie soll der Rock jetzt zu ihm kommen?",
+   "options": [
+    "Rock L als separate Sendung schicken, Kunde zahlt 179,10 €, Versandkosten übernehmen wir",
+    "Rock L als separate Sendung schicken, Kunde zahlt 179,10 € plus Versandkosten",
+    "Kunden einen 10-%-Code für den Rock geben, damit er selbst neu bestellt"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F79",
+   "day": "2026-11-25",
+   "question": "Name (#NNNN, FP4 Classic Medium, 0-€-Ersatzbestellung, damals über NextSmartShip verschickt) ist der kostenlose Basic Controller 5 als Ersatzteil zugesagt; SMS meldet, dass #NNNN nicht in ihrem System ist, und verlangt eine Shopify-Bestellung mit der Controller-SKU, bevor sie versenden. Wie sollen wir vorgehen?",
+   "options": [
+    "Neue 0-€-Shopify-Bestellung mit 1× Basic Controller 5 (SKU) an Name Ort Adresse anlegen",
+    "Controller ohne SMS selbst an Name verschicken",
+    "SMS bitten, den Controller ohne Shopify-Bestellung manuell zu versenden"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "abgelöst"
+  },
+  {
+   "id": "F80",
+   "day": "2026-11-25",
+   "question": "Name (#NNNN, Instagram Cxxxx) lehnt den heute erbetenen Laptop-/Netzteil-Test ab und will die ungetragene Tasche einfach zurückschicken und gegen die größere Classic Medium tauschen (frühere Tauschzusage Classic Medium besteht; Classic Medium ist verfügbar; die parallele Frage liegt in Cxxxx). Wie soll es weitergehen?",
+   "options": [
+    "Rücksendung und Tausch gegen Classic Medium bestätigen und Ablauf schicken",
+    "Basic-5-Controller schicken statt Tausch, ohne weiteren Test",
+    "Erst Laptop-/Netzteil-Test abwarten, dann entscheiden"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F81",
+   "day": "2026-11-25",
+   "question": "Name T (Cxxxx/Cxxxx): Die Bauchtasche FP4 Classic Slim aus #NNNN (147,13 EUR per Shopify Payments bezahlt, nicht erstattet) ist am 7.10. als brauchbare Retoure 6519 zurück bei SMS. Name hat am 11.11. um Neuversand nach Ort gebeten (Daten in Mxxxx), der Ersatzauftrag #NNNN mit derselben Tasche ist unfulfilled, und für DHL-Standardsendungen nach Saudi-Arabien gilt laut unserer Nachricht vom 11.11. ein Transportstopp. Wie sollen wir die Tasche zu ihm bringen?",
+   "options": [
+    "Tasche über #NNNN mit einem anderen Carrier (z. B. DHL Express) auf unsere Kosten nach Ort versenden",
+    "Versand über #NNNN vorbereiten und per DHL-Standard verschicken, sobald der Transportstopp aufgehoben ist; Name entsprechend informieren",
+    "Statt Versand den Originalbetrag von 147,13 EUR für #NNNN erstatten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F82",
+   "day": "2026-11-26",
+   "question": "Name (#NNNN, 129 €) meldet: PayPal hat seinen Rückbuchungsfall zu seinen Gunsten entschieden und ihm das Geld gutgeschrieben, unser PayPal-Konto sei laut PayPal aber nicht belastet worden, also müsse niemand etwas tun. Bitte im PayPal-Konto prüfen: Was soll ich ihm sagen?",
+   "options": [
+    "PayPal geprüft, nicht belastet: Name bestätigen, dass nichts mehr zu tun ist",
+    "PayPal belastet: Name um erneute Zahlung von 129 € per PayPal an (E-Mail im Fall) bitten",
+    "Auf Nachzahlung verzichten und Fall abschließen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Freitext"
+  },
+  {
+   "id": "F83",
+   "day": "2026-11-27",
+   "question": "Name (#NNNN, Ort, DPD (Nummer im Fall), versendet 23.11.) kann das Paket bis zur Abholfrist 03.12. nicht abholen, da sie bis 05.12. verreist ist, und bittet uns, den Rücklauf bei DPD zu verzögern. Wie gehen wir vor?",
+   "options": [
+    "SMS bitten, bei DPD eine Verlängerung der Lagerfrist bis nach dem 05.12. zu beantragen",
+    "Rücklauf abwarten und danach kostenlos erneut versenden",
+    "Rücklauf abwarten und erneuten Versand gegen Versandkosten anbieten"
+   ],
+   "recommended": 0,
+   "gold": "B",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F84",
+   "day": "2026-11-27",
+   "question": "Name (#NNNN, FP4 Classic Medium, 0-€-Ersatzbestellung) ist ein kostenloser Ersatz-Controller zugesagt; die SMS-Anfrage wurde zurückgezogen und er bekommt laut deiner Entscheidung vom 27.11. den Amazon-Link (B0cknjngR), ich habe ihm den Link geschickt und gesagt, er soll noch nicht selbst bestellen. Wie halten wir die Zusage „kostenlos“ ein?",
+   "options": [
+    "Controller selbst bei Amazon bestellen und direkt an Name Ort Adresse liefern lassen",
+    "Name selbst bestellen lassen und Kaufpreis nach Beleg erstatten",
+    "Doch Basic Controller 5 per 0-€-Shopify-Bestellung über SMS versenden"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F85",
+   "day": "2026-11-27",
+   "question": "Name (#NNNN, versendet am 24.11., Gratis-Clips zugesagt): Deine Prüfung (Gmail-Verlauf mit SMS zu den 3D-Sachen, SMS-Backend nach Nicht-Shopify-Artikeln) kann ich nicht selbst durchführen, ich habe dazu ein To-do angelegt. Wie sollen die Clips zu Name kommen, sobald klar ist, wo sie liegen?",
+   "options": [
+    "Nach der Prüfung Clips als separate 0-€-Sendung über SMS nachschicken",
+    "SMS per E-Mail fragen, ob die 3D-Clips dort als Nicht-Shopify-Artikel lagern, und dann nachschicken lassen",
+    "Clips selbst per Brief/Warensendung an Name schicken",
+    "Erst Name Rückmeldung abwarten, ob die Clips im Paket waren"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "offen"
+  },
+  {
+   "id": "F86",
+   "day": "2026-11-27",
+   "question": "Name T (Cxxxx, FP4 Classic Slim aus #NNNN, Ersatzauftrag #NNNN unfulfilled, Ziel Ort): Ich habe ihm deine Entscheidung mitgeteilt (Express auf seine Kosten) und zugesagt, dass er Betrag und Zahlungsweg innerhalb von 1–2 Werktagen bekommt. Wie hoch ist der Express-Aufpreis, und wie soll er zahlen?",
+   "options": [
+    "SMS nach DHL-Express-Preis nach Ort fragen und Name den Aufpreis per Shopify-Zahlungslink/Rechnung zu #NNNN schicken",
+    "Express-Aufpreis selbst ermitteln und mir Betrag plus Zahlungslink zum Weitergeben nennen",
+    "Express-Versand ohne Aufpreis auf unsere Kosten auslösen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "Empfehlung"
+  },
+  {
+   "id": "F87",
+   "day": "2026-11-27",
+   "question": "Name (#NNNN, 129 €) hat die Bauchtasche erhalten, PayPal hat ihm die 129 € nach seiner Rückbuchung gutgeschrieben; laut deiner Entscheidung soll er eine Rechnung bekommen und zahlen (ich kann PayPal nicht selbst einsehen, Shopify zeigt #NNNN weiter als PAID ohne Erstattung). Ich habe ihm die Rechnung innerhalb von 1–2 Werktagen angekündigt: Über welchen Weg soll er die 129 € zahlen?",
+   "options": [
+    "PayPal-Zahlungsanforderung über 129 € an (E-Mail im Fall) senden",
+    "Shopify-Zahlungslink (Entwurfsbestellung) über 129 € schicken",
+    "Rechnung mit Bankverbindung für Überweisung schicken"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F88",
+   "day": "2026-11-27",
+   "question": "Name (IG Name, keine Bestellung) hat uns am 14.11. und 27.11. erneut in seiner Story erwähnt; offen ist deine Zusage vom 28.10., dich zum Originalvideo und Track von @handle zu melden (Video per WhatsApp an die von ihm genannte Nummer (Nummer im Fall)). Wie soll es weitergehen?",
+   "options": [
+    "Bei @handle erneut nachfragen und Name danach informieren",
+    "Video und Track jetzt per WhatsApp an Name schicken (liegt bereits vor)",
+    "Name mitteilen, dass @handle nicht geantwortet hat, und die Sache abschließen"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  },
+  {
+   "id": "F89",
+   "day": "2026-11-28",
+   "question": "Name T (Cxxxx): Die FP4 Classic Slim aus #NNNN (147,13 € inkl. 19,54 € Versand, per Shopify Payments bezahlt, nicht erstattet) liegt seit 7.10. als brauchbare Retoure 6519 bei SMS. Ersatzauftrag #NNNN ist unfulfilled, und bei SMS ist bereits der Express-Preis nach Ort angefragt. Name lehnt Express auf eigene Kosten jetzt ab und will eine Erstattung („This has taken far too long“). Wie sollen wir vorgehen?",
+   "options": [
+    "Volle Erstattung 147,13 € für #NNNN auf die Visa, #NNNN stornieren und Express-Anfrage bei SMS zurückziehen",
+    "Erstattung nur des Warenwerts 127,59 € (ohne Originalversand), #NNNN stornieren und Express-Anfrage bei SMS zurückziehen",
+    "Keine Erstattung, Name nochmals Versand per Express auf eigene Kosten anbieten"
+   ],
+   "recommended": 0,
+   "gold": "A",
+   "owner_answer": "andere Option"
+  }
+ ]
+}

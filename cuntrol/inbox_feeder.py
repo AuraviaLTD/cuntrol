@@ -29,7 +29,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import claude_answers
+from . import claude_answers, phantasia_routing
 from .sources import read_records
 
 HOME = Path.home()
@@ -359,11 +359,20 @@ def chatwoot_label(bridge, tok, label):
     return out
 
 
-def todo_records(previous, now, bridge, tok):
+def handed_over(old, handed):
+    """A card that was open before its item went to NEBULITE_Owner: one day as done, then gone."""
+    ident, at = handed
+    info = {**(old.get('inbox') or {}), 'answered_at': iso(at), 'token': None}
+    return {**old, 'status': 'Done', 'needs_owner': False, 'inbox': info,
+            'next': f'An NEBULITE_Owner übergeben ({ident}).' if ident else 'An NEBULITE_Owner übergeben.'}
+
+
+def todo_records(previous, now, bridge, tok, convs=None, routed=None):
     """Decided but not yet carried out: Chatwoot label veit-todo, attribute phantasia_todo
-    (a JSON list of {id, kind, text, answer, at}; older cases hold a single object)."""
-    records, current = [], set()
-    for conv in chatwoot_label(bridge, tok, 'veit-todo'):
+    (a JSON list of {id, kind, text, answer, at}; older cases hold a single object).
+    A to-do with a confirmed NEBULITE_Owner issue (`routed`, see phantasia_routing) is no owner card."""
+    records, current, routed = [], set(), routed or {}
+    for conv in chatwoot_label(bridge, tok, 'veit-todo') if convs is None else convs:
         cid = int(conv['id'])
         try:
             items = json.loads((conv.get('custom_attributes') or {}).get('phantasia_todo') or '[]')
@@ -376,6 +385,12 @@ def todo_records(previous, now, bridge, tok):
             if not isinstance(item, dict):
                 continue
             rid = f"todo:{cid}:{clip(item.get('id') or index, 80)}"
+            handed = routed.get((cid, phantasia_routing.todo_key(item)))
+            if handed:
+                if rid in previous and now - handed[1] < KEEP_ANSWERED:
+                    current.add(rid)
+                    records.append(handed_over(previous[rid], handed))
+                continue
             current.add(rid)
             text = clip(item.get('text') or item.get('question') or 'Aufgabe im Fall', 300)
             answer = clip(item.get('answer'), 300)
@@ -428,13 +443,20 @@ def alert_records(cfg, previous, now):
     return keep_done(records, current, previous, now, 'Behoben.', 'Die Überwachung meldet das nicht mehr.')
 
 
-def phantasia_records(cfg, previous, now, bridge=None, tok=None):
-    bridge = bridge or load_bridge(cfg['bridge'])
-    questions = bridge.open_questions(tok or bridge.admin_token())
-    records, current = [], set()
+def phantasia_records(cfg, previous, now, bridge=None, tok=None, questions=None, routed=None):
+    if questions is None:
+        bridge = bridge or load_bridge(cfg['bridge'])
+        questions = bridge.open_questions(tok or bridge.admin_token())
+    records, current, routed = [], set(), routed or {}
     for conv, q in questions:
         cid = int(conv['id'])
         rid = f"phantasia:{cid}:{clip(q.get('id'), 80)}"
+        handed = routed.get((cid, f"{q.get('id')}:{q.get('token')}"))  # level B, live: NEBULITE_Owner answers
+        if handed:
+            if rid in previous and now - handed[1] < KEEP_ANSWERED:
+                current.add(rid)
+                records.append(handed_over(previous[rid], handed))
+            continue
         current.add(rid)
         options = [clip(o, 200) for o in q.get('options') or []][:8]
         rec = q.get('recommended', 0) if isinstance(q.get('recommended'), int) and 0 <= q.get('recommended', 0) < len(options) else None
@@ -534,18 +556,38 @@ def run(config, bridge=None, now=None):
             status['errors'].append(f'Claude-Chats nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
     if config.get('phantasia', {}).get('enabled'):
         # Each source keeps its own previous cards when it fails.
-        tok = None
+        tok = questions = todo_convs = None
         try:
             bridge = bridge or load_bridge(config['phantasia']['bridge'])
             tok = bridge.admin_token()
-            records = phantasia_records(config['phantasia'], existing(records_dir, 'phantasia_'), now, bridge, tok)
-            sync(records_dir, 'phantasia_', records, status['errors'])
-            status['phantasia_open'] = sum(1 for r in records if r['needs_owner'])
+            questions = bridge.open_questions(tok)
         except Exception as exc:
             status['errors'].append(f'Phantasia nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
         if tok and config['phantasia'].get('todos', True):
             try:
-                records = todo_records(existing(records_dir, 'todo_'), now, bridge, tok)
+                todo_convs = chatwoot_label(bridge, tok, 'veit-todo')
+            except Exception as exc:
+                status['errors'].append(f'To-dos nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
+        # To-dos and level-B questions to NEBULITE_Owner (switch: routing.json). A routing failure keeps the cards.
+        routed = phantasia_routing.Routed()
+        if tok and config['phantasia'].get('routing_config'):
+            try:
+                routed = phantasia_routing.tick(config['phantasia'], questions, todo_convs, now)
+                status['routing'] = routed.summary
+            except Exception as exc:
+                routed = phantasia_routing.confirmed(config['phantasia'])
+                status['routing'] = {'errors': [f'{type(exc).__name__}: {clip(exc, 160)}']}
+        if questions is not None:
+            try:
+                records = phantasia_records(config['phantasia'], existing(records_dir, 'phantasia_'), now,
+                                            questions=questions, routed=routed.questions)
+                sync(records_dir, 'phantasia_', records, status['errors'])
+                status['phantasia_open'] = sum(1 for r in records if r['needs_owner'])
+            except Exception as exc:
+                status['errors'].append(f'Phantasia nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
+        if todo_convs is not None:
+            try:
+                records = todo_records(existing(records_dir, 'todo_'), now, bridge, tok, todo_convs, routed.todos)
                 sync(records_dir, 'todo_', records, status['errors'])
                 status['todo_open'] = sum(1 for r in records if r['needs_owner'])
             except Exception as exc:
