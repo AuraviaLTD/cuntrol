@@ -1,0 +1,671 @@
+{
+ "about": "Phantasia-To-dos 21.-28.11.2026 (Attribut phantasia_todo), anonymisiert; case = anonymer Fall.",
+ "todos": [
+  {
+   "id": "T01",
+   "day": "2026-11-22",
+   "kind": null,
+   "veit_decision": false,
+   "text": "Name (#NNNN, bezahlt am 16.11., unfulfilled, von der Lagerverzögerung betroffen) möchte die NEBUlux Fur Jacket in L statt M. L ist laut Shop verfügbar, gleicher Preis. Wie gehen wir vor?",
+   "answer": "1) Bestellung #NNNN auf Größe L ändern",
+   "case": "K01"
+  },
+  {
+   "id": "T02",
+   "day": "2026-11-22",
+   "kind": null,
+   "veit_decision": false,
+   "text": "Name (#NNNN, 07.01.2026, Rock M + Powerbank 5000, 211,60 € via Klarna, ON_HOLD) bestätigt die Lieferadresse Ort 82, (Ort im Fall) und wünscht den Rock in L statt M; Rock L ist laut Katalog verfügbar, und du hast am 18.10. zugesagt, vor dem Versand die Versandbedingungen nach Norwegen zu prüfen. Wie soll ich vorgehen?",
+   "answer": "1) Größe auf L ändern und Versand nach Ort veranlassen",
+   "case": "K02"
+  },
+  {
+   "id": "T03",
+   "day": "2026-11-22",
+   "kind": null,
+   "veit_decision": false,
+   "text": "Name (#NNNN, Top nie angekommen): Du hast am 22.10. eine Rückzahlung von 179,10 € per Banküberweisung zugesagt. Er hat am 22.10. IBAN/BIC geschickt und am 18.11. mit einer leeren Nachricht nachgehakt; eine Ausführung ist im Verlauf nicht bestätigt. Wie soll es weitergehen?",
+   "answer": "Freitext: Evtl. einfach das Top rausschicken?",
+   "case": "K03"
+  },
+  {
+   "id": "T04",
+   "day": "2026-11-22",
+   "kind": null,
+   "veit_decision": false,
+   "text": "Name (Name.Name, #NNNN) hat den 3XL-Rock mit deinem DHL-Label an SMS zurückgeschickt und wartet auf den zugesagten XL-Rock. Die Reservierung lief bis 6.11., und im Shop ist Rock XL aktuell ausverkauft, ein Rückeingang ist in Shopify nicht vermerkt. Wie soll es weitergehen?",
+   "answer": "1) Eingang bei SMS prüfen und zurückgelegten XL-Rock versenden",
+   "case": "K04"
+  },
+  {
+   "id": "T05",
+   "day": "2026-11-22",
+   "kind": null,
+   "veit_decision": false,
+   "text": "Name (#NNNN, Kimono fehlte seit 2025): Du hast am 09.10. zwei schwarze Kimonos (L + 3XL) kostenlos inkl. freiem Rückversand zugesagt (Reservierung bis 16.10.). Die Sendung ist wegen der internen Mengenprüfung (nur ein Kimono effektiv bezahlt) auf Hold, und er fragt am 15.11. erneut, ob wir abschließen können. Zusätzlich bat er um eine Powerbank (unklar, ob gratis oder über den 20-€-Gutschein). L u",
+   "answer": "Freitext: wie, ich wollte ihm einfach einen schenken? nee dann lass ihn wählen wenn das so ist.",
+   "case": "K05"
+  },
+  {
+   "id": "T06",
+   "day": "2026-11-22",
+   "kind": null,
+   "veit_decision": false,
+   "text": "Name (#NNNN, ausgefallene Ersatztasche Classic Medium mit Fanny Pack 4) wartet seit 17.10. auf das zugesagte kostenlose DHL-Retourenetikett und den kompletten Austausch; seine Bitte um Vorabversand (23.10.) ist offen, und Classic/Medium ist aktuell ausverkauft. Wie lösen wir die offene Zusage ein?",
+   "answer": "Freitext: das ist schon ein Ersatz? was ist denn das problem?\nimmer vermeiden, produkte zurückzunehmen. IMMER versuchen, den Kunden zum selbst reparieren der Tasche zu bringen. erst rausfinden was kaputt ist, dann ersatzteile und anweisungen schicken",
+   "case": "K06"
+  },
+  {
+   "id": "T07",
+   "day": "2026-11-22",
+   "kind": null,
+   "veit_decision": false,
+   "text": "Name (Cxxxx, Bestellung #NNNN über Name): Du hast am 09.10. kostenlosen Ersatz zugesagt (Fanny Pack 4 Wavy M, gewählt), sobald der Eingang bei SMS bestätigt ist. Laut DHL wurde ihre Retoure am 10.10. mit unserem Label bei SMS zugestellt, und sie wartet seit dem 13.11. auf eine Antwort. Wavy M ist laut Shop verfügbar. Wie soll es weitergehen?",
+   "answer": "Freitext: Ja, SMS reparatur auschecken, jetzt wo das so falsch beantwortet wurde. das hätte sie bestimmt auch selbst reparieren können. SMS hatte da videos angefordert. mach einen video termin aus, weil das eher interaktiv ist?",
+   "case": "K07"
+  },
+  {
+   "id": "T08",
+   "day": "2026-11-22",
+   "kind": "none",
+   "veit_decision": false,
+   "text": "Sobald NEBULITE Turnbeutel 3 (Fiber Optic Drawstring Backpack, Variante (Nummer im Fall)) wieder auf Lager ist, einmalig (E-Mail im Fall) per E-Mail benachrichtigen (Duplikat zu Konversation 2029).",
+   "answer": "Sobald NEBULITE Turnbeutel 3 (Fiber Optic Drawstring Backpack, Variante (Nummer im Fall)) wieder auf Lager ist, einmalig (E-Mail im Fall) per E-Mail benachrichtigen (Duplikat zu Konversation 2029).",
+   "case": "K08"
+  },
+  {
+   "id": "T09",
+   "day": "2026-11-22",
+   "kind": "none",
+   "veit_decision": false,
+   "text": "Einmalige Wiederverfügbarkeits-Mail an (E-Mail im Fall) für NebuLux Rucksack (Variante (Nummer im Fall)) sicherstellen; Anmeldung liegt bereits über Stock-Notify vom 19.11.2026 (Conv. 3011) vor.",
+   "answer": "Einmalige Wiederverfügbarkeits-Mail an (E-Mail im Fall) für NebuLux Rucksack (Variante (Nummer im Fall)) sicherstellen; Anmeldung liegt bereits über Stock-Notify vom 19.11.2026 (Conv. 3011) vor.",
+   "case": "K09"
+  },
+  {
+   "id": "T10",
+   "day": "2026-11-22",
+   "kind": "none",
+   "veit_decision": false,
+   "text": "(E-Mail im Fall) auf die Benachrichtigungsliste für den NEBULITE Turnbeutel 3 (RGB-Leuchtbändel, Variante (Nummer im Fall)) setzen und bei Wiederverfügbarkeit informieren.",
+   "answer": "(E-Mail im Fall) auf die Benachrichtigungsliste für den NEBULITE Turnbeutel 3 (RGB-Leuchtbändel, Variante (Nummer im Fall)) setzen und bei Wiederverfügbarkeit informieren.",
+   "case": "K10"
+  },
+  {
+   "id": "T11",
+   "day": "2026-11-22",
+   "kind": "none",
+   "veit_decision": false,
+   "text": "Name ((E-Mail im Fall)) per E-Mail benachrichtigen, sobald der NEBUlux Sound-Reactive LED Fur Backpack (nebulux-backpack) wieder verfügbar ist.",
+   "answer": "Name ((E-Mail im Fall)) per E-Mail benachrichtigen, sobald der NEBUlux Sound-Reactive LED Fur Backpack (nebulux-backpack) wieder verfügbar ist.",
+   "case": "K11"
+  },
+  {
+   "id": "T12",
+   "day": "2026-11-22",
+   "kind": "none",
+   "veit_decision": false,
+   "text": "Kundin (E-Mail im Fall) per E-Mail benachrichtigen, sobald der NEBUlux Rucksack (nebulux-backpack) wieder verfügbar ist.",
+   "answer": "Kundin (E-Mail im Fall) per E-Mail benachrichtigen, sobald der NEBUlux Rucksack (nebulux-backpack) wieder verfügbar ist.",
+   "case": "K12"
+  },
+  {
+   "id": "T13",
+   "day": "2026-11-22",
+   "kind": "refund_or_money",
+   "veit_decision": false,
+   "text": "#NNNN / Hold D1026 (Name, Ort): auf 1× NEBULITE Kimono KimoYes Schwarz 3XL anpassen (L entfernen), kostenlos, an die bestätigte Adresse in Ort versenden und Tracking an (E-Mail im Fall) schicken. Keine Powerbank beilegen.",
+   "answer": "#NNNN / Hold D1026 (Name, Ort): auf 1× NEBULITE Kimono KimoYes Schwarz 3XL anpassen (L entfernen), kostenlos, an die bestätigte Adresse in Ort versenden und Tracking an (E-Mail im Fall) schicken. Keine Powerbank beilegen.",
+   "case": "K05"
+  },
+  {
+   "id": "T14",
+   "day": "2026-11-22",
+   "kind": "refund_or_money",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 3) 10 % Rabatt auf den Rock gewähren (179,10 € statt 199 €) (Frage: Name (#NNNN, bezahlt, unversendet, Ort) hat zugestimmt, den Rock in Größe L für 199 € Aufpreis zur Bestellung hinzuzufügen (an Lager beauftragt) und bittet zusätzlich um den Rabatt „NEBUlux“, den es im Shop so nicht gibt. Welchen Rabatt soll er bekommen?)",
+   "answer": "3) 10 % Rabatt auf den Rock gewähren (179,10 € statt 199 €)",
+   "case": "K13"
+  },
+  {
+   "id": "T15",
+   "day": "2026-11-22",
+   "kind": "refund_or_money",
+   "veit_decision": false,
+   "text": "Bestellung #NNNN (Name, Ort, unversendet): Beim Hinzufügen von 1× NEBULITE LED Skirt Größe L 10 % Rabatt auf den Rock anwenden (Veit-Entscheidung 22.11.2026) – Aufpreis 179,10 € statt 199 € vom Kunden einziehen; Bestätigung mit Zahlungsinfo an den Kunden senden.",
+   "answer": "Bestellung #NNNN (Name, Ort, unversendet): Beim Hinzufügen von 1× NEBULITE LED Skirt Größe L 10 % Rabatt auf den Rock anwenden (Veit-Entscheidung 22.11.2026) – Aufpreis 179,10 € statt 199 € vom Kunden einziehen; Bestätigung mit Zahlungsinfo an den Kunden senden.",
+   "case": "K13"
+  },
+  {
+   "id": "T16",
+   "day": "2026-11-22",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 3) Unverbindlich vormerken und später melden (Frage: Name (Bewerbung auf deine Designer-Ausschreibung, Nachricht vom 3.2.2025, nie beantwortet): Start ab Mitte Juni, Vorschlag ca. 550 €, fragt nach den Wochenstunden. Phantasia hat ihr heute geschrieben, dass du dich persönlich meldest. Wie antworten wir?)",
+   "answer": "3) Unverbindlich vormerken und später melden",
+   "case": "K14"
+  },
+  {
+   "id": "T17",
+   "day": "2026-11-22",
+   "kind": "promise_followup",
+   "veit_decision": false,
+   "text": "Bewerbung Name ((E-Mail im Fall), Designer-Ausschreibung, Vorschlag ca. 550 €, Start ab Mitte Juni 2025 genannt) unverbindlich vormerken; Veit meldet sich später persönlich bei ihr. Keine Zusage zu Stunden oder Vergütung.",
+   "answer": "Bewerbung Name ((E-Mail im Fall), Designer-Ausschreibung, Vorschlag ca. 550 €, Start ab Mitte Juni 2025 genannt) unverbindlich vormerken; Veit meldet sich später persönlich bei ihr. Keine Zusage zu Stunden oder Vergütung.",
+   "case": "K14"
+  },
+  {
+   "id": "T18",
+   "day": "2026-11-22",
+   "kind": "refund_or_money",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: sag ihr Versandprobleme mit Powerbanks in die USA, ob sie mit insg 60 Eur store credit ok wäre? sie soll von Amazon welche bestellen (Frage: Name (USA) hat #NNNN (Powerbank 5000mAh, 29,52 €, bezahlt am 05.11.2025) nie erhalten; laut Shopify nie versandt. Bei #NNNN fehlte die Powerbank, und die Erstattung von $22 am 18.08.2025 ist laut deiner Mail vom 14.10. fe",
+   "answer": "Freitext: sag ihr Versandprobleme mit Powerbanks in die USA, ob sie mit insg 60 Eur store credit ok wäre? sie soll von Amazon welche bestellen",
+   "case": "K15"
+  },
+  {
+   "id": "T19",
+   "day": "2026-11-23",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: the nebulite app master is already waiting for his reply (Frage: Name ((E-Mail im Fall), Bestellung #NNNN) meldet per Screenshot einen Darstellungsfehler bei den Warenkorbempfehlungen (getestet in Chrome und Firefox); im separaten Gespräch 3019 schreibt er außerdem, dass QR-Clip und Rucksackkordelclip aus dem Warenkorb verschwunden sind. Wie soll ich weiter )",
+   "answer": "Freitext: the nebulite app master is already waiting for his reply",
+   "case": "K16"
+  },
+  {
+   "id": "T20",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) SMS-Eingang prüfen und Classic Medium aus reserviertem Bestand sofort versenden (Frage: Name (#NNNN) hat die Classic Slim mit unserem Gratis-Label (DHL (Nummer im Fall)) an SMS zurückgeschickt; zugesagt ist der Tausch gegen Classic Medium nach Retoureneingang, er wartet seit über einem Monat ohne Nachricht – in Shopify ist keine Retoure erfasst und Classic Medium ist",
+   "answer": "1) SMS-Eingang prüfen und Classic Medium aus reserviertem Bestand sofort versenden",
+   "case": "K17"
+  },
+  {
+   "id": "T21",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Ferndiagnose über Instagram (Cxxxx) abschließen, Kundin bis dahin nicht senden lassen (Frage: Name (#NNNN, FP4 Classic Slim, schaltet nach ~10 Min ab, auch mit 2. Powerbank) fragt seit 29.10. unbeantwortet, ob sie ohne Etikett zurücksenden darf; offen sind deine Zusagen vom 8./19.10. (vorfrankiertes Etikett, kostenloser Austausch gegen Classic Medium – laut Katalog d",
+   "answer": "1) Ferndiagnose über Instagram (Cxxxx) abschließen, Kundin bis dahin nicht senden lassen",
+   "case": "K18"
+  },
+  {
+   "id": "T22",
+   "day": "2026-11-23",
+   "kind": "collaboration",
+   "veit_decision": false,
+   "text": "Rabattcode WELCOME11 (11 %) für Name / Name ((E-Mail im Fall)) in Shopify anlegen und ihrem GoAffPro-Partnerkonto zuordnen. Danach Gültigkeit und Bedingungen festlegen und ihr in Konversation 2999 bestätigen, dass der Code aktiv ist.",
+   "answer": "Rabattcode WELCOME11 (11 %) für Name / Name ((E-Mail im Fall)) in Shopify anlegen und ihrem GoAffPro-Partnerkonto zuordnen. Danach Gültigkeit und Bedingungen festlegen und ihr in Konversation 2999 bestätigen, dass der Code aktiv ist.",
+   "case": "K19"
+  },
+  {
+   "id": "T23",
+   "day": "2026-11-23",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) APK-Direktlink an Name schicken (Link bitte nennen) (Frage: Name ((E-Mail im Fall), Stammkunde, T-Shirt #NNNN) antwortet auf den App-Newsletter und fragt nach einem APK-Link für NEBULITE | HELIO, da sein Android-Handy keine Google-Dienste hat. Wie sollen wir antworten?)",
+   "answer": "1) APK-Direktlink an Name schicken (Link bitte nennen)",
+   "case": "K20"
+  },
+  {
+   "id": "T24",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Kabelausführung jetzt verbindlich festlegen, Kabel kostenlos per Express senden und Kundin ein konkretes Versanddatum nennen (Frage: Name (#NNNN, LED-Rock 3XL, 199 €, Anfang Oktober erhalten) hat seit 2.10. kein Anschlusskabel (runde DC-Buchse). Du hast ihr eine kostenlose passende Lösung zugesagt, der 20-€-Gutschein ist bereits gesendet. Kabelausführung und Polung s",
+   "answer": "1) Kabelausführung jetzt verbindlich festlegen, Kabel kostenlos per Express senden und Kundin ein konkretes Versanddatum nennen",
+   "case": "K21"
+  },
+  {
+   "id": "T25",
+   "day": "2026-11-23",
+   "kind": "goods_or_shipping",
+   "veit_decision": false,
+   "text": "#(Ort im Fall) Name (Ort): fehlendes Anschlusskabel (runde DC-Buchse) für LED-Rock 3XL kostenlos per Express versenden, sobald Veit die Kabelausführung festgelegt hat; Kundin dann sofort Versanddatum und passende App/Steuerung mitteilen.",
+   "answer": "#(Ort im Fall) Name (Ort): fehlendes Anschlusskabel (runde DC-Buchse) für LED-Rock 3XL kostenlos per Express versenden, sobald Veit die Kabelausführung festgelegt hat; Kundin dann sofort Versanddatum und passende App/Steuerung mitteilen.",
+   "case": "K21"
+  },
+  {
+   "id": "T26",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: ersteres. evtl fernbeduenungs-batterie leer (Frage: Name (#NNNN) hat eine Fanny Pack 4 Classic Medium. Sie ist bereits die Ersatztasche für seine erste Tasche, die wegen Problemen mit den Fasern getauscht wurde. Die Tasche war seit September nicht mehr per Bluetooth sichtbar. Seit dem 12.10. lässt sie sich mit Powerbank gar nicht mehr einschal)",
+   "answer": "Freitext: ersteres. evtl fernbeduenungs-batterie leer",
+   "case": "K06"
+  },
+  {
+   "id": "T27",
+   "day": "2026-11-23",
+   "kind": "refund_or_money",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: festen rabatt; gutschein auf 40 eur anheben (Frage: Name (Kickstarter-Smart-Drawstring-Backpack, #NNNN, CH, 15-€-Gutschein SUPPORT15-Cxxxx-379C05 bereits erhalten, nicht kombinierbar) wurde mitgeteilt, dass du ihm statt des Upgrade-Sets eine Kulanz (Rabatt auf eine neue Tasche) anbietest; Drawstring Backpack ist ausverkauft, Fanny Pack 4 )",
+   "answer": "Freitext: festen rabatt; gutschein auf 40 eur anheben",
+   "case": "K22"
+  },
+  {
+   "id": "T28",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": false,
+   "text": "Gutschein SUPPORT15-Cxxxx-379C05 von Name ((E-Mail im Fall), Bestellung #NNNN) gemäß Veits Entscheidung von 15 € auf 40 € anheben (gleiche Bedingungen: einmalig, kundenkontogebunden, kein Mindestbestellwert, kein Ablaufdatum, nicht kombinierbar) und dem Kunden anschließend in Konversation 3004 den gültigen Code bestätigen.",
+   "answer": "Gutschein SUPPORT15-Cxxxx-379C05 von Name ((E-Mail im Fall), Bestellung #NNNN) gemäß Veits Entscheidung von 15 € auf 40 € anheben (gleiche Bedingungen: einmalig, kundenkontogebunden, kein Mindestbestellwert, kein Ablaufdatum, nicht kombinierbar) und dem Kunden anschließend in Konversation 3004 den g",
+   "case": "K22"
+  },
+  {
+   "id": "T29",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 3) Videotermin mit SMS zur Reparatur vereinbaren, Name vorerst nicht schreiben (Frage: Name (Cxxxx, #NNNN über Name): Du hast ihr am 09.10. schriftlich zugesagt, dass ihre Tasche bei uns bleibt, nicht repariert oder zurückgeschickt wird und sie nach Eingang bei SMS kostenlos eine Fanny Pack 4 Wavy M bekommt. Die Tasche liegt seit 10.10. bei SMS, Wavy M ist verfügbar, un",
+   "answer": "3) Videotermin mit SMS zur Reparatur vereinbaren, Name vorerst nicht schreiben",
+   "case": "K07"
+  },
+  {
+   "id": "T30",
+   "day": "2026-11-23",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Beide Clips kostenlos zur Bestellung #NNNN hinzufügen (Frage: Name ((E-Mail im Fall)) möchte zu seiner bezahlten, noch unversendeten Bestellung #NNNN (Fanny Pack 4 Classic/Medium) den Universal QR Clip und den Backpack Drawstring Clip (3D-Druck, im Shop als Gratis-Beigabe gelistet) nachträglich hinzufügen, die durch einen Cookie-/Warenkorbfehler herausgef)",
+   "answer": "1) Beide Clips kostenlos zur Bestellung #NNNN hinzufügen",
+   "case": "K23"
+  },
+  {
+   "id": "T31",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: ??? what. ist nicht unser  fail dass sie sie entsorgt hat. nicht ersetzen. das kabel für tshirt sollte stanard usb-c sein, sonst micro-usb. (Frage: Name ((E-Mail im Fall), Cxxxx; inhaltlich ähnlich dem von dir beantworteten Cxxxx, aber kein verifizierter Kontakt-Merge, keine Shopify-Bestellung zu diesem Kontakt, im Juni wurde #NNNN als nicht angekommen gemelde",
+   "answer": "Freitext: ??? what. ist nicht unser  fail dass sie sie entsorgt hat. nicht ersetzen. das kabel für tshirt sollte stanard usb-c sein, sonst micro-usb.",
+   "case": "K24"
+  },
+  {
+   "id": "T32",
+   "day": "2026-11-23",
+   "kind": "supplier",
+   "veit_decision": false,
+   "text": "CedCommerce Ticket NNNNN (Etsy-Shop NEBULITEBerlin, ID NNNNN): Veit führt den Shop-Reconnect selbst laut den 2 Screenshots aus der CedCommerce-Mail vom 12.10.2026 durch und notiert das Ergebnis (Etsy-Autorisierungsfenster erschienen? Shipping-Template-Fetch ohne invalid_token?). Danach bei CedCommerce wegen veraltetem Datensatz (Nummer im Fall) (4 FP4-Varianten fehlen) und Lagerquelle nur 'SMS Ful",
+   "answer": "CedCommerce Ticket NNNNN (Etsy-Shop NEBULITEBerlin, ID NNNNN): Veit führt den Shop-Reconnect selbst laut den 2 Screenshots aus der CedCommerce-Mail vom 12.10.2026 durch und notiert das Ergebnis (Etsy-Autorisierungsfenster erschienen? Shipping-Template-Fetch ohne invalid_token?). Danach bei CedCommer",
+   "case": "K25"
+  },
+  {
+   "id": "T33",
+   "day": "2026-11-23",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: mitarbeit nur auf basis von beteiligung an verkäufen ihrer designs (Frage: Name (Masterstudentin, Uniprojekt LED-Rucksack mit FFT-Audioreaktion) hat im März 2026 gefragt, ob sie neben dem Master bei NEBULITE arbeiten kann; sie hat jetzt eine verspätete Antwort bekommen mit der Bitte um Details. Wie soll ich antworten?)",
+   "answer": "Freitext: mitarbeit nur auf basis von beteiligung an verkäufen ihrer designs",
+   "case": "K26"
+  },
+  {
+   "id": "T34",
+   "day": "2026-11-23",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Sendung vom 22.09. beim Carrier/SMS prüfen lassen und Kunden nur bei Bedarf kontaktieren (Frage: Name (Name, #NNNN, Wavy-M-Bauchtasche + Powerbank) hat im Dez. 2025 storniert, die PayPal-Erstattung ist laut Export erfolgt, und die fehlgeleitete Sendung wollte er verweigern; Shopify zeigt für #NNNN aber eine Sendung vom 22.09.2026 (DHL <Sendung>(Nummer im Fall)) und k",
+   "answer": "1) Sendung vom 22.09. beim Carrier/SMS prüfen lassen und Kunden nur bei Bedarf kontaktieren",
+   "case": "K27"
+  },
+  {
+   "id": "T35",
+   "day": "2026-11-23",
+   "kind": "refund_or_money",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: 25 eur gutschein anbieten (Frage: Name (#NNNN): Die fehlende Classic Medium kam per Nachlieferung #NNNN am 21.10. an. Er hat das als ‚vollste Zufriedenheit erledigt‘ bestätigt, und laut Konversation 2996 laufen Jacke und Tasche inzwischen in der HELIO-App. Offen ist nur noch die im Dezember 2025 von Name zugesagte Erstat)",
+   "answer": "Freitext: 25 eur gutschein anbieten",
+   "case": "K28"
+  },
+  {
+   "id": "T36",
+   "day": "2026-11-23",
+   "kind": "refund_or_money",
+   "veit_decision": false,
+   "text": "Sobald Name ((E-Mail im Fall)) zustimmt: 25-€-Gutschein (Geschenkkarte/Gutscheincode) erstellen und per E-Mail an (E-Mail im Fall) senden. Ausgleich für die offene Powerbank-Erstattung aus #NNNN und die Rabatt-/Versandkostenfragen zu #NNNN/#NNNN/#NNNN (Veit-Entscheidung 23.11.2026).",
+   "answer": "Sobald Name ((E-Mail im Fall)) zustimmt: 25-€-Gutschein (Geschenkkarte/Gutscheincode) erstellen und per E-Mail an (E-Mail im Fall) senden. Ausgleich für die offene Powerbank-Erstattung aus #NNNN und die Rabatt-/Versandkostenfragen zu #NNNN/#NNNN/#NNNN (Veit-Entscheidung 23.11.2026).",
+   "case": "K28"
+  },
+  {
+   "id": "T37",
+   "day": "2026-11-23",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Abwarten, ob Name den Erhalt bestätigt, und dann neu entscheiden (Frage: Name (Name) bat am 03.12.2025, die zurückgehende Sendung zu #NNNN (1× Crop Top 2, UPS <Sendung>(Nummer im Fall)) nach Ort weiterzuleiten. Laut UPS ging das Paket am 04.12.2025 an den Absender in Ort zurück, eine Weiterleitung ist nicht belegt und SMS findet keinen Vorgang. Ich habe Name)",
+   "answer": "1) Abwarten, ob Name den Erhalt bestätigt, und dann neu entscheiden",
+   "case": "K29"
+  },
+  {
+   "id": "T38",
+   "day": "2026-11-23",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Bewerbung für spätere Projekte vormerken und Name das mitteilen (Frage: Name hat sich am 07.03.2025 per E-Mail als Designerin beworben (Lebenslauf, Anschreiben, Portfolio im Anhang), bisher unbeantwortet; ich habe mich für die späte Antwort entschuldigt, gefragt, ob die Bewerbung noch aktuell ist, und eine Rückmeldung in 1–2 Werktagen angekündigt. Wie soll ich a)",
+   "answer": "1) Bewerbung für spätere Projekte vormerken und Name das mitteilen",
+   "case": "K30"
+  },
+  {
+   "id": "T39",
+   "day": "2026-11-23",
+   "kind": "none",
+   "veit_decision": false,
+   "text": "Bewerbung von Name ((E-Mail im Fall), Designerin, eingegangen 07.03.2025 mit Lebenslauf, Anschreiben, Portfolio) für spätere Projekte vormerken.",
+   "answer": "Bewerbung von Name ((E-Mail im Fall), Designerin, eingegangen 07.03.2025 mit Lebenslauf, Anschreiben, Portfolio) für spätere Projekte vormerken.",
+   "case": "K30"
+  },
+  {
+   "id": "T40",
+   "day": "2026-11-23",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 2) Bewerbung für künftige Projekte vormerken und das so mitteilen (Frage: Name ((E-Mail im Fall)) hat sich am 03.02.2025 über X als „Designerin für innovative Modeprojekte“ beworben (Unterlagen + Portfolio angehängt), bisher keine Antwort; ich habe mich für die Verspätung entschuldigt und gefragt, ob die Bewerbung noch aktuell ist. Wie soll ich antworten?)",
+   "answer": "2) Bewerbung für künftige Projekte vormerken und das so mitteilen",
+   "case": "K31"
+  },
+  {
+   "id": "T41",
+   "day": "2026-11-23",
+   "kind": "none",
+   "veit_decision": false,
+   "text": "Bewerbung von Name ((E-Mail im Fall), Bewerbung vom 03.02.2025 inkl. Unterlagen und Portfolio) laut Veits Entscheidung für künftige Designprojekte vormerken.",
+   "answer": "Bewerbung von Name ((E-Mail im Fall), Bewerbung vom 03.02.2025 inkl. Unterlagen und Portfolio) laut Veits Entscheidung für künftige Designprojekte vormerken.",
+   "case": "K31"
+  },
+  {
+   "id": "T42",
+   "day": "2026-11-23",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 2) Interesse zeigen und um Portfolio und Gesprächstermin bitten (Frage: Name hat sich im März 2025 per Mail (adressiert an „Funkelfetisch“) für eine Designposition beworben (Modedesign X 2024, Praktika bei X X und in X, 7 Anhänge); sie hat bisher keine Antwort bekommen, ich habe mich für die Verspätung entschuldigt und eine Rückme)",
+   "answer": "2) Interesse zeigen und um Portfolio und Gesprächstermin bitten",
+   "case": "K32"
+  },
+  {
+   "id": "T43",
+   "day": "2026-11-23",
+   "kind": "refund_or_money",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Überweisung 179,10 € wie zugesagt ausführen und Kunden informieren (Frage: Name (#NNNN, Top nie angekommen): Du hast am 22.10. schriftlich 179,10 € per Banküberweisung zugesagt, er hat am 22.10. IBAN/BIC geschickt und am 18.10. ausdrücklich geschrieben, dass er für 2 Tops keine Verwendung hat und die Rückzahlung möchte. Dein Vorschlag 'Top rausschicken' würde die)",
+   "answer": "1) Überweisung 179,10 € wie zugesagt ausführen und Kunden informieren",
+   "case": "K03"
+  },
+  {
+   "id": "T44",
+   "day": "2026-11-23",
+   "kind": "refund_or_money",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: er muss zahlen wenn erhalten und behalten. keine rücksendung nach so langer zeit, die ist nicht mehr neu (Frage: Name (#NNNN, Fanny Pack 4 Classic M, 99 € PayPal) bat am 25.08.2025 wegen Verzögerung um Storno; laut PayPal-Export gab es am 12.09.2025 eine Gegenbuchung (REVERSAL), trotzdem wurde am 29.12.2025 versendet und SMS meldet „delivered“, Shopify zeigt k",
+   "answer": "Freitext: er muss zahlen wenn erhalten und behalten. keine rücksendung nach so langer zeit, die ist nicht mehr neu",
+   "case": "K33"
+  },
+  {
+   "id": "T45",
+   "day": "2026-11-23",
+   "kind": "refund_or_money",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Antwort des Kunden abwarten (Paket erhalten? Anliegen aktuell?), dann neu entscheiden (Frage: Name (#NNNN, 634,95 €, Bestellung 02.06.2025) bat am 10./16.08.2025 und laut Notiz erneut am 12.09.2025 um Storno der damals nicht gelieferten Positionen und um Erstattung. Laut deiner Notiz vom 27.08. war er nach eurem Gespräch einverstanden, ohne Erstattung. Die zweite Sen",
+   "answer": "1) Antwort des Kunden abwarten (Paket erhalten? Anliegen aktuell?), dann neu entscheiden",
+   "case": "K34"
+  },
+  {
+   "id": "T46",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: 3d drucken lassen, files in /home/veit/GoogleDrive/Funkelfetisch/NEBULITE privat/2024-3D Print (Frage: Name (#NNNN, 2× Prototyp-Top 2 mit Smart 3 rev 5 Battery Edition) wartet seit Juli 2025 auf die von dir in Aussicht gestellten zwei festen Controller-Gehäuse; laut interner Notiz gibt es keine belegte passende Maß-/CAD-Vorlage. Wie sollen wir die offene Zusag",
+   "answer": "Freitext: 3d drucken lassen, files in /home/veit/GoogleDrive/Funkelfetisch/NEBULITE privat/2024-3D Print",
+   "case": "K35"
+  },
+  {
+   "id": "T47",
+   "day": "2026-11-23",
+   "kind": "goods_or_shipping",
+   "veit_decision": false,
+   "text": "Name ((E-Mail im Fall), Bestellung #NNNN, 2× Prototyp-Top 2 mit Smart 3 rev 5 Battery Edition): laut Veit-Entscheidung 2 Controller-Gehäuse 3D-drucken lassen (Dateien: /home/veit/GoogleDrive/Funkelfetisch/NEBULITE privat/2024-3D Print) und an ihre Lieferadresse in Ort schicken (Adressbestätigung der Kundin abwarten). Kundin bei Versand informieren.",
+   "answer": "Name ((E-Mail im Fall), Bestellung #NNNN, 2× Prototyp-Top 2 mit Smart 3 rev 5 Battery Edition): laut Veit-Entscheidung 2 Controller-Gehäuse 3D-drucken lassen (Dateien: /home/veit/GoogleDrive/Funkelfetisch/NEBULITE privat/2024-3D Print) und an ihre Lieferadresse in Ort schicken (Adressbestätigung der",
+   "case": "K35"
+  },
+  {
+   "id": "T48",
+   "day": "2026-11-23",
+   "kind": "unsubscribe",
+   "veit_decision": false,
+   "text": "Datenlöschung für Name F. ((E-Mail im Fall)) vollständig durchführen: Kontakt und alle personenbezogenen Daten löschen (Name, E-Mail, Adresse (Adresse im Fall), (Ort im Fall), Telefon (Nummer im Fall)), Unterhaltung 874 inkl. Nachrichten löschen, ggf. aus Newsletter/Marketing-Listen entfernen. Keine Shopify-Bestellungen vorhanden.",
+   "answer": "Datenlöschung für Name F. ((E-Mail im Fall)) vollständig durchführen: Kontakt und alle personenbezogenen Daten löschen (Name, E-Mail, Adresse (Adresse im Fall), (Ort im Fall), Telefon (Nummer im Fall)), Unterhaltung 874 inkl. Nachrichten löschen, ggf. aus Newsletter/Marketing-Listen entfernen. Keine",
+   "case": "K36"
+  },
+  {
+   "id": "T49",
+   "day": "2026-11-23",
+   "kind": "none",
+   "veit_decision": false,
+   "text": "Shopify-Bestellung #NNNN (Name): Artikelvariante NEBUlux Sound-Reactive LED Fur Jacket von M auf L anpassen, falls noch nicht geschehen (SMS hat Änderung am 23.11. bestätigt, Shopify zeigt noch M; gleicher Preis, keine Differenz).",
+   "answer": "Shopify-Bestellung #NNNN (Name): Artikelvariante NEBUlux Sound-Reactive LED Fur Jacket von M auf L anpassen, falls noch nicht geschehen (SMS hat Änderung am 23.11. bestätigt, Shopify zeigt noch M; gleicher Preis, keine Differenz).",
+   "case": "K01"
+  },
+  {
+   "id": "T50",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": false,
+   "text": "#NNNN (Name, Ort): SMS hat den Eingang der 3XL-Retoure bestätigt und will den Rock in XL erneut versenden. Versand und Tracking bei SMS nachhalten (Anfrage Cxxxx) und sicherstellen, dass das einzige XL-Exemplar nicht anderweitig verkauft wird.",
+   "answer": "#NNNN (Name, Ort): SMS hat den Eingang der 3XL-Retoure bestätigt und will den Rock in XL erneut versenden. Versand und Tracking bei SMS nachhalten (Anfrage Cxxxx) und sicherstellen, dass das einzige XL-Exemplar nicht anderweitig verkauft wird.",
+   "case": "K04"
+  },
+  {
+   "id": "T51",
+   "day": "2026-11-23",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: check mit dem app chat auf claude (Frage: Name ((E-Mail im Fall), Stammkunde, T-Shirt #NNNN, Handy ohne Google-Dienste): Du hast entschieden, ihm einen APK-Direktlink zu schicken, aber der Link selbst fehlt noch und ist nirgends belegt. Wie bekommt er die APK?)",
+   "answer": "Freitext: check mit dem app chat auf claude",
+   "case": "K20"
+  },
+  {
+   "id": "T52",
+   "day": "2026-11-23",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: hat sie ihn denn bezahlt? dann gerne schicken (Frage: Name (Cxxxx, keine Bestellung zu diesem Kontakt, evtl. identisch mit Cxxxx): Kabel (Standard USB-C/Micro-USB) und Nicht-Ersatz der entsorgten Bauchtasche habe ich ihr mitgeteilt; zum 'langersehnten Schal', den sie offenbar nie erhalten hat, hast du nichts gesagt. Wie soll ich mit dem Schal)",
+   "answer": "Freitext: hat sie ihn denn bezahlt? dann gerne schicken",
+   "case": "K24"
+  },
+  {
+   "id": "T53",
+   "day": "2026-11-23",
+   "kind": "promise_followup",
+   "veit_decision": false,
+   "text": "Name (#NNNN, FP4 Classic Slim, Basic Controller 5): die zwei Defekt-Videos in Instagram-Konversation Cxxxx auswerten und Ferndiagnose abschließen (laut Kundin Abschaltung nach ca. 1 Minute mit zwei verschiedenen Powerbanks); Ergebnis der Kundin mitteilen.",
+   "answer": "Name (#NNNN, FP4 Classic Slim, Basic Controller 5): die zwei Defekt-Videos in Instagram-Konversation Cxxxx auswerten und Ferndiagnose abschließen (laut Kundin Abschaltung nach ca. 1 Minute mit zwei verschiedenen Powerbanks); Ergebnis der Kundin mitteilen.",
+   "case": "K18"
+  },
+  {
+   "id": "T54",
+   "day": "2026-11-24",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Name informieren und wählen lassen: Größe L sofort oder Warten auf XL-Nachschub (Frage: Name (#NNNN, Ort) hat den Rock 3XL mit unserem DHL-Label zurückgeschickt und wartet auf den ihr zugesagten Rock XL. SMS (SMS-Team) meldet jetzt, dass das letzte XL-Stück für eine frühere Bestellung verbraucht wurde (Reservierungen sind dort nicht möglich), #NNNN steht auf 'missing",
+   "answer": "1) Name informieren und wählen lassen: Größe L sofort oder Warten auf XL-Nachschub",
+   "case": "K37"
+  },
+  {
+   "id": "T55",
+   "day": "2026-11-25",
+   "kind": "promise_followup",
+   "veit_decision": false,
+   "text": "Name (Instagram Cxxxx, frühere Bestellung #NNNN, Ort): Du hast ihr am 12.11. per Instagram geschrieben „könnte knapp werden aber wir versuchen es“ und nach der Variante gefragt. Sie hat „Slim in classic“ und ihre Adresse geschickt. Seitdem keine Antwort und keine Bestellung in Shopify. Das Instagram-Fenster ist zu: Antwort nur noch in der Instagram-App. Klären, ob Verkauf oder Geschenk, dann Beste",
+   "answer": "Name (Instagram Cxxxx, frühere Bestellung #NNNN, Ort): Du hast ihr am 12.11. per Instagram geschrieben „könnte knapp werden aber wir versuchen es“ und nach der Variante gefragt. Sie hat „Slim in classic“ und ihre Adresse geschickt. Seitdem keine Antwort und keine Bestellung in Shopify. Das Instagram",
+   "case": "K38"
+  },
+  {
+   "id": "T56",
+   "day": "2026-11-27",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: ihr ein anderes produkt oder rock anderer größe vorschlagen, mit 30% rabatt. rest store credit (Frage: Name (#NNNN, XL-Rock 199 €, Retoure am 4.8. bei SMS verbucht): Du hast am 8.10. die Erstattung von 199 € auf PayPal zugesagt, Shopify zeigt weiterhin keine Erstattung und die Kundin meldet am 20.11., dass nichts angekommen ist. Wie soll es weitergehen?)",
+   "answer": "Freitext: ihr ein anderes produkt oder rock anderer größe vorschlagen, mit 30% rabatt. rest store credit",
+   "case": "K39"
+  },
+  {
+   "id": "T57",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Bei SMS Sendungsnachweis/Zieladresse anfordern und Rock L + Powerbank 5000 als neues Paket nach Ort schicken lassen (Frage: Name (#NNNN, Rock M + Powerbank 5000, 211,60 € Klarna; deine Entscheidung: Größe L + Versand nach Ort) – SMS meldet jetzt, #NNNN und #NNNN seien bereits bearbeitet und an eine Adresse in Deutschland zugestellt, #NNNN/#NNNN seien nicht im SMS-Sys",
+   "answer": "1) Bei SMS Sendungsnachweis/Zieladresse anfordern und Rock L + Powerbank 5000 als neues Paket nach Ort schicken lassen",
+   "case": "K02"
+  },
+  {
+   "id": "T58",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) Nachforschungsauftrag bei DHL über SMS starten und Kunden informieren (Frage: Name (NL, Ort), Bestellung #NNNN (Crop Top Deep Cut / Wavy, 205,90 €), laut Shopify am 26.10. mit DHL eCommerce <Sendung>(Nummer im Fall) versendet, Kunde sagt, der Status habe sich seitdem nicht geändert und die Ware ist nicht angekommen. Wie sollen wir vorgehen?)",
+   "answer": "1) Nachforschungsauftrag bei DHL über SMS starten und Kunden informieren",
+   "case": "K40"
+  },
+  {
+   "id": "T59",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": false,
+   "text": "Bestellung #NNNN (Name, Ort, NL; Lagerreferenz (Nummer im Fall)_101): Bei SMS Fulfillment einen Nachforschungsauftrag bei DHL eCommerce für Sendung <Sendung>(Nummer im Fall) (versendet 26.10.2026) anstoßen lassen. Laut Kunden-Screenshot hat das Paket das DHL-Depot nie erreicht, bitte Übergabe an DHL prüfen. Ergebnis an Kunden in Conversation 3035 melden.",
+   "answer": "Bestellung #NNNN (Name, Ort, NL; Lagerreferenz (Nummer im Fall)_101): Bei SMS Fulfillment einen Nachforschungsauftrag bei DHL eCommerce für Sendung <Sendung>(Nummer im Fall) (versendet 26.10.2026) anstoßen lassen. Laut Kunden-Screenshot hat das Paket das DHL-Depot nie erreicht, bitte Übergabe an DHL",
+   "case": "K40"
+  },
+  {
+   "id": "T60",
+   "day": "2026-11-27",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: https://nebulite.io/app.apk (Frage: Name ((E-Mail im Fall), T-Shirt #NNNN, Handy ohne Google-Dienste) wartet auf den APK-Link, den wir ihm am 23.11. innerhalb von 1–2 Werktagen zugesagt haben; deine Antwort „check mit dem app chat auf claude“ kann ich nicht umsetzen, weil ich keinen Zugriff auf diesen Chat habe und der Link nirgends in)",
+   "answer": "Freitext: https://nebulite.io/app.apk",
+   "case": "K20"
+  },
+  {
+   "id": "T61",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: je nach version ist der controller erreichbar oder hinter einer naht.\nauch je nach version ein zengge controller, ODER ein SPxxx.\nzengge lassen sich oft wieder aufwecken indem man ON und dann RAINBOW auf der remote control drückt, während strom sicher an ist.\nwenn der contorller erreichbar ist, kannst du den sp648e von amazon (Siehe instructions für den affili",
+   "answer": "Freitext: je nach version ist der controller erreichbar oder hinter einer naht.\nauch je nach version ein zengge controller, ODER ein SPxxx.\nzengge lassen sich oft wieder aufwecken indem man ON und dann RAINBOW auf der remote control drückt, während strom sicher an ist.\nwenn der contorller erreichbar",
+   "case": "K41"
+  },
+  {
+   "id": "T62",
+   "day": "2026-11-27",
+   "kind": "collaboration",
+   "veit_decision": false,
+   "text": "GoAffPro: Rabattcode des Affiliates Name (Firma, (E-Mail im Fall)) von EV3 auf EC ändern (Veit-Entscheidung 27.11.2026). Auszahlung bleibt Shop-Gutschein, keine PayPal-Auszahlung einrichten.",
+   "answer": "GoAffPro: Rabattcode des Affiliates Name (Firma, (E-Mail im Fall)) von EV3 auf EC ändern (Veit-Entscheidung 27.11.2026). Auszahlung bleibt Shop-Gutschein, keine PayPal-Auszahlung einrichten.",
+   "case": "K42"
+  },
+  {
+   "id": "T63",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: siehe neue anweisung; schick ihm den amazon link und biete erstattung von 10€ an, dafür.\nhat er denn gecheckt dass die powerbank geht? wenn er einen b4 hat, die sind manchmal behindert und man muss ON und dann RAINBOW auf der fernbedienung drücken, damit er wieder an geht. dabei muss strom SICHER an sein; also am besten an einen laptop oder steckernetzteil ans",
+   "answer": "Freitext: siehe neue anweisung; schick ihm den amazon link und biete erstattung von 10€ an, dafür.\nhat er denn gecheckt dass die powerbank geht? wenn er einen b4 hat, die sind manchmal behindert und man muss ON und dann RAINBOW auf der fernbedienung drücken, damit er wieder an geht. dabei muss strom",
+   "case": "K43"
+  },
+  {
+   "id": "T64",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: rückfrage ob sie die schals denn richtig auflädt. mit einem USB-A auf USB-C kabel, da das ding keine PD aushandlung kann. wenn sie es also mit einem macbook oder so netzteil versucht zu laden, geht's nicht. (Frage: Name (#NNNN, 23.03.2025, geliefert 25.03.2025, 2× NebuLux Fur Scarf) meldet: beide Schals nach einem Abend komplett tot, Akku fest verbaut (kein st",
+   "answer": "Freitext: rückfrage ob sie die schals denn richtig auflädt. mit einem USB-A auf USB-C kabel, da das ding keine PD aushandlung kann. wenn sie es also mit einem macbook oder so netzteil versucht zu laden, geht's nicht.",
+   "case": "K44"
+  },
+  {
+   "id": "T65",
+   "day": "2026-11-27",
+   "kind": "supplier",
+   "veit_decision": false,
+   "text": "Name (#NNNN, Konversation 2842) laut Veit-Entscheidung vom 27.11. den Amazon-Link für einen kompatiblen Ersatz-Controller für die Fanny Pack 4 schicken: https://link.amazon/B0cknjngR. Kein Versand über SMS. Vorher klären, wie die am 23.11. zugesagte Kostenfreiheit eingehalten wird (z. B. Erstattung des Kaufpreises), und die Zusage nicht stillschweigend zurücknehmen.",
+   "answer": "Name (#NNNN, Konversation 2842) laut Veit-Entscheidung vom 27.11. den Amazon-Link für einen kompatiblen Ersatz-Controller für die Fanny Pack 4 schicken: https://link.amazon/B0cknjngR. Kein Versand über SMS. Vorher klären, wie die am 23.11. zugesagte Kostenfreiheit eingehalten wird (z. B. Erstattung ",
+   "case": "K45"
+  },
+  {
+   "id": "T66",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: habe ich schon direkt mit ihr geschrieben. check das und lerne daraus (Frage: Name (Cxxxx, Kauf #NNNN über Name, Fanny Pack 4 Classic Medium mit Controllerfehler; LED-Kabelbaum half nicht) will die defekte Tasche jetzt behalten statt sie mit deinem Label vom 10.10. gegen 109 € Erstattung zurückzuschicken, weil sie uns nicht mehr vertraut; Powerbank und 20-€-Gu",
+   "answer": "Freitext: habe ich schon direkt mit ihr geschrieben. check das und lerne daraus",
+   "case": "K46"
+  },
+  {
+   "id": "T67",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: extra money für express vom kunden verlangen, dann damit rausschicken. (Frage: Name T (Cxxxx/Cxxxx): Die Bauchtasche FP4 Classic Slim aus #NNNN (147,13 EUR per Shopify Payments bezahlt, nicht erstattet) ist am 7.10. als brauchbare Retoure 6519 zurück bei SMS. Name hat am 11.11. um Neuversand nach Ort gebeten (Daten in Mxxxx), der Ersatzauftrag #NNNN mit dersel",
+   "answer": "Freitext: extra money für express vom kunden verlangen, dann damit rausschicken.",
+   "case": "K47"
+  },
+  {
+   "id": "T68",
+   "day": "2026-11-27",
+   "kind": "refund_or_money",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: Freitext: prüfe paypal selbstständig. muss ja irgendwo zurcüerstattet worden sein. hat er die ware erhalten oder wie? dann muss er ne rechnung kriegen und MUSS das zahlen. (Frage: Name (#NNNN, 129 €) meldet: PayPal hat seinen Rückbuchungsfall zu seinen Gunsten entschieden und ihm das Geld gutgeschrieben, unser PayPal-Konto sei laut PayPal aber nicht belastet worden, als",
+   "answer": "Freitext: prüfe paypal selbstständig. muss ja irgendwo zurcüerstattet worden sein. hat er die ware erhalten oder wie? dann muss er ne rechnung kriegen und MUSS das zahlen.",
+   "case": "K48"
+  },
+  {
+   "id": "T69",
+   "day": "2026-11-27",
+   "kind": "refund_or_money",
+   "veit_decision": false,
+   "text": "Rechnung/Zahlungsaufforderung über 129 € für Bestellung #NNNN (Bauchtasche Wavy/Medium) an Name, (E-Mail im Fall), senden – Zahlungsweg gemäß Veits Antwort; Kunde wurde angekündigt: innerhalb von 1–2 Werktagen.",
+   "answer": "Rechnung/Zahlungsaufforderung über 129 € für Bestellung #NNNN (Bauchtasche Wavy/Medium) an Name, (E-Mail im Fall), senden – Zahlungsweg gemäß Veits Antwort; Kunde wurde angekündigt: innerhalb von 1–2 Werktagen.",
+   "case": "K48"
+  },
+  {
+   "id": "T70",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) SMS nach DHL-Express-Preis nach Ort fragen und Name den Aufpreis per Shopify-Zahlungslink/Rechnung zu #NNNN schicken (Frage: Name T (Cxxxx, FP4 Classic Slim aus #NNNN, Ersatzauftrag #NNNN unfulfilled, Ziel Ort): Ich habe ihm deine Entscheidung mitgeteilt (Express auf seine Kosten) und zugesagt, dass er Betrag und Zahlungsweg innerhalb von 1–2 Werktagen bekommt. Wie h",
+   "answer": "1) SMS nach DHL-Express-Preis nach Ort fragen und Name den Aufpreis per Shopify-Zahlungslink/Rechnung zu #NNNN schicken",
+   "case": "K47"
+  },
+  {
+   "id": "T71",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 1) SMS bitten, bei DPD eine Verlängerung der Lagerfrist bis nach dem 05.12. zu beantragen (Frage: Name (#NNNN, Ort, DPD (Nummer im Fall), versendet 23.11.) kann das Paket bis zur Abholfrist 03.12. nicht abholen, da sie bis 05.12. verreist ist, und bittet uns, den Rücklauf bei DPD zu verzögern. Wie gehen wir vor?)",
+   "answer": "1) SMS bitten, bei DPD eine Verlängerung der Lagerfrist bis nach dem 05.12. zu beantragen",
+   "case": "K49"
+  },
+  {
+   "id": "T72",
+   "day": "2026-11-27",
+   "kind": "goods_or_shipping",
+   "veit_decision": false,
+   "text": "SMS Fulfillment (SMS-Team/SMS-Team) bitten, bei DPD für Bestellung #NNNN (Referenz (Nummer im Fall)_101, Name, Ort, DPD (Nummer im Fall), versendet 23.11.2026) eine Verlängerung der Lagerfrist im Paketshop bis nach dem 05.12.2026 zu beantragen (aktuelle Abholfrist 03.12.); Bitte um Bestätigung. Ergebnis an Name in Konversation 3049 weitergeben – dringend, vor dem 03.12.",
+   "answer": "SMS Fulfillment (SMS-Team/SMS-Team) bitten, bei DPD für Bestellung #NNNN (Referenz (Nummer im Fall)_101, Name, Ort, DPD (Nummer im Fall), versendet 23.11.2026) eine Verlängerung der Lagerfrist im Paketshop bis nach dem 05.12.2026 zu beantragen (aktuelle Abholfrist 03.12.); Bitte um Bestätigung. Erge",
+   "case": "K49"
+  },
+  {
+   "id": "T73",
+   "day": "2026-11-28",
+   "kind": "other",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung vom 28.11.2026 umsetzen: Im alten Lexware-Konto „Funkelfetisch – Veit Name“ die acht Rechnungen zu Shopify #NNNN–#NNNN (Belege NNNNN–NNNNN) stornieren; danach die Eshop-Guide-Lexware-Office-App im Shopify-Shop deinstallieren. Verbindung bleibt getrennt, kein Altbestellungsimport, keine neuen Belege.",
+   "answer": "Veit-Entscheidung vom 28.11.2026 umsetzen: Im alten Lexware-Konto „Funkelfetisch – Veit Name“ die acht Rechnungen zu Shopify #NNNN–#NNNN (Belege NNNNN–NNNNN) stornieren; danach die Eshop-Guide-Lexware-Office-App im Shopify-Shop deinstallieren. Verbindung bleibt getrennt, kein Altbestellungsimport, k",
+   "case": "K50"
+  },
+  {
+   "id": "T74",
+   "day": "2026-11-28",
+   "kind": "promise_followup",
+   "veit_decision": true,
+   "text": "Veit-Entscheidung umsetzen: 3) Name mitteilen, dass @handle nicht geantwortet hat, und die Sache abschließen (Frage: Name (IG Name, keine Bestellung) hat uns am 14.11. und 27.11. erneut in seiner Story erwähnt; offen ist deine Zusage vom 28.10., dich zum Originalvideo und Track von @handle zu melden (Video per WhatsApp an die von ihm genannte Nummer (Nummer im Fall)). Wie soll es weitergehen?)",
+   "answer": "3) Name mitteilen, dass @handle nicht geantwortet hat, und die Sache abschließen",
+   "case": "K51"
+  }
+ ]
+}
