@@ -43,15 +43,18 @@ DECIDE = 'https://n8n.nebulite.io/webhook/phantasia-v2-decide'
 CEO_BERICHT = '/home/veit/.local/share/paperclip-ceo-berichte/ceo_bericht.py'
 DEFAULTS = {
     'todos': 'off',            # off | live
-    'todos_since': None,       # epoch seconds: only to-dos created at or after this time (None = all, the backfill)
+    'todos_since': None,       # epoch seconds: the switch time. A case with a to-do from then on goes over whole.
+    'backfill': False,         # also cases whose open to-dos are all older, slowly (backfill_* limits)
     'b_questions': 'off',      # off | shadow | live
     'paperclip_api': 'http://127.0.0.1:3100/api',
     'company_id': 'cdc74cb6-6a30-445d-a705-7ddc27cd22e0',
     'project_id': 'fda90781-7496-4077-ad0a-931b9cb7207d',   # NEBULITE
     'agent_id': '50f59294-3c68-4c37-bc18-dadc49b16611',     # NEBULITE_Owner
     'issue_status': 'todo',
-    'max_new_issues_per_run': 3,
-    'max_waiting_issues': 6,   # routed issues not yet started (backlog/todo); beyond that the card stays with Veit
+    'max_new_issues_per_run': 20,   # flood guard only: Veit answers in bursts (27.11.: 17 to-dos in 20 min)
+    'max_waiting_issues': 40,       # routed issues not yet started (backlog/todo); beyond that the card stays with Veit
+    'backfill_max_new_per_run': 2,
+    'backfill_max_waiting': 4,
 }
 CLOSED = ('done', 'cancelled')
 WAITING = ('backlog', 'todo')
@@ -379,6 +382,9 @@ def todo_block(items, names):
         answer = _norm(item.get('answer'))
         if answer and answer not in _norm(item['text']):
             lines.append(f"  Entscheidung: {scrub(clip(answer, 400), names)}")
+        if 'Stufe B (NEBULITE_Owner)' in item['text'] + answer:
+            lines.append("  Achtung: Diese Entscheidung traf NEBULITE_Owner nach Stufe B, nicht Veit. "
+                         "Sie deckt nur eine Umsetzung ohne Geld, Ware und Zusage.")
         kind = item.get('kind') if item.get('kind') not in (None, '', 'none', 'other') else 'ohne Einordnung'
         lines.append(f"  Art: {kind} · angelegt {when}")
     return '\n'.join(lines)
@@ -387,11 +393,12 @@ def todo_block(items, names):
 def question_block(cid, q, verdict, names):
     options = '\n'.join(f"  {i + 1}) {scrub(_norm(o), names)}" + (' (Empfehlung)' if i == verdict['rec_index'] else '')
                         for i, o in enumerate(q.get('options') or []))
-    link = f"{DECIDE}?c={cid}&t={quote(str(q.get('token') or ''))}&text=" + quote('Stufe B (NEBULITE_Owner): ')
+    text = quote('Stufe B (NEBULITE_Owner): ')
     return (f"Phantasia hat eine Frage gestellt, die nach `autonomie-stufen` Stufe B ist ({verdict['reason']}). "
             f"Sie geht an dich statt an Veit.\n\n> {scrub(clip(q.get('question'), 1200), names)}\n\n{options}\n\n"
-            "Antworte nur, wenn die Antwort ohne Geld, Ware und Zusage auskommt. Rufe dazu den Entscheidungslink auf "
-            f"und hänge deine Antwort an:\n`{link}<deine Antwort>`\n"
+            "Antworte nur, wenn die Antwort ohne Geld, Ware und Zusage auskommt. Rufe dazu den Entscheidungslink auf: "
+            f"`{DECIDE}?c={cid}&t=<token>&text={text}<deine Antwort>`. Das Token steht im Chatwoot-Fall im Attribut "
+            "`phantasia_question` (Feld `token`); es gehört nicht in Issues oder Kommentare. "
             "Die Notiz im Fall lautet dann „Veit-Entscheidung: Freitext: Stufe B (NEBULITE_Owner): …“, "
             "so erkennt Phantasia sie, und man sieht, dass du entschieden hast. Phantasia setzt sie danach im Fall um. "
             "Braucht die richtige Antwort doch Geld, Ware oder eine Zusage, antworte nicht über den Link, sondern "
@@ -406,10 +413,11 @@ HOW_TO = (
     "Aktion. Weicht die Ausführung ab (anderer Betrag, anderer Empfänger, neue Kosten), ist es Stufe C. "
     "Was nur Veit kann (Überweisung, sein eigener Login, physische Arbeit), ist Stufe D. "
     f"Stufe-B-Aktionen protokollierst du mit `python3 {CEO_BERICHT} stufe-b …`.\n"
-    "3. Kundenkontakt läuft über den Fall in Chatwoot, im Rahmen des Regelwerks. Keine zweite Antwort, "
-    "wenn Phantasia den Kunden schon informiert hat.\n"
-    "4. Fertig: Beleg ins Issue (Shopify-ID, SMS-Mail, Notiz). Sind alle offenen Aufgaben dieses Falls erledigt "
-    "oder überholt, das Label `veit-todo` im Fall entfernen und das Issue auf `done` setzen.\n"
+    "3. Kunden schreibt Phantasia. Du schreibst dem Kunden nur, wenn die Aufgabe selbst es verlangt (etwa einen "
+    "Code oder eine Sendungsnummer mitteilen), einmal, im Fall in Chatwoot. Alles Weitere beantwortet Phantasia.\n"
+    "4. Fertig: Beleg ins Issue (Shopify-ID, SMS-Mail, Notiz). Das Label `veit-todo` gilt für den ganzen Fall: "
+    "Entferne es erst, wenn alle offenen Aufgaben im Attribut `phantasia_todo` erledigt oder überholt sind, "
+    "dann das Issue auf `done` setzen.\n"
     "5. Personendaten bleiben in Chatwoot und Shopify. Hier stehen nur Fall- und Bestellnummern.")
 
 
@@ -475,44 +483,55 @@ def _deliver(pc, cfg, state, cid, conv, now, items=(), question=None, verdict=No
 
 
 def route_todos(pc, cfg, state, todo_convs, now, summary):
+    """A case with a to-do since the switch goes over whole, older open to-dos included: the label veit-todo is
+    per case, so the agent must see everything it would close. Cases with only older to-dos wait for the backfill."""
     since = cfg.get('todos_since')
-    pending = []
+    forward, backfill = [], []
     for conv in todo_convs or []:
         cid = int(conv['id'])
         case = state['cases'].get(str(cid)) or {}
-        new = [i for i in todo_items(conv) if i['key'] not in case.get('todos', {})
-               and (since is None or (i['at'] is not None and i['at'] >= since))]
-        if new:
-            pending.append((min(i['at'] or 0 for i in new), cid, conv, new))
-    if not pending:
+        open_items = [i for i in todo_items(conv) if i['key'] not in case.get('todos', {})]
+        if not open_items:
+            continue
+        fresh = [i for i in open_items if since is None or (i['at'] is not None and i['at'] >= since)]
+        if fresh:
+            forward.append((min(i['at'] or 0 for i in fresh), cid, conv, open_items))
+        elif cfg.get('backfill'):
+            backfill.append((min(i['at'] or 0 for i in open_items), cid, conv, open_items))
+    if not forward and not backfill:
         return
-    tracked = [i for c in state['cases'].values() for i in c.get('issues', [])]
     waiting = 0
-    for issue in tracked:
+    for issue in [i for c in state['cases'].values() for i in c.get('issues', [])]:
         if issue.get('status') not in CLOSED:
             try:
                 waiting += _issue_status(pc, issue, now) in WAITING
             except RoutingError:
                 waiting += 1  # unknown counts as waiting: pace rather than flood
-    made = [0]
+    made = {'all': 0, 'forward': 0, 'backfill': 0}
 
-    def budget():
-        if made[0] >= cfg['max_new_issues_per_run'] or waiting + made[0] >= cfg['max_waiting_issues']:
-            summary['todos_paced'] = summary.get('todos_paced', 0) + 1
-            return False
-        made[0] += 1
-        return True
+    def budget_for(kind, max_new, max_waiting):
+        def budget():
+            if made[kind] >= max_new or waiting + made['all'] >= max_waiting:
+                summary[kind + '_paced'] = summary.get(kind + '_paced', 0) + 1
+                return False
+            made[kind] += 1
+            made['all'] += 1
+            return True
+        return budget
 
-    for _, cid, conv, items in sorted(pending, key=lambda p: p[0]):
-        try:
-            issue = _deliver(pc, cfg, state, cid, conv, now, items=items, budget=budget)
-        except RoutingError as exc:
-            summary.setdefault('errors', []).append(f'C{cid}: {exc}')
-            continue
-        if issue:
-            for item in items:
-                _case(state, cid)['todos'][item['key']] = {'issue': issue['id'], 'at': now}
-            summary['todos_routed'] = summary.get('todos_routed', 0) + len(items)
+    plans = [(sorted(forward, key=lambda p: p[0]), budget_for('forward', cfg['max_new_issues_per_run'], cfg['max_waiting_issues'])),
+             (sorted(backfill, key=lambda p: p[0]), budget_for('backfill', cfg['backfill_max_new_per_run'], cfg['backfill_max_waiting']))]
+    for pending, budget in plans:
+        for _, cid, conv, items in pending:
+            try:
+                issue = _deliver(pc, cfg, state, cid, conv, now, items=items, budget=budget)
+            except RoutingError as exc:
+                summary.setdefault('errors', []).append(f'C{cid}: {exc}')
+                continue
+            if issue:
+                for item in items:
+                    _case(state, cid)['todos'][item['key']] = {'issue': issue['id'], 'at': now}
+                summary['todos_routed'] = summary.get('todos_routed', 0) + len(items)
 
 
 def handle_questions(pc, cfg, state, questions, now, shadow_path, summary):
