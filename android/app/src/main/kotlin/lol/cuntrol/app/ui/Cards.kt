@@ -271,27 +271,50 @@ fun SupportCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boole
     }
 }
 
-/** A question from a Claude Desktop chat. It can only be opened on srv0 or hidden; the answer is given in the chat. */
+/**
+ * A question from a Claude Desktop chat. A chat that waits through the Cuntrol Stop hook
+ * ([InboxCard.answerable]) takes the answer here and wakes up with it; any other chat is
+ * opened on srv0 and answered there.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClaudeCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boolean, toast: (String) -> Unit) {
     val p = palette
     val mine = ops.filter { it.cardId == c.id }
     val opening = mine.any { it.kind == OpKind.INBOX_OPEN && it.state.active }
+    val here = answeredHere(c, ops)
+    val answering = c.isOpen && c.answerable && !here
+    var confirm by rememberSaveable(c.instanceKey) { mutableStateOf<Int?>(null) }
+    var draft by rememberSaveable(c.instanceKey + ":draft") { mutableStateOf("") }
+    var confirmText by rememberSaveable(c.instanceKey + ":ct") { mutableStateOf(false) }
     Surface(modifier = if (focused) Modifier.border(3.dp, p.inboxAccent, RoundedCornerShape(14.dp)) else Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Md(c.title, Modifier.weight(1f))
-            if (!c.isOpen) Badge("Beantwortet", "ok")
+            if (!c.isOpen) Badge("Beantwortet", "ok") else if (here) Badge("Im Ausgang", "inbox")
         }
         Muted("gefragt ${agoIso(c.askedAt)}", Modifier.padding(top = 2.dp))
-        if (c.options.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+        if (answering) {
+            c.options.forEachIndexed { i, o ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp))
+                    .border(1.dp, p.line, RoundedCornerShape(10.dp)).background(p.surface)
+                    .clickable { confirm = i }.heightIn(min = 48.dp).padding(12.dp)) { Text(o, color = p.ink) }
+            }
+            OutlinedTextField(draft, { if (it.length <= 4000) draft = it }, Modifier.fillMaxWidth().padding(top = 6.dp),
+                placeholder = { Text("Deine Antwort an den Chat …") }, minLines = 2)
+            Outline("Antwort senden", enabled = draft.isNotBlank()) { confirmText = true }
+            Muted("Geht direkt an den wartenden Chat; er wacht damit auf und arbeitet weiter.", Modifier.padding(top = 4.dp))
+        } else if (c.options.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
             c.options.forEach { o ->
                 Text(o, color = p.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp)
                     .clip(RoundedCornerShape(999.dp)).border(1.dp, p.line, RoundedCornerShape(999.dp)).padding(horizontal = 10.dp, vertical = 2.dp))
             }
         }
-        if (!c.isOpen && c.answer != null) Text("Antwort: ${c.answer}", color = p.ok, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
-        if (c.isOpen) Muted("Die Antwort gibst du im Chat auf srv0. Von hier aus kannst du ihn nur dort öffnen oder ausblenden.", Modifier.padding(top = 6.dp))
+        c.sent?.let { s ->
+            Text("${s.answer} — ${s.message.ifEmpty { "wird gesendet …" }}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
+                color = when (s.result) { "saved" -> p.ok; "failed" -> p.err; else -> p.unclear })
+        }
+        if (!c.isOpen && c.answer != null && c.sent == null) Text("Antwort: ${c.answer}", color = p.ok, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+        if (c.isOpen && !c.answerable && !here) Muted(c.answerNote ?: "Die Antwort gibst du im Chat auf srv0. Von hier aus kannst du ihn nur dort öffnen oder ausblenden.", Modifier.padding(top = 6.dp))
         mine.filter { it.state != OpState.DONE }.forEach { OpLine(it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center, modifier = Modifier.padding(top = 4.dp)) {
             if (c.isOpen) Outline(if (opening) "Öffnen wartet …" else "Auf srv0 öffnen", enabled = !opening) {
@@ -301,6 +324,16 @@ fun ClaudeCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boolea
                 queue(toast, online, if (c.dismissed) "Wird wieder angezeigt." else "Ausgeblendet.") { Repo.dismiss(c, c.dismissed) }
             }
         }
+    }
+    confirm?.let { i ->
+        ConfirmSend("Antwort senden?", "${c.chatTitle.ifEmpty { c.project }}\n\n„${c.options.getOrElse(i) { "" }}“" +
+            (if (online) "" else "\n\nOhne Netz wartet die Antwort im Ausgang. Sie geht nur an genau diese Frage."),
+            onConfirm = { queue(toast, online, "Geht an den wartenden Chat.") { Repo.answer(c, i, null) } }, onDismiss = { confirm = null })
+    }
+    if (confirmText) {
+        ConfirmSend("Antwort senden?", "${c.chatTitle.ifEmpty { c.project }}\n\n${draft.trim()}",
+            onConfirm = { queue(toast, online, "Geht an den wartenden Chat.") { Repo.answer(c, null, draft).also { draft = "" } } },
+            onDismiss = { confirmText = false })
     }
 }
 

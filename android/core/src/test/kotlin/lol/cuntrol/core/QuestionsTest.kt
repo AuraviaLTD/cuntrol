@@ -184,6 +184,23 @@ class QuestionsTest {
         assertEquals(claude.id, (resolveAnswer(data, q.target, q.pin, null, null, null) as Resolved.Claude).card.id)
     }
 
+    @Test fun `a waiting claude chat is answered like a support decision, any other only opened`() {
+        // cuntrol/inbox.py publishes `answerable` while the chat's Stop-hook waiter waits for this question.
+        val waiting = claudeCard("claude:local_x:toolu_2", answerable = true, options = listOf("Ja, deployen", "Nein"))
+        val data = sync(emptyList(), listOf(waiting, claudeCard()))
+        val qs = questionsOf(data, emptyList()).filter { it.channel == Channel.CLAUDE }.associateBy { it.target.id }
+        val q = qs.getValue(waiting.id)
+        assertEquals(ReplyMode.SUPPORT, q.reply)
+        assertTrue(q.freeText)
+        val chosen = resolveAnswer(data, q.target, q.pin, 0, "Ja, deployen", null) as Resolved.Support
+        assertEquals(waiting.id to 0, chosen.card.id to chosen.option)
+        assertEquals(ReplyMode.CLAUDE, qs.getValue("claude:local_x:toolu_1").reply)
+
+        val outbox = Outbox(MemoryOutboxStore())
+        assertEquals("Ja, deployen", outbox.inboxAnswer(waiting, option = 0).label)
+        kotlin.test.assertFailsWith<OutboxRejected> { outbox.inboxAnswer(claudeCard(), text = "Ja") }
+    }
+
     @Test fun `reply field text maps chips and numbers to options`() {
         val options = listOf("Erstatten", "Ersatz schicken", "Ablehnen")
         assertEquals(1, optionFromReply(chipLabel(1, "Ersatz schicken"), options))

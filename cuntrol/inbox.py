@@ -7,7 +7,9 @@ inbox feeder writes and adds three things the cockpit cannot do safely:
   decision page with the token it stored for that card; a client never sends a
   URL or token. No retry after an unclear result.
 * Claude Desktop questions get "Auf srv0 öffnen": the host opens that exact chat
-  in Claude Desktop. The answer itself is given in the chat, by the person.
+  in Claude Desktop. A `wrap_up` question whose chat waits through the Cuntrol
+  Stop hook (`cuntrol.claude_wait`) is also answered on the card: the answer is
+  handed to that waiter, which wakes the chat with it (`cuntrol.claude_answers`).
 * Web Push to the browsers the owner subscribed (Windows, Android).
 
 Everything is under /inbox/, so a tunnel can expose this server and nothing else.
@@ -30,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
-from . import webpush
+from . import claude_answers, webpush
 
 WEB = Path(__file__).with_name('web')
 STATIC = {
@@ -47,6 +49,8 @@ COOKIE = 'cuntrol_inbox'
 PUBLIC_FIELDS = ('id', 'title', 'project', 'kind', 'status', 'needs_owner', 'outcome', 'next', 'urgency', 'parent_id')
 PUBLIC_INBOX = ('type', 'chat', 'chat_title', 'options', 'recommended', 'customer', 'question', 'case',
                 'asked_at', 'answered_at', 'answer', 'last_activity', 'todo_kind')
+CLAUDE_QUESTION = re.compile(r'^claude:(local_[0-9a-f-]{36}):(toolu_[A-Za-z0-9_-]{8,80})$')  # a wrap_up question
+CLAUDE_PICKUP_SECONDS = 8
 
 
 def secret_file(path, size=32):
@@ -69,6 +73,11 @@ def write_json(path, data):
     with os.fdopen(fd, 'w') as handle:
         json.dump(data, handle, ensure_ascii=False)
     os.replace(tmp, path)
+
+
+CLAUDE_DELIVERED = 'Zugestellt: Der wartende Chat hat deine Antwort abgeholt und wird damit geweckt.'
+CLAUDE_UNCLAIMED = ('Übergeben, aber der Chat hat sie noch nicht abgeholt. Sie geht an ihn, sobald er wieder '
+                    'auf diese Frage wartet; sonst bitte im Chat antworten.')
 
 
 class InstanceChanged(ValueError):
@@ -101,6 +110,8 @@ class Inbox:
         self.remind = {k: float(v) for k, v in (cfg.get('remind_hours') or {}).items()}
         self.quiet_hours = tuple(cfg.get('quiet_hours', (23, 8)))
         self.fetch = cfg.get('_fetch') or self._fetch
+        self.claude_root = Path(cfg.get('claude_answers') or claude_answers.ROOT)
+        self.pickup_seconds = float(cfg.get('claude_pickup_seconds', CLAUDE_PICKUP_SECONDS))
         self.lock = threading.Lock()
         self.closed = threading.Event()
         self.data_file = self.state / 'inbox.json'
@@ -112,7 +123,9 @@ class Inbox:
             self.data.setdefault(key, {})
         self.data.setdefault('subscriptions', [])
         for sent in self.data['sent'].values():
-            if sent.get('result') == 'sending':  # interrupted by a restart: may have reached n8n
+            if sent.get('result') == 'sending' and sent.get('route') == 'claude':
+                sent.update(result='unknown', message=CLAUDE_UNCLAIMED)
+            elif sent.get('result') == 'sending':  # interrupted by a restart: may have reached n8n
                 sent.update(result='unknown', message='Unklar, ob die Antwort angekommen ist. Bitte auf der Entscheidungsseite prüfen.')
         self.vapid = webpush.Vapid(self.state / 'vapid.pem', cfg.get('vapid_subject', 'https://cuntrol.lol')) if webpush.AVAILABLE else None
         self.sender = cfg.get('_send') or (lambda sub, payload: webpush.send(self.vapid, sub, payload))
@@ -186,12 +199,87 @@ class Inbox:
                 card['previous_answer'] = earlier.get('answer', '')
         card['dismissed'] = self.dismissed_for(record)
         card['instance_key'] = self.instance_key(record)
+        if info.get('type') == 'claude':
+            card['answerable'] = self.claude_answerable(record)
+            if record.get('needs_owner') is True and not card['answerable'] and not sent:
+                card['answer_note'] = ('Antwort nur im Chat: Diese Frage hält den Chat mitten im Ablauf an.'
+                                       if not self.claude_question(record) else
+                                       'Antwort nur im Chat: Der Chat wartet gerade nicht über Cuntrol auf eine Antwort.')
         if info.get('type') in ('phantasia', 'todo', 'sms_wait') and self.case_url and isinstance(info.get('case'), int):
             card['case_url'] = f"{self.case_url}{info['case']}"
         if info.get('type') == 'phantasia':
             if self.decide_url and info.get('token') and record.get('needs_owner'):
                 card['page_url'] = self.decide_url + '?' + urlencode({'c': info['case'], 't': info['token']})
         return card
+
+    # ------------------------------------------------------------ Claude answers
+
+    @staticmethod
+    def claude_question(record):
+        """(chat, tool id) of a wrap_up question card, else None (AskUserQuestion blocks mid-turn)."""
+        match = CLAUDE_QUESTION.match(str(record.get('id', '')))
+        if not match or (record.get('inbox') or {}).get('type') != 'claude':
+            return None
+        return match.group(1), match.group(2)
+
+    def claude_answerable(self, record):
+        """True while the chat's waiter waits for exactly this question and nothing was sent for it."""
+        found = self.claude_question(record)
+        if not found or record.get('needs_owner') is not True or self.sent_for(record):
+            return False
+        return claude_answers.waits_for(self.claude_root, *found)
+
+    def _settle_claude(self, record):
+        """Inside the lock: a handed-over answer the waiter has delivered since reads as delivered."""
+        sent = self.sent_for(record)
+        found = self.claude_question(record)
+        if not found or not sent or sent.get('route') != 'claude' or sent.get('result') not in ('sending', 'unknown'):
+            return False
+        if not claude_answers.delivered(self.claude_root, found[1]):
+            return False
+        sent.update(result='saved', message=CLAUDE_DELIVERED)
+        return True
+
+    def answer_claude(self, card_id, option=None, text=None, instance=None, op=None):
+        """Hand an answer to the chat's waiter and wait briefly until it confirms the pickup."""
+        with self.lock:
+            record = self.raw_cards().get(card_id)
+            found = self.claude_question(record or {})
+            if not record or not found or record.get('needs_owner') is not True:
+                raise ValueError('Diese Frage ist nicht mehr offen.')
+            self._check_instance(record, instance)
+            if (self.sent_for(record) or {}).get('result') in ('sending', 'saved', 'unknown', 'closed'):
+                raise ValueError('Für diese Frage wurde schon eine Antwort gesendet.')
+            options = (record['inbox'].get('options') or [])
+            if isinstance(option, int) and not isinstance(option, bool) and 0 <= option < len(options):
+                answer = str(options[option])
+                if isinstance(text, str) and text.strip() and text.strip() != answer:
+                    answer = f'{answer}\n{text.strip()}'
+            elif isinstance(text, str) and 0 < len(text.strip()) <= claude_answers.ANSWER_MAX:
+                answer = text.strip()
+            else:
+                raise ValueError('Bitte eine Option wählen oder eine Antwort schreiben.')
+            if not claude_answers.waits_for(self.claude_root, *found):
+                raise ValueError('Dieser Chat wartet gerade nicht über Cuntrol auf eine Antwort. '
+                                 'Bitte im Chat antworten („Auf srv0 öffnen“). Nichts gesendet.')
+            claude_answers.put_answer(self.claude_root, found[0], found[1], card_id, record.get('title', ''), answer)
+            self.data['sent'][card_id] = {'at': int(time.time()), 'answer': answer[:300], 'result': 'sending',
+                                          'route': 'claude', 'instance': self.instance(record),
+                                          'message': 'An den wartenden Chat übergeben …'}
+            if isinstance(op, str) and 0 < len(op) <= 128:
+                self.data['sent'][card_id]['op'] = op
+            self.save()
+        deadline = time.time() + self.pickup_seconds
+        while not claude_answers.delivered(self.claude_root, found[1]) and time.time() < deadline:
+            time.sleep(0.25)
+        with self.lock:
+            entry = self.data['sent'][card_id]
+            if claude_answers.delivered(self.claude_root, found[1]):
+                entry.update(result='saved', message=CLAUDE_DELIVERED)
+            else:
+                entry.update(result='unknown', message=CLAUDE_UNCLAIMED)
+            self.save()
+            return {'ok': entry['result'] == 'saved', 'result': entry['result'], 'message': entry['message']}
 
     def is_open(self, record):
         sent = self.sent_for(record) or {}
@@ -205,7 +293,10 @@ class Inbox:
         except (OSError, ValueError):
             feeder = {'errors': ['Der Status des Feeders ist nicht lesbar.']}
         with self.lock:
-            cards = [self.public(r) for r in self.raw_cards().values()]
+            records = list(self.raw_cards().values())
+            if any([self._settle_claude(r) for r in records]):
+                self.save()
+            cards = [self.public(r) for r in records]
             subs = len(self.data['subscriptions'])
         return {'csrf': csrf or self.csrf, 'now': int(time.time()), 'feeder': feeder, 'cards': cards,
                 'push': {'available': bool(self.vapid), 'key': self.vapid.public_key if self.vapid else None, 'subscriptions': subs}}
@@ -249,7 +340,10 @@ class Inbox:
 
     def answer(self, card_id, option=None, text=None, instance=None, op=None):
         """Answer a Phantasia question once. `instance` (from `instance_key`) pins the answer to
-        the question the person saw; `op` is the caller's own id, stored with the result."""
+        the question the person saw; `op` is the caller's own id, stored with the result.
+        A Claude card goes to `answer_claude`."""
+        if self.claude_question(self.raw_cards().get(card_id) or {}):
+            return self.answer_claude(card_id, option, text, instance=instance, op=op)
         if not self.decide_url:
             raise ValueError('Für Phantasia ist keine Entscheidungsseite eingerichtet.')
         with self.lock:

@@ -248,15 +248,16 @@ class Outbox(
     }
 
     fun inboxAnswer(card: InboxCard, option: Int? = null, text: String? = null): Op {
-        if (!card.isSupport) throw OutboxRejected("Nur Support-Entscheidungen werden hier beantwortet.")
+        val claude = card.isClaude && card.answerable
+        if (!card.isSupport && !claude) throw OutboxRejected("Nur Support-Entscheidungen und wartende Claude-Chats werden hier beantwortet.")
         if (!card.isOpen) throw OutboxRejected("Diese Frage ist nicht mehr offen.")
         val label = when {
             option != null -> {
                 if (option !in card.options.indices) throw OutboxRejected("Diese Option gibt es nicht.")
-                "${option + 1}) ${card.options[option]}"
+                if (claude) card.options[option] else "${option + 1}) ${card.options[option]}"
             }
-            text != null && text.trim().length in 1..2000 -> text.trim()
-            else -> throw OutboxRejected("Bitte eine Option wählen oder eine Anweisung schreiben.")
+            text != null && text.trim().length in 1..(if (claude) 4000 else 2000) -> text.trim()
+            else -> throw OutboxRejected("Bitte eine Option wählen oder eine Antwort schreiben.")
         }
         if (forCard(card.id).any { it.kind == OpKind.INBOX_ANSWER && it.expected == card.instanceKey && blocksAnother(it) }) {
             throw OutboxRejected("Für diese Frage ist schon eine Antwort im Ausgang.")

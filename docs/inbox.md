@@ -23,11 +23,51 @@ small server, so a tunnel can expose the inbox without exposing the cockpit.
     never retried and the card links to the decision page instead.
   - Claude: "Auf srv0 öffnen" brings the exact chat to the front of Claude
     Desktop on this host (`claude-desktop claude://claude.ai/epitaxy/<id>`).
-    The answer is given in the chat. Nothing outside the app can answer a chat.
+    A `wrap_up` question is also answered on the card while its chat waits
+    through the Cuntrol Stop hook (below): the card then shows the options and a
+    text field (`answerable`), and the answer wakes the chat. Without a waiting
+    hook (older chats, `AskUserQuestion`, which stops the chat mid-turn) the
+    answer is given in the chat, and the card says why (`answer_note`).
   - Web Push (VAPID, RFC 8291; needs the `cryptography` package): new
     questions are pushed to subscribed browsers; open support decisions are
     reminded every `remind_hours` outside `quiet_hours`. A newly subscribed
     device starts quiet. Tapping a notification opens the card.
+
+## Answers on Claude cards (Stop hook)
+
+Nothing outside Claude Desktop can type into a chat, but a Claude Code hook can
+wake one. `bin/cuntrol-claude-wait` runs as an `asyncRewake` Stop hook
+(`cuntrol/claude_wait.py`). When a turn ends with an open `wrap_up` question,
+or the chat has open `cuntrol notify` cards (`chat=local_…` in their evidence),
+it registers as the chat's waiter under `~/.local/state/cuntrol-inbox/claude/`
+and waits in the background:
+
+- The inbox writes the answer (`/inbox/api/answer`, app op `inbox_answer`) into
+  `answers/<tool_id>.json` only while that waiter waits for exactly this
+  question, after login, CSRF and the instance check. The folder is 0700, the
+  files 0600; the waiter trusts nothing else.
+- The waiter claims the answer once, writes `delivered/<tool_id>.json` and
+  exits; only its own code becomes 2, which wakes the chat with the answer as
+  hook feedback. The card shows "Zugestellt", and the feeder closes the question
+  with it. An answer the waiter has not picked up within 8 s reads as handed
+  over, not delivered; it goes to the chat when it waits for that question again.
+- A notify answer (stored in the cockpit's `replies`) wakes the chat too, unless
+  the chat already read it with `cuntrol notify --answer` before its turn ended.
+- The waiter stops without a word when the chat moves on by itself (a new
+  message or another wake), when its Claude process is gone, or after 96 hours.
+  Every other outcome, errors included, exits 0 and wakes nobody. Log:
+  `~/.local/state/cuntrol-inbox/claude/wait.log`.
+
+Settings entry in `~/.claude/settings.json` (only chats started after the entry
+get it; the answer text reaches the chat as the owner's hook feedback):
+
+```json
+"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "~/git/cuntrol/bin/cuntrol-claude-wait",
+  "asyncRewake": true, "timeout": 349200}]}]}
+```
+
+To remove it, delete that entry (or restore the backup taken before it was
+added). Cards then fall back to "Auf srv0 öffnen".
 
 ## Configuration
 
