@@ -153,7 +153,9 @@ def _deliver(card, request_id, text, response, board_user_id):
         if (not current or current.get("issueId") != issue_id or current.get("status") != "pending"
                 or current.get("companyId") != COMPANY
                 or current.get("kind") not in ("ask_user_questions", "request_confirmation")
-                or current.get("effectiveResolverPolicy") not in ("human_only", "board_only")
+                # "anyone": an agent or a person may answer. The projection shows such a
+                # question only once it stayed open past the CEO's chance to take it.
+                or current.get("effectiveResolverPolicy") not in ("human_only", "board_only", "anyone")
                 or current.get("addresseeAgentId") or current.get("addresseeUserId") not in (None, board_user_id)):
             raise ReplyError("Diese Entscheidung ist nicht mehr als Nutzerantwort offen.")
         if response is not None:
