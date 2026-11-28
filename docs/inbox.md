@@ -11,6 +11,17 @@ small server, so a tunnel can expose the inbox without exposing the cockpit.
     question of a chat becomes its own card, plus one parent card per chat with
     its latest summary. A later message typed by the owner, or the tool's
     answer, closes a card; injected turns (other sessions, schedules) do not.
+    A question the same chat also sent as `cuntrol notify` (as
+    `~/.claude/CLAUDE.md` asks) gets no card: the notify card in "Für mich"
+    carries the key and the recommendation, and an answer on it wakes the chat
+    too. "Also sent" means a notify card of that chat, in any state, created
+    within `notify_same_minutes` (default 5) of the question; within
+    `notify_window_minutes` (default 120) one that carries most of the
+    question's words; later an open one that does. Questions further than a few
+    minutes from a notify card were mostly other questions (measured 21–28
+    Nov), hence the words. `--priority low` result messages ask nothing and do
+    not count. The feeder status reports the hidden open questions as
+    `claude_as_notify`.
     Reads the app's local session index and transcripts. Both formats are
     undocumented and may change with an app update; the status file then
     reports the error and the previous cards stay.
