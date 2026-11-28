@@ -82,7 +82,8 @@ class FeederRunTests(unittest.TestCase):
         self.todos = []
         self.waiting = []
         self.config = {'records': str(root / 'records'), 'state': str(root / 'state'),
-                       'claude': {'index_glob': str(self.index / 'local_*.json'), 'projects_dir': str(self.projects)},
+                       'claude': {'index_glob': str(self.index / 'local_*.json'), 'projects_dir': str(self.projects),
+                                  'notify_records': str(root / 'notify')},
                        'phantasia': {'enabled': True, 'bridge_state': str(self.bridge_state)}}
 
     def tearDown(self):
@@ -123,6 +124,64 @@ class FeederRunTests(unittest.TestCase):
                               'sources': [{'path': self.config['records'], 'visibility': 'private', 'replies': False}]})
         self.assertEqual(len(cards), 3)
         self.assertFalse(any('thread_id' in c or c.get('choices') or 'inbox' in c for c in cards))
+
+    def notify(self, name, at, chat=CHAT, title='Ship the release today? Recommendation: yes',
+               status='Waiting', urgency=None):
+        """A `cuntrol notify` record as cuntrol/notify.py writes it."""
+        folder = Path(self.config['claude']['notify_records'])
+        folder.mkdir(exist_ok=True)
+        evidence = f'Quelle: cuntrol notify; angelegt {at}' + (f'; chat={chat}' if chat else '')
+        record = {'id': f'notify-{name}', 'kind': 'Execution', 'title': title, 'outcome': title, 'status': status,
+                  'needs_owner': status != 'Done', 'evidence': evidence, 'verified_at': at}
+        if urgency:
+            record['urgency'] = urgency
+        (folder / f'notify-{name}.json').write_text(json.dumps(record))
+
+    def test_a_question_also_sent_as_notify_gets_no_card(self):
+        self.notify('ship', '2026-01-01T09:59:40Z')  # seconds before the question, as CLAUDE.md asks
+        status = feeder.run(self.config, self.bridge([]), self.now)
+        self.assertEqual((status['claude_open'], status['claude_as_notify']), (0, 1))
+        self.assertNotIn(f'claude:{CHAT}:t1', self.records())
+
+    def test_a_notify_card_closed_later_keeps_the_question_hidden(self):
+        # Answered on the notify card, the chat gets the answer as an injected turn: its own
+        # question stays open in the transcript and must not come back after `--done`.
+        self.notify('ship', '2026-01-01T09:59:50Z', status='Done')
+        feeder.run(self.config, self.bridge([]), self.now)
+        self.assertNotIn(f'claude:{CHAT}:t1', self.records())
+
+    def test_within_two_hours_only_the_same_words_hide_a_question(self):
+        self.transcript.write_text(wrap('t1', '2026-01-01T10:00:00Z', 'Soll ich die Stromdiagnose heute live deployen?',
+                                        ['Ja']) + '\n')
+        self.notify('other', '2026-01-01T08:30:00Z', title='Rotate the backup disk? Recommendation: yes')
+        feeder.run(self.config, self.bridge([]), self.now)
+        self.assertIn(f'claude:{CHAT}:t1', self.records())
+        self.notify('deploy', '2026-01-01T08:40:00Z', status='Done',
+                    title='Stromdiagnose ist fertig. Darf ich sie live deployen? Empfehlung: ja')
+        feeder.run(self.config, self.bridge([]), self.now + 60)
+        self.assertNotIn(f'claude:{CHAT}:t1', self.records())
+
+    def test_other_chats_old_cards_and_result_messages_do_not_hide_a_question(self):
+        self.notify('other', '2026-01-01T10:00:00Z', chat='local_99999999-2222-3333-4444-555555555555')
+        self.notify('nochat', '2026-01-01T10:00:00Z', chat=None)
+        self.notify('result', '2026-01-01T10:00:00Z', urgency='low', title='Done: released.')
+        self.notify('old', '2026-01-01T07:00:00Z', status='Done')  # three hours before, closed
+        self.notify('unrelated', '2026-01-01T06:00:00Z', title='Rotate the backup disk? Recommendation: yes')
+        status = feeder.run(self.config, self.bridge([]), self.now)
+        self.assertEqual((status['claude_open'], status['claude_as_notify']), (1, 0))
+        self.assertIn(f'claude:{CHAT}:t1', self.records())
+
+    def test_an_open_notify_card_with_the_same_words_hides_a_later_question(self):
+        self.transcript.write_text(wrap('t1', '2026-01-01T10:00:00Z', 'Soll ich die Stromdiagnose heute live deployen?',
+                                        ['Ja']) + '\n')
+        self.notify('deploy', '2026-01-01T05:00:00Z',
+                    title='Stromdiagnose ist fertig. Darf ich sie live deployen? Empfehlung: ja')
+        feeder.run(self.config, self.bridge([]), self.now)
+        self.assertNotIn(f'claude:{CHAT}:t1', self.records())
+        self.notify('deploy', '2026-01-01T05:00:00Z', status='Done',
+                    title='Stromdiagnose ist fertig. Darf ich sie live deployen? Empfehlung: ja')
+        feeder.run(self.config, self.bridge([]), self.now + 60)
+        self.assertIn(f'claude:{CHAT}:t1', self.records())  # closed hours apart: a new question
 
     def test_answered_phantasia_question_stays_one_day_and_failures_keep_cards(self):
         question = {'id': 'k1', 'token': 'tok', 'question': 'Refund?', 'options': ['Yes']}

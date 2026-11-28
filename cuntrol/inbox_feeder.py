@@ -6,8 +6,12 @@ object that only the inbox server reads. Cuntrol's importer drops that object.
 Claude Desktop: reads the app's local session index and the chat transcripts
 (both undocumented formats). Every `wrap_up` question and every
 `AskUserQuestion` question becomes its own card; a later human message or the
-tool's answer closes it. Phantasia: reads open owner questions from Chatwoot
-through the existing owner bridge, without changing anything there.
+tool's answer closes it. A question the same chat also sent as `cuntrol notify`
+(within five minutes, or within two hours or still open with the same words)
+gets no card: the notify card has the key and the recommendation.
+
+Phantasia: reads open owner questions from Chatwoot through the existing owner
+bridge, without changing anything there.
 
 A failing reader never reads as "everything answered": its previous cards stay
 and the status file reports the error.
@@ -32,6 +36,20 @@ HOME = Path.home()
 LOCAL_ID = re.compile(r'^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 KEEP_ANSWERED = 24 * 3600
 PARSER_VERSION = 5  # bump when chat_questions changes, so cached transcripts are read again
+# A chat question that the same chat also sent as `cuntrol notify` (as ~/.claude/CLAUDE.md asks)
+# gets no card of its own: the notify card in "Für mich" has the key and the recommendation,
+# and an answer on it wakes the chat too (claude_wait).
+NOTIFY_RECORDS = HOME / '.local/state/cuntrol-notify/records'
+# Measured 21-28 Nov: of 49 such pairs within five minutes, 48 came within one; questions 5 to
+# 120 minutes from a notify card were mostly other questions, so there the words must match too.
+NOTIFY_SAME = 5 * 60
+NOTIFY_WINDOW = 2 * 3600
+NOTIFY_CHAT = re.compile(r'chat=(local_[0-9a-f-]{36})')
+NOTIFY_AT = re.compile(r'angelegt (\S+?)(?:;|$)')
+STOPWORDS = frozenset('''soll sollen ich du wir das die der den dem des und oder mit auf für von vom zum zur ein eine
+    einen einem einer nicht noch auch dann wenn damit dass also schon jetzt heute bitte darf kann will wird werden
+    sind ist hat haben gibt alle allen beim nach über unter this that with your should then into from have will
+    what which shall'''.split())
 
 
 def iso(ts):
@@ -159,14 +177,73 @@ def close_delivered(questions, answers):
     return out
 
 
+def words(text):
+    """The content words of a text, for comparing a chat question with a notify card."""
+    return {w for w in re.findall(r'[^\W_][\w./-]{3,}', str(text or '').lower()) if w not in STOPWORDS}
+
+
+def notify_questions(path):
+    """{chat: [card]}: the `cuntrol notify` cards each chat sent, in any state, except
+    `--priority low` result messages (they ask nothing). A card: {id, at, open, words}."""
+    out = {}
+    try:
+        files = list(Path(path).glob('notify-*.json'))
+    except OSError:
+        return out
+    for file in files:
+        try:
+            record = json.loads(file.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get('urgency') == 'low':
+            continue
+        evidence = str(record.get('evidence') or '')
+        chat, at = NOTIFY_CHAT.search(evidence), NOTIFY_AT.search(evidence)
+        if not chat:
+            continue
+        out.setdefault(chat.group(1), []).append({
+            'id': record.get('id'), 'open': record.get('status') != 'Done',
+            'at': parse_time(at.group(1)) if at else parse_time(record.get('verified_at')),
+            'words': words(f"{record.get('title') or ''} {record.get('outcome') or ''}")})
+    return out
+
+
+def asked_as_notify(question, cards, same=NOTIFY_SAME, window=NOTIFY_WINDOW):
+    """The id of the chat's notify card this question repeats, or None.
+
+    A card of the same chat created within `same` of the question, in any state: a card
+    closed with `--done` while the chat question is still open must not bring that
+    question back. Within `window` also, when it carries most of the question's words.
+    Later, only an open card that carries them.
+    """
+    asked = words(question.get('question'))
+
+    def worded(card, least):
+        common = asked & card['words']
+        return len(common) >= least and len(common) >= 0.6 * len(asked)
+
+    for card in cards:
+        apart = abs(card['at'] - question['asked_at']) if card['at'] else None
+        if apart is not None and (apart <= same or (apart <= window and worded(card, 2))):
+            return card['id']
+    for card in cards:
+        if card['open'] and worded(card, 3):
+            return card['id']
+    return None
+
+
 def project_name(cwd):
     if '/scratch-workspaces/' in cwd or not cwd:
         return 'Claude · ohne Projekt'
     return os.path.basename(cwd.rstrip('/')) or 'Claude'
 
 
-def claude_records(cfg, cache, now, previous=None):
-    """Cards for all recent chats. A chat that cannot be read keeps its previous cards."""
+def claude_records(cfg, cache, now, previous=None, stats=None):
+    """Cards for all recent chats. A chat that cannot be read keeps its previous cards.
+
+    A question the chat also sent as `cuntrol notify` gets no card (asked_as_notify);
+    `stats['hidden']` counts the open ones.
+    """
     index_glob = cfg.get('index_glob', str(HOME / '.config/Claude/claude-code-sessions/*/*/local_*.json'))
     projects = Path(cfg.get('projects_dir', HOME / '.claude/projects'))
     metas = glob.glob(index_glob)
@@ -174,6 +251,11 @@ def claude_records(cfg, cache, now, previous=None):
         raise RuntimeError('Der Sitzungsindex von Claude Desktop wurde nicht gefunden.')
     days = float(cfg.get('days', 14))
     answers = Path(cfg.get('answers', claude_answers.ROOT))
+    notified = notify_questions(cfg.get('notify_records', NOTIFY_RECORDS))
+    same = float(cfg.get('notify_same_minutes', NOTIFY_SAME / 60)) * 60
+    window = float(cfg.get('notify_window_minutes', NOTIFY_WINDOW / 60)) * 60
+    stats = {} if stats is None else stats
+    stats['hidden'] = 0
     records, new_cache, unreadable = [], {}, set()
     for meta_file in metas:
         try:
@@ -206,6 +288,10 @@ def claude_records(cfg, cache, now, previous=None):
             questions, recap = chat_questions(lines)
         new_cache[chat] = {'stamp': stamp, 'parser': PARSER_VERSION, 'questions': questions, 'recap': recap}
         questions = close_delivered(questions, answers)
+        # After the cache: notify cards change without the transcript changing.
+        doubled = [q for q in questions if asked_as_notify(q, notified.get(chat, ()), same, window)]
+        stats['hidden'] += sum(q['open'] for q in doubled)
+        questions = [q for q in questions if q not in doubled]
         title = clip(meta.get('title') or project_name(meta.get('cwd', '')), 200)
         project = project_name(meta.get('cwd', ''))
         parent_id = f'claude:{chat}'
@@ -438,10 +524,12 @@ def run(config, bridge=None, now=None):
     status = {'at': iso(now), 'errors': [], 'claude_open': None, 'phantasia_open': None, 'todo_open': None, 'alarm_open': None}
     if config.get('claude', {}).get('enabled', True):
         try:
-            records, cache = claude_records(config.get('claude', {}), cache, now, existing(records_dir, 'claude_'))
+            stats = {}
+            records, cache = claude_records(config.get('claude', {}), cache, now, existing(records_dir, 'claude_'), stats)
             sync(records_dir, 'claude_', records, status['errors'])
             write_atomic(cache_file, json.dumps(cache))
             status['claude_open'] = sum(1 for r in records if r['kind'] != 'Project' and r['needs_owner'])
+            status['claude_as_notify'] = stats['hidden']
         except Exception as exc:  # keep the previous cards
             status['errors'].append(f'Claude-Chats nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
     if config.get('phantasia', {}).get('enabled'):
