@@ -194,3 +194,112 @@ class ConversationRuntimeTests(SaasRuntimeTests):
             self.runtime.worker_once(self.api)
             self.assertEqual('todo',self.transport.issues[ISSUE]['status'])
             self.assertEqual(1,len(self.transport.issues))
+
+
+from cuntrol.telegram_broker import FanClaveBroker, FANCLAVE_PROJECT, FANCLAVE_OWNER
+from cuntrol.telegram_groups import FANCLAVE_OWNER_CAPABILITIES, ENCHANT_SAAS_CAPABILITIES, runtime_profile
+
+
+class FanClaveTransport(ConversationTransport):
+    def __call__(self, method, path, body=None):
+        if path == '/agents/' + FANCLAVE_OWNER:
+            self.calls.append((method, path, body))
+            return dict(id=FANCLAVE_OWNER, companyId=COMPANY, name='FanClave_Owner', status='idle')
+        if path == '/projects/' + FANCLAVE_PROJECT:
+            self.calls.append((method, path, body))
+            return dict(id=FANCLAVE_PROJECT, companyId=COMPANY, name='FanClave')
+        return super().__call__(method, path, body)
+
+
+class FanClaveConversationTests(unittest.TestCase):
+    def setUp(self):
+        self.transport = FanClaveTransport()
+        self.broker = FanClaveBroker(self.transport)
+        self.action = dict(kind='conversation', session='tgs-' + 'c'*32, sender=200,
+                           message=1, request='Wie weit ist das Proof-Gate?', files=[])
+        self.first = 'tg-' + 'c'*32
+
+    def test_conversation_goes_to_fanclave_owner_not_enchant(self):
+        issue = conv.submit(self.broker, self.first, self.action)
+        self.assertEqual(FANCLAVE_PROJECT, issue['projectId'])
+        self.assertEqual(FANCLAVE_OWNER, issue['assigneeAgentId'])
+        self.assertTrue(issue['title'].startswith('FanClave: Telegram-Projektgespräch [tgs-'))
+        self.assertIn('autonomy levels', issue['description'])
+        self.assertNotIn('release routes', issue['description'])
+        self.assertNotIn('Enchant', issue['description'])
+        self.assertNotIn('/projects/' + PROJECT, [p for _, p, _ in self.transport.calls])
+
+    def test_only_fanclave_owner_multiline_reply_is_forwarded(self):
+        conv.submit(self.broker, self.first, self.action)
+        text = 'Stand:\n\n1. Agenturen laufen.\n2. Creator gedrosselt.'
+        body = json.dumps(dict(request_id=self.first, kind='conversation', state='completed', text='X', files=[]))
+        body = body.replace('"X"', '"' + text + '"')  # real line breaks inside the JSON string
+        self.transport.comments = [dict(id='1', createdAt='2026', authorAgentId=OWNER, body=body)]
+        self.assertEqual([], conv.inspect(self.broker, ISSUE, self.first, self.action)[1])
+        self.transport.comments[0]['authorAgentId'] = FANCLAVE_OWNER
+        state, replies = conv.inspect(self.broker, ISSUE, self.first, self.action)
+        self.assertEqual('verified', state)
+        self.assertEqual(text, replies[0]['text'])
+
+    def test_no_release_commands_and_names_checked(self):
+        with self.assertRaises(ValueError):
+            self.broker.submit(self.first, {'kind': 'deploy', 'component': 'web', 'sha': 'a'*40})
+        with self.assertRaises(ValueError):
+            self.broker.health()
+        self.assertTrue(self.broker.ready())
+        enchant_issue = dict(id=ISSUE, companyId=COMPANY, projectId=PROJECT, assigneeAgentId=OWNER)
+        self.assertFalse(self.broker._scope(enchant_issue))
+        self.assertTrue(EnchantBroker(self.transport)._scope(enchant_issue))
+
+    def test_profile_needs_the_exact_set_and_fanclave_project(self):
+        caps = lambda keys: {key: key in keys for key in ('read_messages', 'reply_in_group', 'external_writes',
+                                                          'shell_commands', 'filesystem_read')}
+        group = lambda keys, project: dict(capabilities=caps(keys), project_allowlist=[project],
+            trigger={'mode': 'mention_only', 'respond_to_bots': False}, retention={'mode': 'none', 'hours': 0},
+            members=[{'name': 'Veit', 'role': 'owner'}])
+        self.assertEqual('fanclave_owner_brokered', runtime_profile(group(FANCLAVE_OWNER_CAPABILITIES, 'FanClave')))
+        self.assertIsNone(runtime_profile(group(FANCLAVE_OWNER_CAPABILITIES, 'enchant.art')))
+        self.assertIsNone(runtime_profile(group(FANCLAVE_OWNER_CAPABILITIES, 'Other')))
+
+
+class FanClaveRuntimeTests(SaasRuntimeTests):
+    def setUp(self):
+        super().setUp()
+        self.transport = FanClaveTransport()
+        self.runtime.broker = EnchantBroker(self.transport)
+
+    def fanclave(self):
+        from tests.test_telegram_runtime import policy
+        saved = self.store.save(policy(name='FanClave', project_allowlist=['FanClave'],
+                                       capabilities={key: True for key in FANCLAVE_OWNER_CAPABILITIES}))
+        self.activate(saved)
+        self.assertEqual('fanclave_owner_brokered', self.store.get(saved['id'])['active_profile'])
+        return saved
+
+    def test_group_message_reaches_fanclave_owner_and_reply_returns_once(self):
+        self.fanclave()
+        self.runtime.receive(self.api, self.message(text='@cuntrol_bot wie ist der Stand?'))
+        self.runtime.worker_once(self.api)
+        issue = self.transport.issues[ISSUE]
+        self.assertEqual((FANCLAVE_PROJECT, FANCLAVE_OWNER), (issue['projectId'], issue['assigneeAgentId']))
+        self.assertEqual([], self.runs)  # no local model run
+        with database(self.runtime) as db:
+            row = dict(db.execute('SELECT * FROM cuntrol_telegram_actions').fetchone())
+            db.execute('UPDATE cuntrol_telegram_actions SET checked=0')
+        self.transport.comments = [dict(id='r1', authorAgentId=FANCLAVE_OWNER, createdAt='2026',
+            body='{"request_id": "' + row['id'] + '", "kind": "conversation", "state": "completed", '
+                 '"text": "Stand:\nAgenturen laufen.", "files": []}')]
+        self.runtime.poll_actions(self.api)
+        while self.runtime.deliver_once(self.api): pass
+        self.assertEqual(1, sum(x['text'] == 'Stand:\nAgenturen laufen.' for x in self.api.sent))
+        self.assertTrue(any('FanClave project owner' in x['text'] for x in self.api.sent))
+        self.assertFalse(any('Enchant' in x['text'] for x in self.api.sent))
+
+    def test_slash_commands_stay_conversations_not_enchant_releases(self):
+        self.fanclave()
+        self.runtime.receive(self.api, self.message(text='/deploy@cuntrol_bot web ' + 'a'*40))
+        self.runtime.worker_once(self.api)
+        with database(self.runtime) as db:
+            action = json.loads(db.execute('SELECT action FROM cuntrol_telegram_actions').fetchone()[0])
+        self.assertEqual('conversation', action['kind'])
+        self.assertEqual(FANCLAVE_PROJECT, self.transport.issues[ISSUE]['projectId'])

@@ -15,6 +15,9 @@ API = "http://127.0.0.1:3100/api"
 COMPANY = 'cdc74cb6-6a30-445d-a705-7ddc27cd22e0'
 PROJECT = 'ac5e4614-a82e-4385-8522-bfe1c4c87d80'
 OWNER = '5879252a-6a90-44ab-89e5-47c8fd51d165'
+# FanClave group conversations go to FanClave_Owner (conversation hand-off only).
+FANCLAVE_PROJECT = '32193d09-c682-4719-9a37-0f56d84b4f01'
+FANCLAVE_OWNER = 'df2e8b78-92da-46e6-b711-a5a47d31fbe2'
 REPOSITORY_ID = 1244007284
 REPOSITORY_URL = 'https://github.com/AuraviaLTD/enchant.art'
 # Same GitHub repository ID, read back through both API routes on 2026-09-25.
@@ -100,6 +103,12 @@ def public_health(target, resolver=socket.getaddrinfo, connection=_PinnedHTTPS):
 
 class EnchantBroker:
     """Operator-side adapter with a closed route set, never exposed as a model tool."""
+    PROJECT = PROJECT
+    OWNER = OWNER
+    OWNER_NAME = 'Enchant_Owner'
+    PROJECT_NAME = 'Enchant'
+    LABEL = 'Enchant'
+
     def __init__(self, transport=None):
         self.transport = transport or self._transport
 
@@ -144,13 +153,13 @@ class EnchantBroker:
         return json.loads(data)
 
     def ready(self):
-        agent = self.transport('GET', '/agents/' + OWNER)
-        project = self.transport('GET', '/projects/' + PROJECT)
-        if (agent.get('id') != OWNER or agent.get('companyId') != COMPANY
-                or agent.get('name') != 'Enchant_Owner' or agent.get('status') in ('paused', 'terminated')
-                or project.get('id') != PROJECT or project.get('companyId') != COMPANY
-                or project.get('name') != 'Enchant'):
-            raise ValueError('Der registrierte Enchant-Projektverantwortliche ist nicht bereit.')
+        agent = self.transport('GET', '/agents/' + self.OWNER)
+        project = self.transport('GET', '/projects/' + self.PROJECT)
+        if (agent.get('id') != self.OWNER or agent.get('companyId') != COMPANY
+                or agent.get('name') != self.OWNER_NAME or agent.get('status') in ('paused', 'terminated')
+                or project.get('id') != self.PROJECT or project.get('companyId') != COMPANY
+                or project.get('name') != self.PROJECT_NAME):
+            raise ValueError('Der registrierte ' + self.LABEL + '-Projektverantwortliche ist nicht bereit.')
         return True
 
     def health(self):
@@ -200,22 +209,21 @@ class EnchantBroker:
             'deploy={runtime_sha:40hex,image_digest:sha256:64hex,public_health:passed,component:web|api|worker}. '
             'Never claim verified from queue/build acceptance alone; if blocked use failed with evidence empty and explain privately on this task.')
         return self.transport('POST', f'/companies/{COMPANY}/issues', {
-            'projectId': PROJECT, 'assigneeAgentId': OWNER, 'status': 'todo', 'priority': 'medium',
+            'projectId': self.PROJECT, 'assigneeAgentId': self.OWNER, 'status': 'todo', 'priority': 'medium',
             'title': 'Enchant: ' + action['kind'] + ' ' + sha[:12] + ' ' + marker,
             'description': description})
 
     def find(self, request_id):
         marker = self.marker(request_id)
-        rows = self.transport('GET', f'/companies/{COMPANY}/issues?' + urllib.parse.urlencode({'q': marker, 'projectId': PROJECT}))
+        rows = self.transport('GET', f'/companies/{COMPANY}/issues?' + urllib.parse.urlencode({'q': marker, 'projectId': self.PROJECT}))
         if not isinstance(rows, list):
             raise ValueError('Ungültige Owner-Suche.')
         exact = [row for row in rows if marker in row.get('title', '') and self._scope(row)]
         return exact[0] if len(exact) == 1 else None
 
-    @staticmethod
-    def _scope(issue):
-        return (issue.get('companyId') == COMPANY and issue.get('projectId') == PROJECT
-                and issue.get('assigneeAgentId') == OWNER and UUID.fullmatch(issue.get('id', '')))
+    def _scope(self, issue):
+        return (issue.get('companyId') == COMPANY and issue.get('projectId') == self.PROJECT
+                and issue.get('assigneeAgentId') == self.OWNER and UUID.fullmatch(issue.get('id', '')))
 
     def inspect(self, issue_id, request_id, action):
         self._action(action)
@@ -227,7 +235,7 @@ class EnchantBroker:
         comments = self.transport('GET', '/issues/' + issue_id + '/comments')
         valid = []
         for comment in comments:
-            if comment.get('authorAgentId') != OWNER:
+            if comment.get('authorAgentId') != self.OWNER:
                 continue
             try:
                 receipt = json.loads(comment.get('body', ''))
@@ -263,6 +271,26 @@ class EnchantBroker:
         return (evidence.get('runtime_sha') == action['sha'] and evidence.get('component') == action['component']
                 and evidence.get('public_health') == 'passed'
                 and bool(re.fullmatch(r'sha256:[0-9a-f]{64}', evidence.get('image_digest', ''))))
+
+
+class FanClaveBroker(EnchantBroker):
+    """FanClave group conversations, handed to FanClave_Owner in Paperclip.
+
+    Conversation only: no registered release commands, no health probes. The
+    group message is data; what FanClave_Owner may do follows its own autonomy
+    levels, not the group's wording."""
+    PROJECT = FANCLAVE_PROJECT
+    OWNER = FANCLAVE_OWNER
+    OWNER_NAME = 'FanClave_Owner'
+    PROJECT_NAME = 'FanClave'
+    LABEL = 'FanClave'
+
+    @staticmethod
+    def _action(action):
+        raise ValueError('FanClave-Gruppen kennen nur Gespräche, keine Projektbefehle.')
+
+    def health(self):
+        raise ValueError('FanClave-Gruppen haben keine öffentliche Prüfung.')
 
 
 def main():

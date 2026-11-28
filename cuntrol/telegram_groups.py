@@ -28,6 +28,9 @@ FANCLAVE_CODEX_CAPABILITIES = frozenset((
     'read_messages', 'reply_in_group', 'proactive_messages', 'direct_messages',
     'shell_commands', 'network_access', 'filesystem_read', 'filesystem_write',
     'external_writes', 'deployments'))
+# FanClave group conversations handed to FanClave_Owner in Paperclip (broker,
+# no local shell, files or deployments). "external_writes" is the Paperclip hand-off.
+FANCLAVE_OWNER_CAPABILITIES = frozenset(('read_messages', 'reply_in_group', 'external_writes'))
 CAPABILITY_LABELS = {
     'read_messages': 'Gruppennachrichten lesen', 'reply_in_group': 'in der Gruppe antworten',
     'proactive_messages': 'proaktive Nachrichten', 'direct_messages': 'Direktnachrichten',
@@ -183,10 +186,12 @@ def runtime_issues(group):
         issues.append('Das verfügbare Gruppenprofil benötigt genau ein Projekt.')
     if (not unsupported and enabled != READONLY_GROUP_CAPABILITIES
             and enabled not in (ENCHANT_CODE_CAPABILITIES, ENCHANT_SAAS_CAPABILITIES,
-                                FANCLAVE_CODEX_CAPABILITIES)):
+                                FANCLAVE_CODEX_CAPABILITIES, FANCLAVE_OWNER_CAPABILITIES)):
         issues.append('Die Auswahl passt zu keinem exakt freigegebenen Gruppenprofil.')
     if enabled == ENCHANT_CODE_CAPABILITIES and group.get('project_allowlist') != ['enchant.art']:
         issues.append('Lokale Codeänderungen sind nur im isolierten enchant.art-Checkout freigegeben.')
+    if enabled == FANCLAVE_OWNER_CAPABILITIES and group.get('project_allowlist') != ['FanClave']:
+        issues.append('Die Übergabe an FanClave_Owner ist nur für das Projekt FanClave freigegeben.')
     return issues
 
 
@@ -196,7 +201,9 @@ def runtime_profile(group):
     enabled = frozenset(key for key, value in group['capabilities'].items() if value)
     if enabled == FANCLAVE_CODEX_CAPABILITIES and group.get('project_allowlist') == ['FanClave']:
         return 'fanclave_codex_thread'
-    if enabled == ENCHANT_SAAS_CAPABILITIES:
+    if enabled == FANCLAVE_OWNER_CAPABILITIES and group.get('project_allowlist') == ['FanClave']:
+        return 'fanclave_owner_brokered'
+    if enabled == ENCHANT_SAAS_CAPABILITIES and group.get('project_allowlist') == ['enchant.art']:
         return 'enchant_saas_brokered'
     return 'enchant_local_code' if enabled == ENCHANT_CODE_CAPABILITIES else 'team_safe_readonly'
 

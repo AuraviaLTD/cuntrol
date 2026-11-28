@@ -113,9 +113,17 @@ def conversation_health(db_path, now, broker=None):
             allowed.update(('/issues/' + issue_id, '/issues/' + issue_id + '/comments'))
         cache = {}
 
+        enchant_owner = OWNER
+
         class ReadOnlyBroker:
             # At most three local API reads for the single persistent group
             # conversation, regardless of how many requests await its answer.
+            # Route identity of the Enchant broker (telegram_conversation reads it).
+            OWNER = getattr(delegate, 'OWNER', enchant_owner)
+            PROJECT = getattr(delegate, 'PROJECT', None)
+            LABEL = getattr(delegate, 'LABEL', 'Enchant')
+            OWNER_NAME = getattr(delegate, 'OWNER_NAME', 'Enchant_Owner')
+
             def transport(self, method, path):
                 if method != 'GET' or path not in allowed:
                     raise ValueError('Outside bounded response inspection')
