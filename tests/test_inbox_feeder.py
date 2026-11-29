@@ -143,6 +143,16 @@ class FeederRunTests(unittest.TestCase):
         self.assertEqual((status['claude_open'], status['claude_as_notify']), (0, 1))
         self.assertNotIn(f'claude:{CHAT}:t1', self.records())
 
+    def test_the_hidden_question_lends_its_buttons_to_the_notify_card(self):
+        # 28.11.: "Empfehlung: nein, vorerst nicht" on the notify card, while the chat's own
+        # buttons ("No, keep as is" / "Yes, plan tunnel") were hidden with its question.
+        self.transcript.write_text(wrap('t1', '2026-01-01T10:00:00Z', 'Should veitos take prod jobs?',
+                                        ['No, keep as is', 'Yes, plan tunnel']) + '\n')
+        self.notify('veitos', '2026-01-01T09:59:40Z', title='Soll veitos Prod-Jobs übernehmen? Empfehlung: nein, vorerst nicht.')
+        status = feeder.run(self.config, self.bridge([]), self.now)
+        self.assertEqual(status['claude_as_notify'], 1)
+        self.assertEqual(status['notify_options'], {'notify-veitos': ['No, keep as is', 'Yes, plan tunnel']})
+
     def test_a_notify_card_closed_later_keeps_the_question_hidden(self):
         # Answered on the notify card, the chat gets the answer as an injected turn: its own
         # question stays open in the transcript and must not come back after `--done`.

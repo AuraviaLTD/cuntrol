@@ -554,7 +554,8 @@ class App:
     def answer_offer(self, card):
         """What can be answered on this card here (cuntrol/card_answers.py)."""
         codex = bool(self.config.get('demo') or (self.desktop and card.get('thread_id') in self.desktop.allowed))
-        return card_answers.offer(card, codex, demo=bool(self.config.get('demo')))
+        chat_options = self.inbox.notify_options().get(card.get('id')) if self.inbox and card_answers.is_notify(card) else None
+        return card_answers.offer(card, codex, demo=bool(self.config.get('demo')), chat_options=chat_options)
 
     def resolve_answer(self, card, choice, text, response=None):
         """(resolved, response): a card choice mapped to what is delivered. A stored

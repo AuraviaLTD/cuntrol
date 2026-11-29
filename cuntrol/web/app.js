@@ -378,10 +378,13 @@ function paperclipDetailLinks(text,source){
  }
  return html+esc(text.slice(offset));
 }
+// The card shows a preview: separator rules and blank lines would eat its few lines (a mail began with
+// a row of dashes and showed one sentence, 29.11.). The detail keeps the text as written.
+function previewText(text){return String(text||'').split('\n').filter(l=>!/^\s*[-*=_~#.·•]{4,}\s*$/.test(l)&&l.trim()).join('\n');}
 function recordDetails(c,detail=false){
  if(!c.details||c.mail_status)return '';
  const flash=updatedBlocks.get(c.id)?.has('mail')?' card-update-highlight':'';
- const body=detail&&c.id?.startsWith('paperclip-attention-issue_thread_interaction-')&&c.paperclip_confirmation?paperclipDetailLinks(c.details,c.source_url):esc(c.details);
+ const body=detail&&c.id?.startsWith('paperclip-attention-issue_thread_interaction-')&&c.paperclip_confirmation?paperclipDetailLinks(c.details,c.source_url):esc(detail?c.details:previewText(c.details));
  return `<section class="record-details${detail?' detail-record-details':''}" aria-label="${esc(uiText('details'))}"><strong>${esc(uiText('details'))}</strong><p class="${flash.trim()}">${body}</p></section>`;
 }
 function directActions(c){
@@ -444,8 +447,10 @@ function cardAnswer(c){
  const choices=o.choices.map(choice=>offerChoiceButton(c,choice,'card-offer-choice'));
  const row=choices.length?`<div class="choices choice-row card-choices" aria-label="Antwortvorschläge">${choices.slice(0,3).join('')}${choices.length>3?`<details><summary>Weitere ${choices.length-3} Antworten</summary><div class="choices choice-row">${choices.slice(3).join('')}</div></details>`:''}</div>`:'';
  const draft=cardDrafts.get(c.id)||'';
+ // Without free text the note is the only place that says what the choices do.
+ const note=!o.free_text&&o.note&&choices.length?`<p class="hint card-answer-note">${esc(o.note)}</p>`:'';
  const form=o.free_text?`<details class="card-reply"${draft?' open':''}><summary>${choices.length?'Andere Antwort schreiben':'Antwort schreiben'}</summary><form class="card-reply-form" data-card-reply="${esc(c.id)}"><textarea name="text" rows="3" maxlength="8000" placeholder="${esc(o.placeholder)}" aria-label="${esc(c.title)}: Antwort an ${esc(o.target)}">${esc(draft)}</textarea><p class="hint">${esc(o.note)}</p><button type="submit" class="primary" ${sending?'disabled':''}>Senden ↗</button></form></details>`:'';
- return row||form?`<div class="card-answer">${row}${form}</div>`:'';
+ return row||form?`<div class="card-answer">${row}${note}${form}</div>`:'';
 }
 // `extra`: text typed in the detail; it becomes the reason or addition to the choice.
 function sendOfferChoice(id,choiceId,extra=''){

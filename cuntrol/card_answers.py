@@ -57,6 +57,7 @@ NOTIFY_DONE = ('notify:done', 'Erledigt', 'Erledigt.')
 RECOMMENDATION = re.compile(r'\bEmpfehlung\b\s*:?\s*(.+?)(?=\.\s|\.$|;|\n|\)|\s\(\d+\)|$)', re.I)
 # Alerts from scripts: nothing reads an answer stored on these cards, so they only offer "Erledigt".
 AUTOMATED_NOTIFY_SOURCES = {'outreach reply-alert', 'phantasia owner_bridge'}
+ALERT_DONE_LABEL = 'Als erledigt ablegen'
 CHOICE_LABEL_MAX = 60
 OWNER_ISSUE_CHOICES = (
     ('issue:done', 'Erledigt – Ticket schließen', 'done', 'Erledigt. Ticket über Cuntrol geschlossen.'),
@@ -109,16 +110,26 @@ def _short(text, limit=CHOICE_LABEL_MAX):
 
 
 def _notify_choices(card):
-    """(id, label, stored answer): "Wie empfohlen" only names what the card recommends."""
+    """(id, label, stored answer): "Wie empfohlen" only names what the card recommends.
+    A recommended yes gets "Nein" beside it, a recommended no gets "Ja"."""
     recs = recommendations(card)
     out = []
     if len(recs) == 1:
         rec = recs[0]
-        yes = rec.casefold().rstrip('.!') == 'ja'
-        out.append(('notify:yes', 'Ja (empfohlen)' if yes else _short('Wie empfohlen: ' + rec),
-                    'Ja, wie empfohlen.' if yes else f'Ja, wie empfohlen: {rec}.'))
-        if rec.casefold().startswith('ja'):
+        key = rec.casefold().rstrip('.!')
+        if key == 'ja':
+            out.append(('notify:yes', 'Ja (empfohlen)', 'Ja, wie empfohlen.'))
+        elif key == 'nein':
+            out.append(('notify:yes', 'Nein (empfohlen)', 'Nein, wie empfohlen.'))
+        elif re.match(r'nein\b', key):
+            out.append(('notify:yes', _short('Wie empfohlen: ' + rec), f'Wie empfohlen: {rec}.'))
+        else:
+            out.append(('notify:yes', _short('Wie empfohlen: ' + rec), f'Ja, wie empfohlen: {rec}.'))
+        if re.match(r'ja\b', key):
             out.append(('notify:no', 'Nein', 'Nein.'))
+        elif re.match(r'nein\b', key):
+            # "Empfehlung: nein, vorerst nicht" offered only the no (28.11., veitos question).
+            out.append(('notify:other', 'Ja', 'Ja, entgegen der Empfehlung.'))
     elif recs:
         out.append(('notify:yes', 'Beides wie empfohlen' if len(recs) == 2 else f'Alle {len(recs)} wie empfohlen',
                     'Ja, alles wie empfohlen:\n' + '\n'.join(f'- {rec}' for rec in recs)))
@@ -201,8 +212,18 @@ def _paperclip_choices(card):
             if isinstance(option, dict) and option.get('label') and not option.get('free_text')]
 
 
-def offer(card, codex_available, demo=False):
-    """The answer offer published as `answer_offer`, or None."""
+def _chat_choices(options):
+    """The buttons of the chat question a notify card stands for: (id, label, stored answer)."""
+    return [(f'chat:{i}', _short(text), text) for i, text in enumerate(options or [])
+            if isinstance(text, str) and text.strip()][:6]
+
+
+def offer(card, codex_available, demo=False, chat_options=None):
+    """The answer offer published as `answer_offer`, or None.
+
+    `chat_options`: for a notify card, the buttons of the chat question the inbox feeder
+    hid behind it (the chat asked both ways). They replace the choices read from the
+    recommendation, because they name every alternative."""
     if card.get('status') == 'Done' or card.get('source_error') or card.get('owner_state') in ('archived', 'removed'):
         return None
     where = route(card, codex_available, demo)
@@ -254,15 +275,24 @@ def offer(card, codex_available, demo=False):
         return {'route': where, 'target': target, 'choices': choices, 'free_text': bool(field),
                 'placeholder': placeholder, 'note': note, 'delivered_label': delivered}
     else:  # notify
-        choices = [_choice(cid, label, tone={'notify:done': 'positive', 'notify:no': 'negative'}.get(cid))
-                   for cid, label, _ in _notify_choices(card)] if needs else []
         key = str(card['id'])[len(NOTIFY_PREFIX):]
         source = notify_source(card)
+        own = _chat_choices(chat_options) if source not in AUTOMATED_NOTIFY_SOURCES else []
+        if needs and own:
+            choices = [_choice(cid, label, tone='positive' if i == 0 else None) for i, (cid, label, _) in enumerate(own)]
+            choices.append(_choice(NOTIFY_DONE[0], NOTIFY_DONE[1], tone='neutral'))
+            for choice, (_, _, text) in zip(choices, own):
+                choice['answer'] = text
+        else:
+            choices = [_choice(cid, label, tone={'notify:done': 'positive', 'notify:no': 'negative'}.get(cid))
+                       for cid, label, _ in _notify_choices(card)] if needs else []
         if source in AUTOMATED_NOTIFY_SOURCES:
+            # The only choice: read as a plain "Erledigt" with a check mark it looked like the card's status (29.11.).
+            choices = [dict(c, label=ALERT_DONE_LABEL) if c['id'] == 'notify:done' else c for c in choices]
             return {'route': where, 'target': 'diese Karte', 'choices': choices, 'free_text': False, 'placeholder': '',
-                    'note': (f'Automatische Meldung ({source}): Hier liest niemand eine Antwort. '
-                             + ('Antworten über den Link; ' if card.get('source_url') else '')
-                             + '„Erledigt“ archiviert die Karte.'),
+                    'note': (f'Automatische Meldung ({source}): Eine Antwort hier liest niemand. '
+                             + ('Selbst antworten geht über den Link der Karte. ' if card.get('source_url') else '')
+                             + f'„{ALERT_DONE_LABEL}“ schließt die Karte.'),
                     'delivered_label': 'Erledigt'}
         target, placeholder = 'die fragende Session', 'Deine Antwort an die fragende Session …'
         note = (f'Wird auf der Karte gespeichert. Die fragende Session liest sie mit „cuntrol notify --answer {key}“. '
@@ -307,6 +337,9 @@ def resolve(card, current_offer, choice_id, text):
         result['text'] = (next(body for cid, _, body in GMAIL_CHOICES if cid == choice_id)
                           + (f'\n\nDazu von mir: {text}' if text and text != label else ''))
         result['archive'] = choice_id == 'gmail:ignore'
+    elif choice_id.startswith('chat:'):
+        chosen = next(c for c in current_offer['choices'] if c['id'] == choice_id)
+        result['text'] = (chosen.get('answer') or label) + (f'\n{text}' if text and text != label else '')
     elif choice_id.startswith('notify:'):
         result['text'] = (next(body for cid, _, body in _notify_choices(card) if cid == choice_id)
                           + (f'\n{text}' if text and text != label and current_offer.get('free_text') is not False else ''))

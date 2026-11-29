@@ -256,6 +256,7 @@ def claude_records(cfg, cache, now, previous=None, stats=None):
     window = float(cfg.get('notify_window_minutes', NOTIFY_WINDOW / 60)) * 60
     stats = {} if stats is None else stats
     stats['hidden'] = 0
+    options_by_notify = {}
     records, new_cache, unreadable = [], {}, set()
     for meta_file in metas:
         try:
@@ -289,7 +290,18 @@ def claude_records(cfg, cache, now, previous=None, stats=None):
         new_cache[chat] = {'stamp': stamp, 'parser': PARSER_VERSION, 'questions': questions, 'recap': recap}
         questions = close_delivered(questions, answers)
         # After the cache: notify cards change without the transcript changing.
-        doubled = [q for q in questions if asked_as_notify(q, notified.get(chat, ()), same, window)]
+        doubled = []
+        for q in questions:
+            notify_id = asked_as_notify(q, notified.get(chat, ()), same, window)
+            if not notify_id:
+                continue
+            doubled.append(q)
+            # The hidden question's own buttons go to the notify card that stands for it: a notify
+            # question only names its recommendation, so the alternative was missing (28.11.).
+            if q['open'] and q['kind'] == 'wrap' and q.get('options'):
+                known = options_by_notify.get(notify_id)
+                if not known or known['asked_at'] <= q['asked_at']:
+                    options_by_notify[notify_id] = {'options': q['options'], 'asked_at': q['asked_at']}
         stats['hidden'] += sum(q['open'] for q in doubled)
         questions = [q for q in questions if q not in doubled]
         title = clip(meta.get('title') or project_name(meta.get('cwd', '')), 200)
@@ -318,6 +330,7 @@ def claude_records(cfg, cache, now, previous=None, stats=None):
     for record in (previous or {}).values():
         if (record.get('inbox') or {}).get('chat') in unreadable:
             records.append(record)
+    stats['notify_options'] = {nid: entry['options'] for nid, entry in options_by_notify.items()}
     return records, new_cache
 
 
@@ -552,6 +565,8 @@ def run(config, bridge=None, now=None):
             write_atomic(cache_file, json.dumps(cache))
             status['claude_open'] = sum(1 for r in records if r['kind'] != 'Project' and r['needs_owner'])
             status['claude_as_notify'] = stats['hidden']
+            # {notify card id: [option]}: the cockpit offers them on that card (card_answers.offer).
+            status['notify_options'] = stats['notify_options']
         except Exception as exc:  # keep the previous cards
             status['errors'].append(f'Claude-Chats nicht lesbar: {type(exc).__name__}: {clip(exc, 160)}')
     if config.get('phantasia', {}).get('enabled'):
