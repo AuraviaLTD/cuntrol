@@ -105,14 +105,39 @@ class OfferTests(unittest.TestCase):
         self.assertEqual(card_answers.resolve(card, offer, 'notify:yes', '')['text'],
                          'Ja, wie empfohlen: Partnerzugang über die Business-ID.')
 
+    def test_a_recommended_no_gets_a_yes_beside_it(self):
+        card = notify_card(outcome='Soll veitos echte Room-Render-Jobs aus Prod übernehmen? Empfehlung: nein, vorerst nicht.')
+        offer = card_answers.offer(card, False)
+        self.assertEqual([c['label'] for c in offer['choices']], ['Wie empfohlen: nein, vorerst nicht', 'Ja', 'Erledigt'])
+        self.assertEqual(card_answers.resolve(card, offer, 'notify:yes', '')['text'], 'Wie empfohlen: nein, vorerst nicht.')
+        self.assertEqual(card_answers.resolve(card, offer, 'notify:other', '')['text'], 'Ja, entgegen der Empfehlung.')
+        bare = card_answers.offer(notify_card(outcome='Tunnel planen? Empfehlung: nein.'), False)
+        self.assertEqual([c['label'] for c in bare['choices']], ['Nein (empfohlen)', 'Ja', 'Erledigt'])
+
+    def test_the_chats_own_buttons_replace_the_recommendation(self):
+        card = notify_card(outcome='Soll veitos Prod-Jobs übernehmen? Empfehlung: nein, vorerst nicht.')
+        offer = card_answers.offer(card, False, chat_options=['No, keep as is', 'Yes, plan tunnel'])
+        self.assertEqual([(c['id'], c['label']) for c in offer['choices']],
+                         [('chat:0', 'No, keep as is'), ('chat:1', 'Yes, plan tunnel'), ('notify:done', 'Erledigt')])
+        self.assertEqual(offer['choices'][0]['tone'], 'positive')
+        self.assertTrue(offer['free_text'])
+        picked = card_answers.resolve(card, offer, 'chat:1', 'aber erst nächste Woche')
+        self.assertEqual((picked['kind'], picked['text'], picked['archive']), ('notify', 'Yes, plan tunnel\naber erst nächste Woche', False))
+        self.assertTrue(card_answers.resolve(card, offer, 'notify:done', '')['archive'])
+        # A script's alert has no chat behind it: its choices stay.
+        alert = notify_card(evidence='Quelle: outreach reply-alert; angelegt 2026-11-27T13:29:55Z')
+        self.assertEqual([c['id'] for c in card_answers.offer(alert, False, chat_options=['x'])['choices']], ['notify:done'])
+
     def test_script_alert_offers_only_done_and_no_text(self):
         alert = notify_card(title='Antwort von Maude Laberge (MUTEK) · HELIO events', outcome='Antwort von Maude Laberge (MUTEK)',
                             next='Link öffnen und dort antworten.', source_url='https://mail.google.com/mail/#all/1',
                             evidence='Quelle: outreach reply-alert; angelegt 2026-11-27T13:29:55Z')
         offer = card_answers.offer(alert, False)
         self.assertEqual([c['id'] for c in offer['choices']], ['notify:done'])
+        # Alone on the card, "Erledigt" with a check mark read as the card's status: the label says what it does.
+        self.assertEqual([c['label'] for c in offer['choices']], ['Als erledigt ablegen'])
         self.assertFalse(offer['free_text'])
-        self.assertIn('Antworten über den Link', offer['note'])
+        self.assertIn('Selbst antworten geht über den Link', offer['note'])
         with self.assertRaises(card_answers.AnswerError):
             card_answers.resolve(alert, offer, None, 'An Lola weiterleiten')
         done = card_answers.resolve(alert, offer, 'notify:done', 'egal')

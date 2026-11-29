@@ -281,6 +281,27 @@ class Inbox:
             self.save()
             return {'ok': entry['result'] == 'saved', 'result': entry['result'], 'message': entry['message']}
 
+    def notify_options(self):
+        """{notify card id: [option]}: the buttons of a chat question the feeder hid behind that
+        notify card (`notify_options` in its status). Read again only when the file changed."""
+        if not self.feeder_status:
+            return {}
+        try:
+            stamp = self.feeder_status.stat().st_mtime_ns
+        except OSError:
+            return {}
+        cached = getattr(self, '_notify_options', None)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        try:
+            found = json.loads(self.feeder_status.read_text()).get('notify_options')
+        except (OSError, ValueError, AttributeError):
+            found = None
+        options = {k: [o for o in v if isinstance(o, str) and o.strip()][:6]
+                   for k, v in (found or {}).items() if isinstance(k, str) and isinstance(v, list)} if isinstance(found, dict) else {}
+        self._notify_options = (stamp, options)
+        return options
+
     def is_open(self, record):
         sent = self.sent_for(record) or {}
         return (record.get('needs_owner') is True and record.get('kind') != 'Project'
