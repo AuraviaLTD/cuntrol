@@ -20,6 +20,7 @@ Final answers, files, hand-offs, completion reports and rows with an unknown
 send state are never touched.
 """
 import json
+import sys
 import time
 from contextlib import closing
 
@@ -44,39 +45,41 @@ def ensure_schema(db):
 
 
 def _definitive(exc):
-    # 400: too old, already gone or not modified; 403: the bot left the chat.
-    return getattr(exc, 'code', 0) in (400, 403)
+    """Telegram refused for good. 400: too old, already gone or not modified;
+    403: the bot left the chat. Recognised by name and code, not by class: the
+    worker runs as `python -m cuntrol.telegram_runtime`, so its BotAPI raises
+    `__main__.BotError`, a different class than `cuntrol.telegram_runtime.BotError`."""
+    if type(exc).__name__ != 'BotError' or getattr(exc, 'code', 0) not in (400, 403):
+        if type(exc).__name__ == 'BotError':
+            # No content, only what failed (same shape as report_bot_error).
+            print(f"Cuntrol Telegram cleanup method={getattr(exc, 'method', 'unknown')} "
+                  f"code={getattr(exc, 'code', 0)} category={getattr(exc, 'category', 'api')}", file=sys.stderr)
+        return False
+    return True
 
 
 def retire(api, chat_id, message_id, *, pinned=False, stub=False):
     """Remove one bot message. Returns 'deleted', 'stubbed', 'kept' (Telegram
     refuses and it is a plain message), 'gone' (refused and not editable) or
     None when the outcome is unknown and the message should be tried again."""
-    from .telegram_runtime import BotError
     target = {'chat_id': chat_id, 'message_id': message_id}
     if pinned:
         try:
             api.call('unpinChatMessage', dict(target))
-        except BotError as exc:
+        except Exception as exc:
             if not _definitive(exc):
                 return None
-        except Exception:
-            return None
     try:
         return 'deleted' if api.call('deleteMessage', dict(target)) is True else None
-    except BotError as exc:
+    except Exception as exc:
         if not _definitive(exc):
             return None
-    except Exception:
-        return None
     if not stub:
         return 'kept'
     try:
         result = api.call('editMessageText', dict(target, text=STUB, reply_markup={'inline_keyboard': []}))
-    except BotError as exc:
+    except Exception as exc:
         return 'gone' if _definitive(exc) else None
-    except Exception:
-        return None
     exact = (isinstance(result, dict) and result.get('message_id') == message_id
              and (result.get('chat') or {}).get('id') == chat_id)
     return 'stubbed' if exact else None
