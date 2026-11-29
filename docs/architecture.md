@@ -88,6 +88,30 @@ Loading an existing thread and resuming its goal are distinct actions. Native
 goal state, pending questions and interrupted turns still determine whether
 work continues. An ambiguous Desktop or Telegram send is never replayed.
 
+### Telegram cleanup: answered or overtaken messages leave the group
+
+Every 30 seconds the worker (`telegram_cleanup.sweep`, 3 messages per pass)
+removes bot messages that are no longer current. It acts only on positive
+evidence; a failed Paperclip or Telegram read changes nothing.
+
+| Message | Obsolete when |
+|---|---|
+| Owner question (`waiting`) in a brokered group | a later reply of the same request, or of a newer request by the same person, reached the group; a person commented on the issue afterwards (Cuntrol card or Paperclip; group messages handed over as `[cuntrol-telegram:…]` comments do not count); or the conversation issue is done or cancelled |
+| Owner interim reply (`running`) | a later reply of the same request, or of a newer request by the same person, reached the group |
+| "Your message reached the project owner" | the first reply of that request reached the group |
+| `progress:` status of a Codex/Claude bridge job | the job is finished and no first result still replaces it |
+| `action:` status line, rate-limit notice | a later status reached the group; after one hour |
+| Backlog/decision panel | no Codex thread bridge maintains it any more (with a bridge the backlog service replaces it itself) |
+
+Removal: unpin if pinned, then `deleteMessage`. Plain messages older than the
+48-hour delete window stay as history, without a Telegram call. When Telegram
+refuses for good, a panel becomes one line without buttons. Final answers, files, hand-offs and
+completion reports are never touched, nor rows with an unknown send state or in
+a chat the group is no longer bound to. The outbox `state` stays `sent`
+(settlement and the guard read it); the result is in `cleared` (`deleted`,
+`stubbed`, `kept`, `gone`). Dry run on a copy of the database:
+`python -m cuntrol.telegram_cleanup --config ~/.config/cuntrol/config.json --state ~/.local/state/cuntrol`.
+
 ### Primary goals after Desktop restart
 
 The local `chatgpt-oom-watchdog.timer` runs the installed

@@ -11,6 +11,7 @@ from .telegram_groups import TelegramGroupStore
 from .telegram_panel import init, short, team_cards, panel_content, deliver_choices, _exact_message, selected_answers
 from .telegram_runner import SECRET
 from .telegram_runtime import BotAPI, BotError, GroupRuntime, configured_codex_bridge
+from .telegram_cleanup import retire
 
 SLOTS = ('backlog', 'blockers', 'decisions')
 HISTORY_AGE = 48 * 3600
@@ -139,18 +140,10 @@ def run_once(config, state, api=None, *, now=None, deployment_config=None):
         if not runtime._revalidate(api, group):
             return 'inactive'
         if old and old['message_id'] and old['state'] == 'sent':
-            if old['pinned']:
-                try:
-                    api.call('unpinChatMessage', {'chat_id': group['telegram_chat_id'],
-                                                  'message_id': old['message_id']})
-                except BotError:
-                    pass
-            try:
-                deleted = api.call('deleteMessage', {'chat_id': group['telegram_chat_id'],
-                                                     'message_id': old['message_id']})
-            except BotError:
-                deleted = False
-            if deleted is not True:
+            # Past Telegram's 48-hour delete window the old panel becomes one
+            # line without buttons instead of blocking every later update.
+            if retire(api, group['telegram_chat_id'], old['message_id'],
+                      pinned=bool(old['pinned']), stub=True) is None:
                 return 'delete_unknown'
             with closing(runtime._db()) as db:
                 db.execute('DELETE FROM cuntrol_telegram_panel WHERE slot=? AND group_id=?',

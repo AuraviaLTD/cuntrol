@@ -383,6 +383,8 @@ class GroupRuntime:
                 db.execute('ALTER TABLE cuntrol_telegram_outbox ADD COLUMN file_path TEXT')
             if 'progress_stage' not in columns:
                 db.execute('ALTER TABLE cuntrol_telegram_outbox ADD COLUMN progress_stage TEXT')
+            from .telegram_cleanup import ensure_schema
+            ensure_schema(db)
             job_columns = {r[1] for r in db.execute('PRAGMA table_info(cuntrol_telegram_jobs)')}
             if 'media' not in job_columns:
                 db.execute('ALTER TABLE cuntrol_telegram_jobs ADD COLUMN media TEXT')
@@ -923,9 +925,9 @@ class GroupRuntime:
 
     def _set_progress(self, db, update_id, text, stage):
         key = 'progress:' + str(update_id)
-        row = db.execute('SELECT state,progress_stage FROM cuntrol_telegram_outbox WHERE id=?',
+        row = db.execute('SELECT state,progress_stage,cleared FROM cuntrol_telegram_outbox WHERE id=?',
                          (key,)).fetchone()
-        if not row or row['progress_stage'] == 'replied':
+        if not row or row['progress_stage'] == 'replied' or row['cleared']:
             return
         if row['state'] == 'queued':
             db.execute('UPDATE cuntrol_telegram_outbox SET text=?,progress_stage=? WHERE id=?',
@@ -960,7 +962,7 @@ class GroupRuntime:
         if not self._authorized(row) or not self._revalidate(api, group):
             return 'unknown', None
         with closing(self._db()) as db:
-            claimed = db.execute("UPDATE cuntrol_telegram_outbox SET state='replacing' WHERE id=? AND state='sent' AND progress_stage!='replied'",
+            claimed = db.execute("UPDATE cuntrol_telegram_outbox SET state='replacing' WHERE id=? AND state='sent' AND progress_stage!='replied' AND cleared IS NULL",
                                  (key,)).rowcount
             db.commit()
         if not claimed:
@@ -1143,8 +1145,11 @@ class GroupRuntime:
                 for reply in replies:
                     # Split long replies instead of silently truncating them.
                     for n, start in enumerate(range(0, len(reply['text']), MAX_REPLY)):
-                        self._queue(db, 'conversation:' + row['id'] + ':' + reply['id'] + ':' + str(n),
-                                    row, reply['text'][start:start + MAX_REPLY])
+                        key = 'conversation:' + row['id'] + ':' + reply['id'] + ':' + str(n)
+                        self._queue(db, key, row, reply['text'][start:start + MAX_REPLY])
+                        # The sweep needs to know a question or interim reply from a final one.
+                        db.execute('UPDATE cuntrol_telegram_outbox SET reply_state=? WHERE id=? AND reply_state IS NULL',
+                                   (reply['state'], key))
                     from .telegram_conversation import output_file
                     for n, filename in enumerate(reply.get('files', [])):
                         try:
@@ -1275,6 +1280,19 @@ class GroupRuntime:
                         db.commit()
                         return True
         return False
+
+    def sweep_obsolete(self, api, interval=30):
+        """Every `interval` seconds take answered or overtaken bot messages out
+        of the groups (telegram_cleanup). Never stops the worker."""
+        if time.monotonic() < getattr(self, '_next_sweep', 0):
+            return []
+        self._next_sweep = time.monotonic() + interval
+        from .telegram_cleanup import sweep
+        try:
+            return sweep(self, api)
+        except Exception as exc:
+            print('Cuntrol Telegram cleanup: ' + type(exc).__name__, file=sys.stderr)
+            return []
 
     def _revalidate(self, api, group):
         try:
@@ -1839,6 +1857,7 @@ def run(config, state, mode):
                     runtime.poll_actions(token)
                     runtime.poll_reports(token)
                     runtime.poll_codex()
+                    runtime.sweep_obsolete(token)
                     if not runtime.worker_once(token):
                         time.sleep(.5)
 
