@@ -38,6 +38,27 @@ class BacklogTests(unittest.TestCase):
         self.assertEqual('decisions', self._pinned_slot())
         self.assertTrue(any('reply_markup' in sent for sent in self.api.sent))
 
+    def test_panel_older_than_delete_window_is_closed_not_blocking(self):
+        from cuntrol.telegram_cleanup import STUB
+        from cuntrol.telegram_runtime import BotError
+        self.card('Decision needed', status='Waiting', choices=('Yes', 'No'))
+        self.assertEqual('updated', self.run_backlog())
+        with sqlite3.connect(self.runtime.db_path) as db:
+            old = {'id': db.execute("SELECT message_id FROM cuntrol_telegram_panel WHERE slot='decisions'").fetchone()[0]}
+        call = self.api.call
+
+        def refuse_old(method, params=None, **kwargs):
+            if method == 'deleteMessage' and params['message_id'] == old['id']:
+                raise BotError(400, method, 'http')  # older than 48 hours
+            return call(method, params, **kwargs)
+        self.api.call = refuse_old
+        self.card('Second decision', status='Waiting', choices=('A', 'B'))
+        self.assertEqual('updated', self.run_backlog())  # previously: 'delete_unknown' forever
+        stub = [e for e in self.api.edited if e['message_id'] == old['id']]
+        self.assertEqual([STUB], [e['text'] for e in stub])
+        self.assertEqual({'inline_keyboard': []}, stub[0]['reply_markup'])
+        self.assertIn('Second decision', self.api.sent[-1]['text'])
+
     def _pinned_slot(self):
         with sqlite3.connect(self.runtime.db_path) as db:
             return db.execute('SELECT slot FROM cuntrol_telegram_panel WHERE pinned=1').fetchone()[0]
