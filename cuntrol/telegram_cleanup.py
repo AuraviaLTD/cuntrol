@@ -159,10 +159,11 @@ def _conversation(db, rows, paperclip):
     Superseded (running or waiting): a later reply of the same request, or a
     reply to a newer request of the same person in the same conversation,
     reached the group. Another member's request does not answer this one.
-    Answered (waiting): a person commented on the issue after the question
-    (Cuntrol card or Paperclip; a Telegram message handed over by the transport
-    does not count, it is covered by its own reply), or the conversation issue
-    is closed.
+    Answered (waiting): Cuntrol delivered a card answer to the issue after the
+    question (its receipt is that comment), or the conversation issue is closed.
+    Other board comments do not count: coordination notes, handed-over group
+    messages and Paperclip answers all write as local-board. A Paperclip answer
+    is still covered by the owner's follow-up reply.
     """
     for row in rows:
         if row['reply_state'] not in INTERIM:
@@ -189,8 +190,8 @@ def _conversation(db, rows, paperclip):
             yield row, 'issue_closed'
             continue
         asked = facts['comments'].get(comment_id)
-        if asked and any(at > asked for at in facts['human_comments']):
-            yield row, 'answered'
+        if asked and any(at > asked for at in facts['cuntrol_answers']):
+            yield row, 'answered_in_cuntrol'
 
 
 def _panels(runtime, db):
@@ -224,6 +225,20 @@ class PaperclipFacts:
         if self.cache is None:
             self.cache = runtime._cleanup_paperclip = {}
 
+    def cuntrol_receipts(self, comment_ids):
+        """Comment ids Cuntrol delivered as card answers (replies.receipt)."""
+        if not comment_ids:
+            return set()
+        import sqlite3
+        path = self.runtime.state / 'cuntrol.sqlite3'
+        try:
+            with closing(sqlite3.connect(f'file:{path}?mode=ro', uri=True, timeout=5)) as db:
+                marks = ','.join('?' * len(comment_ids))
+                return {r[0] for r in db.execute("SELECT receipt FROM replies WHERE state='delivered' "
+                                                  'AND receipt IN (' + marks + ')', comment_ids)}
+        except sqlite3.Error:
+            return set()  # unreadable: no evidence
+
     def __call__(self, issue_id):
         cached = self.cache.get(issue_id)
         if cached and self.now - cached[0] < PAPERCLIP_RECHECK:
@@ -237,12 +252,13 @@ class PaperclipFacts:
                 issue = transport('GET', '/issues/' + issue_id)
                 comments = transport('GET', '/issues/' + issue_id + '/comments')
                 if isinstance(issue, dict) and isinstance(comments, list) and issue.get('status'):
+                    people = {c.get('id'): c.get('createdAt') or '' for c in comments
+                              if isinstance(c.get('id'), str) and not c.get('authorAgentId') and c.get('authorUserId')
+                              and not str(c.get('body') or '').lstrip().startswith(TRANSPORT_MARKER)}
+                    delivered = self.cuntrol_receipts(list(people))
                     facts = {'status': issue['status'],
                              'comments': {c.get('id'): c.get('createdAt') or '' for c in comments},
-                             # System notices have no author; agents never answer for people.
-                             'human_comments': [c.get('createdAt') or '' for c in comments
-                                                if not c.get('authorAgentId') and c.get('authorUserId')
-                                                and not str(c.get('body') or '').lstrip().startswith(TRANSPORT_MARKER)]}
+                             'cuntrol_answers': [at for cid, at in people.items() if cid in delivered]}
             except Exception:
                 facts = None
         self.cache[issue_id] = (self.now, facts)

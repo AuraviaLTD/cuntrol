@@ -96,7 +96,7 @@ evidence; a failed Paperclip or Telegram read changes nothing.
 
 | Message | Obsolete when |
 |---|---|
-| Owner question (`waiting`) in a brokered group | a later reply of the same request, or of a newer request by the same person, reached the group; a person commented on the issue afterwards (Cuntrol card or Paperclip; group messages handed over as `[cuntrol-telegram:…]` comments do not count); or the conversation issue is done or cancelled |
+| Owner question (`waiting`) in a brokered group | a later reply of the same request, or of a newer request by the same person, reached the group; Cuntrol delivered a card answer to the issue afterwards (its `replies.receipt` is that comment; other `local-board` comments such as coordination notes or handed-over group messages do not count, a direct Paperclip answer is covered by the owner's follow-up reply); or the conversation issue is done or cancelled |
 | Owner interim reply (`running`) | a later reply of the same request, or of a newer request by the same person, reached the group |
 | "Your message reached the project owner" | the first reply of that request reached the group |
 | `progress:` status of a Codex/Claude bridge job | the job is finished and no first result still replaces it |

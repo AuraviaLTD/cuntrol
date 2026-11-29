@@ -201,10 +201,20 @@ class ConversationCleanupTests(conversation_tests.ConversationRuntimeTests):
         self.transport.comments.append(dict(id='sys', authorAgentId=None, authorUserId=None,
                                             createdAt='2026-11-29T10:01:00.000Z', body='needs a disposition'))
         self.assertEqual([], self.conversation_sweep())
-        # Veit answers on the Cuntrol card: it lands as a board comment.
+        # A coordination note by the board credential is no answer either.
+        self.transport.comments.append(dict(id='note', authorAgentId=None, authorUserId='local-board',
+                                            createdAt='2026-11-29T10:01:30.000Z',
+                                            body='ROOT COORDINATION — private execution evidence, not a Telegram reply.'))
+        self.assertEqual([], self.conversation_sweep())
+        # Veit answers on the Cuntrol card: a board comment whose id is Cuntrol's delivery receipt.
         self.transport.comments.append(dict(id='veit', authorAgentId=None, authorUserId='local-board',
                                             createdAt='2026-11-29T10:02:00.000Z', body='Ja, bitte.'))
-        self.assertEqual(['answered'], [o['reason'] for o in self.conversation_sweep()])
+        import sqlite3
+        with sqlite3.connect(self.state / 'cuntrol.sqlite3') as db:
+            db.execute('CREATE TABLE IF NOT EXISTS replies(id TEXT PRIMARY KEY, card TEXT, revision TEXT, '
+                       'body TEXT, state TEXT, receipt TEXT, at REAL)')
+            db.execute("INSERT INTO replies VALUES('r1','paperclip-issue-x','1','{}','delivered','veit',0)")
+        self.assertEqual(['answered_in_cuntrol'], [o['reason'] for o in self.conversation_sweep()])
         self.assertIn(self.message_id('Darf ich deployen?'), self.api.deleted())
 
     def test_another_members_request_and_reply_leave_the_question_open(self):
