@@ -93,6 +93,21 @@ class RetireTests(unittest.TestCase):
         self.api.refuse_edit.add(7)
         self.assertEqual('gone', cleanup.retire(self.api, -100, 7, stub=True))
 
+    def test_worker_bot_error_class_from_main_module_is_recognised(self):
+        # The worker runs `python -m cuntrol.telegram_runtime`: its BotAPI raises
+        # __main__.BotError, not the class this module could import.
+        BotErrorFromMain = type('BotError', (Exception,), {})
+
+        class WorkerAPI(CleanupAPI):
+            def call(self, method, params=None, **kwargs):
+                if method == 'deleteMessage':
+                    error = BotErrorFromMain('Telegram API error 400')
+                    error.code, error.method, error.category = 400, method, 'http'
+                    raise error
+                return super().call(method, params, **kwargs)
+        self.assertEqual('stubbed', cleanup.retire(WorkerAPI(), -100, 7, stub=True))
+        self.assertEqual('kept', cleanup.retire(WorkerAPI(), -100, 7))
+
     def test_transient_error_means_try_again(self):
         self.api.transient.add('deleteMessage')
         self.assertIsNone(cleanup.retire(self.api, -100, 7))
