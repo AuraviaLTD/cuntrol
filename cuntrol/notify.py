@@ -189,9 +189,22 @@ def save(record, records_dir=None):
     return path, True
 
 
+def resolve(key, records_dir=None):
+    """Card id for KEY: the -k key the card was made with, or the card id itself.
+
+    card_id() always adds the prefix, so a key that already starts with "notify-" made a card
+    "notify-notify-…". Look that card up first, or --answer and --done never find it.
+    """
+    records_dir = Path(records_dir or RECORDS)
+    made = card_id(key)
+    if not key.startswith(PREFIX) or (records_dir / (made + '.json')).exists():
+        return made
+    return key
+
+
 def done(key, records_dir=None, outcome=None):
     records_dir = Path(records_dir or RECORDS)
-    rid = key if key.startswith(PREFIX) else card_id(key)
+    rid = resolve(key, records_dir)
     path = records_dir / (rid + '.json')
     record = json.loads(path.read_text())
     record.update(status='Done', needs_owner=False, next='Erledigt.', verified_at=now_iso())
@@ -214,7 +227,7 @@ def answer(key, state=None):
         if not given or not isinstance(given.get('text'), str):
             return None
         return {'id': key, 'answer': given['text'], 'at': now_iso(given.get('delivered_at') or given.get('at'))}
-    rid = key if key.startswith(PREFIX) else card_id(key)
+    rid = resolve(key)
     state = Path(state or STATE)
     with sqlite3.connect(f'file:{state / "cuntrol.sqlite3"}?mode=ro', uri=True, timeout=5) as db:
         row = db.execute("SELECT body,at FROM replies WHERE card=? AND state IN ('delivered','demo') "

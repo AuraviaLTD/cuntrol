@@ -61,6 +61,18 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(card['status'], 'Done')
         self.assertIs(card['needs_owner'], False)
 
+    def test_key_with_prefix_finds_its_card(self):
+        # -k notify-x makes the card notify-notify-x; --done/--answer with the same key must find it.
+        notify.save(notify.build('p', 'Frage', key='notify-x-1'), self.dir)
+        self.assertEqual(notify.resolve('notify-x-1', self.dir), 'notify-notify-x-1')
+        notify.done('notify-x-1', self.dir)
+        [card] = read_records(self.source())
+        self.assertEqual(card['status'], 'Done')
+        # The card id itself still works, and so does a plain key.
+        self.assertEqual(notify.resolve('notify-notify-x-1', self.dir), 'notify-notify-x-1')
+        self.assertEqual(notify.resolve('k1', self.dir), 'notify-k1')
+        self.assertEqual(notify.resolve('notify-helio-web-20261124-1-ab12', self.dir), 'notify-helio-web-20261124-1-ab12')
+
     def test_claude_chat_is_named_on_the_card(self):
         with mock.patch.dict(os.environ, {'CLAUDE_CODE_HOST_SESSION_ID': 'local_11111111-2222-3333-4444-555555555555'}):
             record = notify.build('cuntrol', 'Frage aus einem Chat')
