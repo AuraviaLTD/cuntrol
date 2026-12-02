@@ -411,8 +411,11 @@ class App:
                 cards = self.thread_lifecycle.project(self.store.snapshot())
                 skip = {c['id'] for c in cards if c['owner_state'] in ('archived', 'removed') or c.get('owner_state_stale')
                         or self.source_error_for(c)}
-            result = tidy.run(self.store, cards, days, skip=skip,
-                              grace=(self.config.get('tidy') or {}).get('grace_days', tidy.GRACE_DAYS))
+            settings = self.config.get('tidy') or {}
+            info_days = settings.get('info_days')
+            result = tidy.run(self.store, cards, days, skip=skip, grace=settings.get('grace_days', tidy.GRACE_DAYS),
+                              info_days=info_days if isinstance(info_days, (int, float)) and not isinstance(info_days, bool)
+                              and info_days > 0 else None)
         except (OSError, ValueError, sqlite3.Error) as exc:
             print(f'tidy: {type(exc).__name__}', flush=True)
             return None

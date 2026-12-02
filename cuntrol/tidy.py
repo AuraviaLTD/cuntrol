@@ -14,23 +14,31 @@ notifier follow them without a client update.
   until its writer changes it; archiving it by hand makes the archive permanent.
   A rewrite that changes nothing (same fields, only serialised anew, as in the
   mass import of 1 Oct 2026) is not a change.
+* **Plain reports:** a `cuntrol notify` card that asks nothing (no question mark,
+  no "Empfehlung") is a result or a status line, not a decision. Once neither
+  confirmed nor changed for `info_days` days it is parked the same way. Replies
+  that Sellbird reports (`outreach reply-alert`) are not covered: someone wrote
+  back and is waiting for an answer.
 
 Never parked: Paperclip decisions (Paperclip holds them and its agents wait
 for them), urgent or critical cards, cards with a deadline ahead or less than
 `grace_days` past (a due field, or a date in the title, next step or waiting
 text), and cards whose answer is still on its way or unclear.
 
-Config (`config.json`): `"tidy": {"stale_days": 30}`. Without it nothing is parked.
+Config (`config.json`): `"tidy": {"stale_days": 30, "info_days": 2}`. Without
+`stale_days` nothing is parked; without `info_days` reports wait for `stale_days`.
 """
 import hashlib
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
 
-from . import priority
+from . import card_answers, priority
 
 GRACE_DAYS = 14
 IN_FLIGHT = ('sending', 'queued', 'unknown')
+# Reports that stand for a person waiting on an answer: never a plain report.
+REPLY_SOURCES = {'outreach reply-alert'}
 MONTHS = {name: i + 1 for i, name in enumerate(
     ('januar', 'februar', 'märz', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'dezember'))}
 MONTHS.update({'jan': 1, 'feb': 2, 'mär': 3, 'mrz': 3, 'apr': 4, 'jun': 6, 'jul': 7, 'aug': 8, 'sep': 9, 'sept': 9,
@@ -92,9 +100,20 @@ def live_date(card, today, anchor, grace=GRACE_DAYS):
     return any(d >= limit for d in dates)
 
 
-def stale_reason(card, now, days, grace=GRACE_DAYS, since=None):
+def is_report(card):
+    """A notify card that asks nothing: no question mark and no recommendation."""
+    if not card_answers.is_notify(card) or card_answers.notify_source(card) in REPLY_SOURCES:
+        return False
+    text = f"{card.get('title') or ''}\n{card.get('outcome') or ''}"
+    return '?' not in text and not card_answers.recommendations(card)
+
+
+def stale_reason(card, now, days, grace=GRACE_DAYS, since=None, info_days=None):
     """Why an open owner card counts as abandoned, or None when it must stay.
-    `since`: when the writer last changed the card (a timestamp), if later than `verified_at`."""
+    `since`: when the writer last changed the card (a timestamp), if later than `verified_at`.
+    `info_days`: the shorter limit for plain reports (`is_report`), whose dates only keep them a day."""
+    if info_days and is_report(card):
+        days, grace = min(days, info_days), min(grace, 1)
     if card.get('needs_owner') is not True or card.get('status') == 'Done' or card.get('archived'):
         return None
     if str(card.get('id', '')).startswith('paperclip-') or priority.effective(card) == 'urgent':
@@ -111,6 +130,8 @@ def stale_reason(card, now, days, grace=GRACE_DAYS, since=None):
         return None
     if live_date(card, now.astimezone().date(), verified.date(), grace):
         return None
+    if info_days and is_report(card):
+        return f'Reine Meldung ohne Frage, seit {age} Tagen unverändert.'
     return f'Seit {age} Tagen weder bestätigt noch geändert.'
 
 
@@ -130,7 +151,7 @@ def duplicate_groups(cards):
     return groups
 
 
-def run(store, cards, days, now=None, skip=(), viewer='owner', grace=GRACE_DAYS):
+def run(store, cards, days, now=None, skip=(), viewer='owner', grace=GRACE_DAYS, info_days=None):
     """Park abandoned requests and bring back the ones their writer touched.
 
     `cards`: the store snapshot. `skip`: card ids whose source cannot be read now;
@@ -151,11 +172,11 @@ def run(store, cards, days, now=None, skip=(), viewer='owner', grace=GRACE_DAYS)
             continue
         if row and row['state'] in ('parked', 'kept'):
             continue
-        if not stale_reason(card, now, days, grace, since=row['at'] if row else None):
+        if not stale_reason(card, now, days, grace, since=row['at'] if row else None, info_days=info_days):
             continue
         # verified_at is old: also count the last real change (only for these few candidates).
         since = max(filter(None, (row['at'] if row else None, store.content_since(card['id'], fingerprint))), default=None)
-        reason = stale_reason(card, now, days, grace, since=since)
+        reason = stale_reason(card, now, days, grace, since=since, info_days=info_days)
         if reason and store.park(card['id'], card['revision'], current, reason, viewer):
             parked.append(card['id'])
     return parked, returned

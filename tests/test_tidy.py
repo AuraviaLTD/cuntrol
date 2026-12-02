@@ -27,6 +27,34 @@ def paperclip(interaction, **updates):
                      visibility='private', verified_at='2026-11-09T05:00:35Z'), **updates)
 
 
+def report(**updates):
+    return dict(dict(id='notify-enchant-art-20261120-1', title='Scan-Fix live (PR #240), Rückweg ee0d2a0ee',
+                     project='enchant.art', kind='Execution', status='Waiting', needs_owner=True,
+                     outcome='Scan-Fix live (PR #240), Rückweg ee0d2a0ee', next='Ansehen, erledigen, dann archivieren.',
+                     waiting_on='Veit', visibility='private', verified_at='2026-11-20T08:00:00Z',
+                     evidence='Quelle: cuntrol notify; angelegt 2026-11-20T08:00:00Z'), **updates)
+
+
+class ReportRuleTests(unittest.TestCase):
+    def test_a_report_that_asks_nothing_leaves_after_info_days(self):
+        self.assertIsNone(tidy.stale_reason(report(), NOW, 30))  # rule off without info_days
+        self.assertEqual('Reine Meldung ohne Frage, seit 3 Tagen unverändert.', tidy.stale_reason(report(), NOW, 30, info_days=2))
+        self.assertIsNone(tidy.stale_reason(report(verified_at='2026-11-22T08:00:00Z'), NOW, 30, info_days=2))
+
+    def test_questions_recommendations_and_replies_wait_for_the_long_rule(self):
+        for item in (report(outcome='Mergen? Empfehlung: ja', title='Mergen?'),
+                     report(outcome='Partnerzugang. Empfehlung: Business-ID schicken.'),
+                     report(id='notify-sellbird-x-1', title='Antwort von Maude (MUTEK)', outcome='Antwort von Maude (MUTEK)',
+                            evidence='Quelle: outreach reply-alert; angelegt 2026-11-20T08:00:00Z'),
+                     dict(card(), verified_at='2026-11-20T08:00:00Z'),
+                     report(urgency='urgent')):
+            self.assertIsNone(tidy.stale_reason(item, NOW, 30, info_days=2), item['title'])
+
+    def test_a_report_keeps_only_a_date_ahead(self):
+        self.assertIsNone(tidy.stale_reason(report(title='DHL holt am 24.11. ab'), NOW, 30, info_days=2))
+        self.assertIsNotNone(tidy.stale_reason(report(title='DHL holt am 21.11. ab'), NOW, 30, info_days=2))
+
+
 class StaleRuleTests(unittest.TestCase):
     def reason(self, **updates):
         return tidy.stale_reason(card(**updates), NOW, 30)
@@ -222,6 +250,19 @@ class ServerTests(unittest.TestCase):
         groups = {c['attention_group'] for c in cards.values() if c['id'].startswith('paperclip-')}
         self.assertEqual(1, len(groups))
         self.assertTrue(next(iter(groups)).startswith('paperclip-same:'))
+
+    def test_info_days_parks_plain_reports_from_the_config(self):
+        for c in (report(verified_at='2026-11-01T08:00:00Z'),
+                  report(id='notify-fresh-1', verified_at=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))):
+            (self.records / (c['id'] + '.json')).write_text(json.dumps(c))
+        with patch('cuntrol.store.time.time', return_value=SEPTEMBER):
+            self.app = App(self.config, self.root / 'state')
+        self.app.config['tidy'] = {'stale_days': 3650}
+        self.assertNotIn('notify-enchant-art-20261120-1', self.app.tidy_tick()[0])
+        self.app.config['tidy'] = {'stale_days': 3650, 'info_days': 2}
+        self.app._tidy_due = True
+        parked, _ = self.app.tidy_tick()
+        self.assertEqual(['notify-enchant-art-20261120-1'], parked)
 
 
 if __name__ == '__main__':
