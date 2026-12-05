@@ -137,6 +137,25 @@ class NavigationTest {
         compose.onNodeWithText("‹ 1 / ${forMe.size + 1} ›").assertIsDisplayed()
     }
 
+    @Test fun `sorting reorders Für mich and swiping follows the new order`() {
+        // The new decisions changed one after another: "Neueste" turns the list around.
+        val order = forMe.map { it.id }
+        val json = JSONObject(data.json.toString())
+        val cards = json.getJSONObject("cockpit").getJSONArray("cards")
+        for (i in 0 until cards.length()) cards.getJSONObject(i).let { c ->
+            order.indexOf(c.optString("id")).takeIf { it >= 0 }?.let { c.put("changed_at", 1_000.0 + it) }
+        }
+        val changed = SyncData(json).withFetchedAt(data.fetchedAt)
+        compose.setContent {
+            CuntrolTheme("light") { Browse(nav, changed, emptyList(), status, {}, remember { SnackbarHostState() }, {}, {}, {}) }
+        }
+        compose.onNodeWithTag("sort-forme-newest").performClick()
+        val reversed = order.reversed()
+        title(forMe.first { it.id == reversed[0] }.title).performClick()
+        assertEquals(reversed, (nav.screen as Screen.Cockpit).ids)
+        compose.onNodeWithText("‹ 1 / ${order.size} ›").assertIsDisplayed()
+    }
+
     @Test fun `with Für später closed, swiping ends after the new decisions`() {
         show()
         title(forMe[0].title).performClick()

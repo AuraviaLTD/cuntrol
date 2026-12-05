@@ -2,6 +2,7 @@ package lol.cuntrol.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import lol.cuntrol.app.Status
 import lol.cuntrol.core.Attention
+import lol.cuntrol.core.CardSort
 import lol.cuntrol.core.CockpitCard
 import lol.cuntrol.core.ForMe
 import lol.cuntrol.core.InboxCard
@@ -62,6 +64,8 @@ import lol.cuntrol.core.Op
 import lol.cuntrol.core.OpState
 import lol.cuntrol.core.Priority
 import lol.cuntrol.core.Search
+import lol.cuntrol.core.Seen
+import lol.cuntrol.core.Sorting
 import lol.cuntrol.core.SyncData
 
 enum class Tab(val label: String) { ForMe("Für mich"), Inbox("Posteingang"), Chats("Chats"), All("Alle"), Outbox("Ausgang") }
@@ -149,9 +153,13 @@ fun StatusLine(status: Status, data: SyncData, ops: List<Op>, onRefresh: () -> U
 /** "Für mich" (Attention.forMe) without the decisions answered from this phone: new ones on top, seen and archived ones below. */
 fun forMe(data: SyncData, ops: List<Op>): ForMe {
     val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
-    val cards = Priority.withPending(data.cards, ops) // a priority queued on this phone counts at once
+    val cards = withPending(data, ops)
     return Attention(cards, data.demo).forMe(cards, local)
 }
+
+/** The cards as this phone shows them: a priority or "Gesehen" tapped here counts at once, also offline. */
+fun withPending(data: SyncData, ops: List<Op>): List<CockpitCard> =
+    Seen.withPending(Priority.withPending(data.cards, ops), ops, data.fetchedAt)
 
 /**
  * Scroll [state] to the card [reveal] (the one last looked at) when it is not in view.
@@ -176,8 +184,8 @@ fun MainScreen(
     reveal: String? = null, toast: (String) -> Unit,
 ) {
     val p = palette
-    // A priority queued on this phone moves the card at once, also offline (also inside forMe()).
-    val cards = remember(data, ops) { Priority.withPending(data.cards, ops) }
+    // A priority or "Gesehen" queued on this phone moves the card at once, also offline (also inside forMe()).
+    val cards = remember(data, ops) { withPending(data, ops) }
     val a = remember(cards) { Attention(cards, data.demo) }
     val split = remember(data, ops) { forMe(data, ops) }
     // Each tab keeps its scroll position and filters while another tab or a card is shown.
@@ -237,6 +245,30 @@ fun PriorityFilter(selected: String, onSelect: (String) -> Unit) {
     }
 }
 
+/** The order of a list ([list]: forme, all, inbox), remembered across restarts. */
+@Composable
+fun rememberSort(list: String): androidx.compose.runtime.MutableState<CardSort> =
+    rememberSaveable(list, saver = androidx.compose.runtime.saveable.Saver({ it.value.key }, { mutableStateOf(CardSort.of(it)) })) {
+        mutableStateOf(CardSort.of(lol.cuntrol.app.Repo.sort(list)))
+    }
+
+/** "Sortieren" chips: [options] defaults to every [CardSort]; [labels] renames one. The choice is stored for [list]. */
+@Composable
+fun SortChooser(list: String, sort: CardSort, onSort: (CardSort) -> Unit,
+                options: List<CardSort> = CardSort.entries, labels: Map<CardSort, String> = emptyMap()) {
+    val p = palette
+    Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()).testTag("sort-$list"), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("Sortieren", color = p.muted, style = MaterialTheme.typography.bodySmall)
+        options.forEach { option ->
+            Text(labels[option] ?: option.label, color = if (sort == option) p.surface else p.ink, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (sort == option) p.accent else p.nav)
+                    .clickable { onSort(option); lol.cuntrol.app.Repo.setSort(list, option.key) }
+                    .testTag("sort-$list-${option.key}").padding(horizontal = 10.dp, vertical = 7.dp))
+        }
+    }
+}
+
 /** A section header that opens and closes the cards below it. */
 @Composable
 fun FoldLabel(text: String, count: Int, open: Boolean, note: String = "", tag: String, onToggle: () -> Unit) {
@@ -254,6 +286,7 @@ fun FoldLabel(text: String, count: Int, open: Boolean, note: String = "", tag: S
  * group. Swiping in a card follows what is shown: with "Für später" closed it ends
  * after the new ones. Search and the priority filter work on all three parts; new
  * cards with priority "Egal" fold away below the others, unless that is the filter.
+ * "Sortieren" orders the cards within each part; what is new stays new.
  */
 @Composable
 fun ForMeTab(split: ForMe, a: Attention, ops: List<Op>, online: Boolean, toast: (String) -> Unit,
@@ -263,12 +296,13 @@ fun ForMeTab(split: ForMe, a: Attention, ops: List<Op>, online: Boolean, toast: 
     var lowOpen by rememberSaveable { mutableStateOf(false) }
     var laterOpen by rememberSaveable { mutableStateOf(false) }
     var archiveOpen by rememberSaveable { mutableStateOf(false) }
-    val now = Search.cockpit(split.now, query, prio)
+    var sort by rememberSort("forme")
+    val now = Sorting.cards(Search.cockpit(split.now, query, prio), sort)
     val main = if (prio == Priority.LOW) now else now.filter { !a.isLow(it) }
     val low = if (prio == Priority.LOW) emptyList() else now.filter { a.isLow(it) }
     val lowShown = if (lowOpen) low else emptyList()
-    val laterAll = Search.cockpit(split.later, query, prio)
-    val archivedAll = Search.cockpit(split.archived, query, prio)
+    val laterAll = Sorting.cards(Search.cockpit(split.later, query, prio), sort)
+    val archivedAll = Sorting.cards(Search.cockpit(split.archived, query, prio), sort)
     val waiting = laterAll.size + archivedAll.size
     val later = if (laterOpen) laterAll else emptyList()
     val archived = if (laterOpen && archiveOpen) archivedAll else emptyList()
@@ -286,6 +320,7 @@ fun ForMeTab(split: ForMe, a: Attention, ops: List<Op>, online: Boolean, toast: 
             if (anything) {
                 SearchField(query, { query = it }, "Für mich durchsuchen")
                 PriorityFilter(prio) { prio = it }
+                SortChooser("forme", sort, { sort = it })
             }
         }
         if (main.isEmpty()) item(key = "head") {
@@ -318,20 +353,30 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
     val p = palette
     var view by rememberSaveable { mutableStateOf("open") }
     var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSort("inbox")
     fun open(c: InboxCard) = if (c.isSmsWait) c.status != "Done" else c.isOpen && !answeredHere(c, ops)
     fun inView(c: InboxCard) = (c.kind != "Project" || c.isSmsWait) && when (view) {
         "hidden" -> c.dismissed
         "done" -> !c.dismissed && !open(c)
         else -> !c.dismissed && open(c)
     } && Search.matches(Search.inboxText(c), query)
+    // "Standard": questions oldest first, chats with the latest question first. Otherwise the chosen order for all.
     val byAge = compareBy<InboxCard> { parseTime(it.askedAt) ?: 0 }
-    val alarms = data.inboxCards.filter { it.isAlarm && inView(it) }.sortedWith(byAge)
-    val support = data.inboxCards.filter { it.isSupport && inView(it) }.sortedWith(byAge)
-    val todos = data.inboxCards.filter { it.isTodo && inView(it) }.sortedWith(byAge)
-    val sms = data.inboxCards.filter { it.isSmsWait && inView(it) }.sortedWith(byAge)
+    fun ordered(list: List<InboxCard>) = Sorting.inbox(list.sortedWith(byAge), sort) { parseTime(it.askedAt) }
+    val alarms = ordered(data.inboxCards.filter { it.isAlarm && inView(it) })
+    val support = ordered(data.inboxCards.filter { it.isSupport && inView(it) })
+    val todos = ordered(data.inboxCards.filter { it.isTodo && inView(it) })
+    val sms = ordered(data.inboxCards.filter { it.isSmsWait && inView(it) })
     val claude = data.inboxCards.filter { it.isClaude && inView(it) }
     val parents = data.inboxCards.filter { it.isChat }.associateBy { it.chat }
-    val chats = claude.groupBy { it.chat }.entries.sortedByDescending { e -> e.value.maxOf { parseTime(it.askedAt) ?: 0 } }
+    val latest = { e: Map.Entry<String, List<InboxCard>> -> e.value.maxOf { parseTime(it.askedAt) ?: 0 } }
+    val chats = claude.groupBy { it.chat }.entries.let { groups ->
+        when (sort) {
+            CardSort.OLDEST -> groups.sortedBy(latest)
+            CardSort.PROJECT -> groups.sortedByDescending(latest).sortedBy { e -> (parents[e.key]?.chatTitle ?: e.value.first().chatTitle).lowercase() }
+            else -> groups.sortedByDescending(latest)
+        }
+    }
     val state = rememberLazyListState()
     // A tapped notification picks the card's view and clears the search, so nothing hides the card;
     // the scroll below then runs on the lists of that view.
@@ -363,6 +408,7 @@ fun InboxTab(data: SyncData, ops: List<Op>, online: Boolean, focus: String?, toa
                 }
             }
             Box(Modifier.padding(top = 6.dp)) { SearchField(query, { query = it }, "Posteingang durchsuchen") }
+            SortChooser("inbox", sort, { sort = it }, labels = mapOf(CardSort.PRIORITY to "Standard", CardSort.PROJECT to "Projekt/Chat"))
             if (data.feederErrors.isNotEmpty()) Text("Achtung: " + data.feederErrors.joinToString(" · "), color = p.warn,
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
         }
@@ -387,8 +433,9 @@ fun AllTab(all: List<CockpitCard>, a: Attention, ops: List<Op>, online: Boolean,
     var query by rememberSaveable { mutableStateOf("") }
     var prio by rememberSaveable { mutableStateOf("all") }
     var archived by rememberSaveable { mutableStateOf(false) }
-    val cards = Search.cockpit(all.filter { it.archived == archived }, query, prio)
-        .sortedWith(compareByDescending<CockpitCard> { a.urgencyRank(it) }.thenByDescending { it.unread }.thenByDescending { it.verifiedAt })
+    var sort by rememberSort("all")
+    val cards = Sorting.cards(Search.cockpit(all.filter { it.archived == archived }, query, prio)
+        .sortedWith(compareByDescending<CockpitCard> { a.urgencyRank(it) }.thenByDescending { it.unread }.thenByDescending { it.verifiedAt }), sort)
     val lanes = (Attention.STATUS_LABELS.keys.map { s -> s to cards.filter { it.status == s } } +
         listOf("?" to cards.filter { it.status !in Attention.STATUS_LABELS })).filter { it.second.isNotEmpty() }
     // Rows as laid out below: search, then per lane its label and its cards. Swiping follows the same order.
@@ -400,6 +447,7 @@ fun AllTab(all: List<CockpitCard>, a: Attention, ops: List<Op>, online: Boolean,
         item(key = "search") {
             SearchField(query, { query = it })
             PriorityFilter(prio) { prio = it }
+            SortChooser("all", sort, { sort = it })
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Muted("${cards.size} Meldungen", Modifier.weight(1f))
                 QuietButton(if (archived) "Aktive zeigen" else "Archiv zeigen") { archived = !archived }

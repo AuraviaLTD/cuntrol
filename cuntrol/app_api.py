@@ -257,7 +257,9 @@ class AppApi:
         if revision != expected:
             raise Conflict('changed', 'Die Karte hat sich geändert, seit du sie gesehen hast. Nichts gesendet.')
         if kind == 'seen':
-            (app.store.mark_seen if body.get('flag', True) is not False else app.store.unmark_seen)(card_id, expected)
+            # The whole attention group: "Für mich" shows it as one decision.
+            (app.store.mark_seen if body.get('flag', True) is not False else app.store.unmark_seen)(
+                card_id, expected, also=app.attention_peers(card_id, archived=True))
             app.changed()
             return 'done', 'seen', 'Als gesehen markiert.'
         if kind == 'priority':
@@ -272,7 +274,7 @@ class AppApi:
             archived = body.get('flag')
             if not isinstance(archived, bool):
                 raise ValueError('Der Archivstatus muss wahr oder falsch sein.')
-            app.store.set_archived(card_id, expected, archived)
+            app.store.set_archived(card_id, expected, archived, also=app.archive_peers(card_id, archived))
             app.changed()
             return 'done', 'archived' if archived else 'restored', 'Archiviert.' if archived else 'Wiederhergestellt.'
         return self.execute_reply(op_id, card_id, card, expected, known, body)

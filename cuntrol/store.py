@@ -117,7 +117,8 @@ class Store:
             cards = []
             for row in rows:
                 card = json.loads(row['body'])
-                card.update(revision=row['revision'], unread=row['revision'] != row['seen_revision'],
+                # changed_at: when Cuntrol last saw this card change (its sources' own times vary).
+                card.update(revision=row['revision'], unread=row['revision'] != row['seen_revision'], changed_at=row['updated'],
                             archived=row['archived_at'] is not None, archived_at=row['archived_at'],
                             priority_manual=row['priority_level'] if row['priority_level'] in priority.LEVELS else None)
                 changes = db.execute('SELECT body,at FROM changes WHERE card=? AND seq>? ORDER BY seq DESC LIMIT 8',
@@ -168,25 +169,35 @@ class Store:
                         bindings.setdefault(row['card'], set()).add(turn)
         return bindings
 
-    def mark_seen(self, card_id, expected, viewer='owner'):
+    def mark_seen(self, card_id, expected, viewer='owner', also=()):
+        """Mark the card seen at `expected`, and `also` (its duplicates in one attention
+        group, see App.attention_peers) at their current revision: "Für mich" shows the
+        group as one decision, so seeing one of them must not leave a twin on top."""
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             r = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
             if not r or r['revision'] != expected:
                 raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
-            seq = db.execute('SELECT MAX(seq) FROM changes WHERE card=?', (card_id,)).fetchone()[0]
-            db.execute('INSERT OR REPLACE INTO seen VALUES(?,?,?,?)', (viewer, card_id, expected, seq))
+            for target in dict.fromkeys([card_id, *also]):
+                row = db.execute('SELECT revision FROM cards WHERE id=?', (target,)).fetchone()
+                if not row:
+                    continue
+                seq = db.execute('SELECT MAX(seq) FROM changes WHERE card=?', (target,)).fetchone()[0]
+                db.execute('INSERT OR REPLACE INTO seen VALUES(?,?,?,?)', (viewer, target, row['revision'], seq))
 
-    def unmark_seen(self, card_id, expected, viewer='owner'):
-        """Restore the unread state without changing the card or its history."""
+    def unmark_seen(self, card_id, expected, viewer='owner', also=()):
+        """Restore the unread state (for `also` too) without changing the card or its history."""
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             r = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
             if not r or r['revision'] != expected:
                 raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
-            db.execute('DELETE FROM seen WHERE viewer=? AND card=?', (viewer, card_id))
+            for target in dict.fromkeys([card_id, *also]):
+                db.execute('DELETE FROM seen WHERE viewer=? AND card=?', (viewer, target))
 
-    def set_archived(self, card_id, expected, archived, viewer='owner'):
+    def set_archived(self, card_id, expected, archived, viewer='owner', also=()):
+        """Archive or restore the card, and `also` (its duplicates in one attention group):
+        "Für mich" shows them as one decision, so archiving one must not bring up a twin."""
         if not isinstance(archived, bool):
             raise ValueError('Der Archivstatus muss wahr oder falsch sein.')
         with self.db() as db:
@@ -194,15 +205,18 @@ class Store:
             current = db.execute('SELECT revision FROM cards WHERE id=?', (card_id,)).fetchone()
             if not current or current['revision'] != expected:
                 raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
-            if archived:
-                # Repeated clicks keep the first archive time and do not change source history.
-                db.execute('INSERT OR IGNORE INTO archived VALUES(?,?,?)', (viewer, card_id, time.time()))
-                # Archived by hand: permanent, never brought back by the tidy rule.
-                db.execute('DELETE FROM parked WHERE viewer=? AND card=?', (viewer, card_id))
-            else:
-                db.execute('DELETE FROM archived WHERE viewer=? AND card=?', (viewer, card_id))
-                # Restored after the tidy rule parked it: stays until its writer changes it.
-                db.execute("UPDATE parked SET state='kept' WHERE viewer=? AND card=? AND state='parked'", (viewer, card_id))
+            for target in dict.fromkeys([card_id, *also]):
+                if target != card_id and not db.execute('SELECT 1 FROM cards WHERE id=?', (target,)).fetchone():
+                    continue
+                if archived:
+                    # Repeated clicks keep the first archive time and do not change source history.
+                    db.execute('INSERT OR IGNORE INTO archived VALUES(?,?,?)', (viewer, target, time.time()))
+                    # Archived by hand: permanent, never brought back by the tidy rule.
+                    db.execute('DELETE FROM parked WHERE viewer=? AND card=?', (viewer, target))
+                else:
+                    db.execute('DELETE FROM archived WHERE viewer=? AND card=?', (viewer, target))
+                    # Restored after the tidy rule parked it: stays until its writer changes it.
+                    db.execute("UPDATE parked SET state='kept' WHERE viewer=? AND card=? AND state='parked'", (viewer, target))
 
     def set_priority(self, card_id, expected, level, also=(), viewer='owner'):
         """Set the owner's priority for a card (and for `also`, its duplicates in one attention
