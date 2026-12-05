@@ -217,6 +217,9 @@ class Settings(private val db: Db) : SessionStore {
     var theme: String
         get() = db.get("theme") ?: "system"
         set(value) = db.put("theme", value)
+    /** The order chosen for a list ("forme", "all", "inbox"): a [lol.cuntrol.core.CardSort] key. */
+    fun sort(list: String): String? = db.get("sort_$list")
+    fun setSort(list: String, key: String) = db.put("sort_$list", key)
 
     fun server(): ServerConfig = ServerConfig(baseUrl, ServerConfig.originOf(baseUrl), accessClientId, accessClientSecret)
 

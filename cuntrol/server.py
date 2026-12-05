@@ -539,12 +539,14 @@ class App:
             message = 'Direkte Antworten sind für diese Karte noch nicht eingerichtet.'
         return dict(available=available, message='' if available else message)
 
-    def attention_peers(self, card_id):
+    def attention_peers(self, card_id, archived=False):
         """Other cards that "Für mich" shows as one with this card: the same attention group
-        (configured, or identical Paperclip requests) and the same visibility. A priority set
-        on one of them applies to all, or the list would just show a duplicate instead."""
+        (configured, or identical Paperclip requests) and the same visibility. A priority,
+        "seen" or archive set on one of them applies to all, or the list would just show a
+        duplicate instead. `archived`: archived twins count too (restoring the decision)."""
         configured = self.config.get('attention_groups', {})
-        cards = [dict(c, attention_group=configured.get(c['id'])) for c in self.store.snapshot() if not c['archived']]
+        cards = [dict(c, attention_group=configured.get(c['id'])) for c in self.store.snapshot()
+                 if archived or not c['archived']]
         groups = {c['id']: c['attention_group'] for c in cards if c['attention_group']}
         groups.update(tidy.duplicate_groups(cards))
         visibility = {c['id']: c.get('visibility') for c in cards}
@@ -553,6 +555,20 @@ class App:
             return []
         return [other for other, group in groups.items()
                 if group == key and other != card_id and visibility.get(other) == visibility.get(card_id)]
+
+    def archive_peers(self, card_id, archived):
+        """The twins an archive (or restore) of this card takes along. A Codex task's twin
+        whose task is gone or unreadable stays as it is, like a direct archive of it would."""
+        peers = []
+        for peer in self.attention_peers(card_id, archived=not archived):
+            try:
+                card, _ = self.store.get(peer)
+                if not peer.startswith('paperclip-'):
+                    self.require_owner(card.get('thread_id'))
+            except (ValueError, DeliveryError):
+                continue
+            peers.append(peer)
+        return peers
 
     def answer_offer(self, card):
         """What can be answered on this card here (cuntrol/card_answers.py)."""
@@ -1150,7 +1166,7 @@ def handler_for(app):
                     archived = body.get('archived')
                     if not isinstance(archived, bool):
                         raise ValueError('Der Archivstatus muss wahr oder falsch sein.')
-                    app.store.set_archived(card_id, expected, archived)
+                    app.store.set_archived(card_id, expected, archived, also=app.archive_peers(card_id, archived))
                     app.changed()
                     return self.json(200, {'ok': True})
                 if route == '/api/action-retry':
@@ -1180,10 +1196,12 @@ def handler_for(app):
                     seen = body.get('seen', True)
                     if not isinstance(seen, bool):
                         raise ValueError('Der Gesehen-Status muss wahr oder falsch sein.')
+                    # The whole attention group: "Für mich" shows it as one decision.
+                    peers = app.attention_peers(card_id, archived=True)
                     if seen:
-                        app.store.mark_seen(card_id, expected)
+                        app.store.mark_seen(card_id, expected, also=peers)
                     else:
-                        app.store.unmark_seen(card_id, expected)
+                        app.store.unmark_seen(card_id, expected, also=peers)
                     app.changed()
                     return self.json(200, {'ok': True})
                 if route == '/api/codex-request':

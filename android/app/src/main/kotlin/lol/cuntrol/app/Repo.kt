@@ -210,4 +210,8 @@ object Repo {
         queued { outbox.reply(card, text, label = choice.label, choice = choice.id) }
 
     fun discard(op: Op): Boolean = outbox.discard(op.opId).also { refreshOps() }
+
+    /** The order Veit chose for a list, kept across restarts. Null before [init] (previews, tests). */
+    fun sort(list: String): String? = if (this::settings.isInitialized) settings.sort(list) else null
+    fun setSort(list: String, key: String) { if (this::settings.isInitialized) settings.setSort(list, key) }
 }

@@ -43,6 +43,8 @@ class CockpitCard(val json: JSONObject) {
     val dueAt: String? = json.str("due_at")
     val dueOn: String? = json.str("due_on")
     val verifiedAt: String = json.text("verified_at")
+    /** When Cuntrol last saw this card change (seconds); null from older servers. See [Sorting.changedAt]. */
+    val changedAt: Double? = json.double("changed_at")
     val threadId: String? = json.str("thread_id")
     val attentionGroup: String? = json.str("attention_group")
     val ownerState: String = json.text("owner_state")

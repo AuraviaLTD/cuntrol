@@ -40,6 +40,21 @@ readable and answerable without a connection. It lives in `android/`.
   and wake the phone; a new revision makes a card unread, so it moves back up.
   The web cockpit (`forMeSplit`) and the desktop notifier (`Attention.for_me`)
   split the same way.
+- **"Gesehen" and archive act on the whole decision:** cards of one attention group
+  (configured `attention_groups`, or identical open Paperclip requests) show as one
+  card in "Für mich". Marking one seen, archiving or restoring it takes the others
+  along (server: `store.mark_seen`/`set_archived` with `App.attention_peers`;
+  priority already did). Before, a twin could come back on top as soon as the list
+  picked it to show ("Connect Anthropic", AUR-682/AUR-691, Dec 2026). On the phone a
+  "Gesehen" counts at once, also offline (`Seen.withPending` in `core/Sorting.kt`),
+  for the revision tapped; a twin that changes later is new again.
+- **Sortieren:** "Für mich" and "Alle" by Priorität (the list's own order), Neueste,
+  Älteste or Projekt; the Posteingang by Standard (oldest question first), Neueste,
+  Älteste or Projekt/Chat. The choice is kept per list across restarts. Sorting
+  works within each part of a list, so what is new, the badge and the push stay as
+  they are, and swiping in a card follows the order shown. "Neueste" uses
+  `changed_at`, the time Cuntrol last saw the card change (sources' own times vary;
+  older servers: `verified_at`).
 - **Navigation:** back from a card (button or gesture) returns to the list where
   it was, with its filters; each tab keeps its own position. In a card, swipe left
   or right for the next or previous card of the list it was opened from ("Für mich"
