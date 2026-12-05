@@ -1,10 +1,11 @@
-"""One decision, several cards: "seen" and archive act on the whole attention group.
+"""One decision, several cards: "seen" acts on the whole attention group, archive on identical requests.
 
 "Für mich" shows the cards of one attention group (configured, or identical Paperclip
-requests from tidy.duplicate_groups) as one decision. Marking one of them seen or
-archiving it must take the twins along, or the decision comes back on top as soon as
-the list picks the twin to show (Veit, 5 Dec 2026: "als gesehen markiert, verschwinden
-aber nicht"). Priority already worked this way (tests/test_priority.py).
+requests from tidy.duplicate_groups) as one decision. Marking one of them seen must take
+the twins along, or the decision comes back on top as soon as the list picks the twin to
+show (Veit, 5 Dec 2026: "als gesehen markiert, verschwinden aber nicht"). Priority
+already worked this way (tests/test_priority.py). Archive takes identical Paperclip
+requests along; configured groups stay card by card.
 """
 import json
 import tempfile
@@ -152,15 +153,16 @@ class HTTPTests(Server):
         self.assertEqual(200, self.post('/api/seen', {'card': twin, 'revision': self.cards()[twin]['revision'], 'seen': False})[0])
         self.assertTrue(self.cards()['task:one']['unread'] and self.cards()['task:twin']['unread'])
 
-    def test_archive_takes_the_twin_and_restore_brings_it_back(self):
+    def test_archive_leaves_a_configured_group_card_by_card(self):
+        # A configured group may join a project card and its task: archiving one must not
+        # archive the other by hand (it would leave "Alle" for good). Only identical
+        # Paperclip requests go along (AppOpTests).
         revision = self.cards()['task:one']['revision']
         self.assertEqual(200, self.post('/api/archive', {'card': 'task:one', 'revision': revision, 'archived': True})[0])
-        self.assertEqual({'task:one': True, 'task:twin': True, 'task:other': False},
+        self.assertEqual({'task:one': True, 'task:twin': False, 'task:other': False},
                          {i: c['archived'] for i, c in self.cards().items()})
-        self.assertEqual(['task:other'], self.for_me()[0])
         self.assertEqual(200, self.post('/api/archive', {'card': 'task:one', 'revision': revision, 'archived': False})[0])
-        self.assertEqual({'task:one': False, 'task:twin': False, 'task:other': False},
-                         {i: c['archived'] for i, c in self.cards().items()})
+        self.assertFalse(any(c['archived'] for c in self.cards().values()))
 
 
 class AppOpTests(Server):

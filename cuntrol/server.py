@@ -539,12 +539,13 @@ class App:
             message = 'Direkte Antworten sind für diese Karte noch nicht eingerichtet.'
         return dict(available=available, message='' if available else message)
 
-    def attention_peers(self, card_id, archived=False):
+    def attention_peers(self, card_id, archived=False, configured=True):
         """Other cards that "Für mich" shows as one with this card: the same attention group
-        (configured, or identical Paperclip requests) and the same visibility. A priority,
-        "seen" or archive set on one of them applies to all, or the list would just show a
-        duplicate instead. `archived`: archived twins count too (restoring the decision)."""
-        configured = self.config.get('attention_groups', {})
+        (configured, or identical Paperclip requests) and the same visibility. A priority or
+        "seen" set on one of them applies to all, or the list would just show a duplicate
+        instead. `archived`: archived twins count too. `configured=False`: only identical
+        Paperclip requests (archive: a configured group may join a project and its task)."""
+        configured = self.config.get('attention_groups', {}) if configured else {}
         cards = [dict(c, attention_group=configured.get(c['id'])) for c in self.store.snapshot()
                  if archived or not c['archived']]
         groups = {c['id']: c['attention_group'] for c in cards if c['attention_group']}
@@ -557,18 +558,11 @@ class App:
                 if group == key and other != card_id and visibility.get(other) == visibility.get(card_id)]
 
     def archive_peers(self, card_id, archived):
-        """The twins an archive (or restore) of this card takes along. A Codex task's twin
-        whose task is gone or unreadable stays as it is, like a direct archive of it would."""
-        peers = []
-        for peer in self.attention_peers(card_id, archived=not archived):
-            try:
-                card, _ = self.store.get(peer)
-                if not peer.startswith('paperclip-'):
-                    self.require_owner(card.get('thread_id'))
-            except (ValueError, DeliveryError):
-                continue
-            peers.append(peer)
-        return peers
+        """The identical Paperclip requests an archive (or restore) of this card takes along.
+        Archiving hides a Paperclip card in Cuntrol only. Configured groups stay card by card:
+        one may join a project card and its task, and a project archived by hand would leave
+        "Alle" for good."""
+        return self.attention_peers(card_id, archived=not archived, configured=False)
 
     def answer_offer(self, card):
         """What can be answered on this card here (cuntrol/card_answers.py)."""

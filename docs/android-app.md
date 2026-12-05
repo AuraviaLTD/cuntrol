@@ -40,11 +40,13 @@ readable and answerable without a connection. It lives in `android/`.
   and wake the phone; a new revision makes a card unread, so it moves back up.
   The web cockpit (`forMeSplit`) and the desktop notifier (`Attention.for_me`)
   split the same way.
-- **"Gesehen" and archive act on the whole decision:** cards of one attention group
+- **"Gesehen" acts on the whole decision:** cards of one attention group
   (configured `attention_groups`, or identical open Paperclip requests) show as one
-  card in "Für mich". Marking one seen, archiving or restoring it takes the others
-  along (server: `store.mark_seen`/`set_archived` with `App.attention_peers`;
-  priority already did). Before, a twin could come back on top as soon as the list
+  card in "Für mich". Marking one seen (or unseen) takes the others along (server:
+  `store.mark_seen` with `App.attention_peers`; priority already did). Archiving or
+  restoring takes identical Paperclip requests along (`App.archive_peers`); a
+  configured group stays card by card, since it may join a project card and its
+  task. Before, a twin could come back on top as soon as the list
   picked it to show ("Connect Anthropic", AUR-682/AUR-691, Dec 2026). On the phone a
   "Gesehen" counts at once, also offline (`Seen.withPending` in `core/Sorting.kt`),
   for the revision tapped; a twin that changes later is new again.
