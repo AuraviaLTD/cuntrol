@@ -1,4 +1,5 @@
 import json
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -175,6 +176,18 @@ class SourceIsolationTests(unittest.TestCase):
         self.app.desktop.send.assert_called_once()
         states = {c['id']: c['replies'][0]['state'] for c in self.app.store.snapshot()}
         self.assertEqual({'Team': 'queued', 'Personal': 'delivered'}, states)
+
+    def test_a_reply_undeliverable_for_a_day_is_blocked_not_queued_forever(self):
+        # 05.12.2026: Codex Desktop lost the interface on 22.11.; answers sat queued for weeks.
+        card, revision = self.app.store.get('Team')
+        self.app.store.begin_reply('late', 'Team', revision, 'Kündigen')
+        self.app.store.queue_reply('late', 'owner', 'Unavailable.')
+        self.assertEqual('queued', self.app.store.reply_state('late'))
+        with patch('cuntrol.store.time.time', return_value=time.time() + 2 * 86400):
+            self.app.store.queue_reply('late', 'owner', 'Unavailable.')
+        self.assertEqual('blocked', self.app.store.reply_state('late'))
+        with self.app.store.db() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM reply_queue WHERE id='late'").fetchone())
 
     def test_staleness_before_dispatch_queues_without_sending(self):
         card, revision = self.app.store.get('Team')
