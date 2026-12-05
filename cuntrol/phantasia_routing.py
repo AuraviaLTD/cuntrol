@@ -431,7 +431,8 @@ HOW_TO = (
 
 
 def _names(conv, items=(), question=None):
-    return contact_names(conv, *[i['text'] for i in items], (question or {}).get('question'))
+    # `asked`: the Phantasia question behind an answer item; it opens with the customer's name like a to-do text.
+    return contact_names(conv, *[i['text'] for i in items], *[i.get('asked') for i in items], (question or {}).get('question'))
 
 
 def issue_body(cid, conv, items=(), question=None, verdict=None, lead=None):
@@ -606,6 +607,7 @@ def stuck_answer(conv, now, since, grace):
         return None
     asked = clip(_norm(question.get('question')), 300)
     return {'key': f'answer:{qid}:{at}', 'qid': qid, 'kind': str(question.get('owner_action') or ''), 'at': at, 'answer': answer,
+            'asked': _norm(question.get('question')),
             'text': f'Veit-Entscheidung umsetzen: {answer}' + (f' (Frage: {asked})' if asked else '')}
 
 

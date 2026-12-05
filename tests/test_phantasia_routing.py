@@ -331,6 +331,17 @@ class AnswerSafetyNet(RoutingTests):
         self.tick_answers(pc, [c], now=self.now + 800)
         self.assertEqual((len(pc.issues), len(pc.comments)), (1, 0))
 
+    def test_a_name_opening_the_question_is_scrubbed(self):
+        pc = FakePaperclip()
+        c = answered(38, '1) Ja', self.now - 2000, name='insta_handle_38')
+        q = json.loads(c['custom_attributes']['phantasia_question'])
+        q['question'] = 'Kathrin (#6875, Instagram C38) will die Tasche tauschen. Wie weiter?'
+        c['custom_attributes']['phantasia_question'] = json.dumps(q)
+        self.tick_answers(pc, [c])
+        issue = next(iter(pc.issues.values()))
+        self.assertNotIn('Kathrin', issue['body']['title'] + issue['body']['description'])
+        self.assertIn('#6875', issue['body']['description'])
+
     def test_an_open_case_issue_gets_a_comment(self):
         pc = FakePaperclip()
         self.tick(pc, todo_convs=[conv(32, [{'id': 'm1', 'text': 'Rechnung schicken', 'at': self.now - 50}])], now=self.now - 1000)
