@@ -613,12 +613,11 @@ def stuck_answer(conv, now, since, grace):
 
 def answer_lead(cid, item, now):
     when = time.strftime('%d.%m.%Y %H:%M', time.localtime(item['at']))
-    return (f"**Veits Entscheidung, die Phantasia nicht umgesetzt hat** (Fall C{cid}, {CASE_URL}{cid}): Veit hat "
-            f"Phantasias Frage am {when} beantwortet. {max(1, (now - item['at']) // 60)} Minuten später hatte Phantasia "
-            "die Antwort weder umgesetzt noch als Aufgabe gespeichert, deshalb kommt sie direkt zu dir. Lies vor dem "
-            "Ausführen den Fall: Hat Phantasia oder jemand anderes es inzwischen erledigt, nichts doppelt tun, nur "
-            "den Beleg hier eintragen. Gehört die Entscheidung zu einer offenen Freigabe an diesem Issue, gilt sie als "
-            "Veits Antwort darauf, soweit sie genau dieselbe Aktion beschreibt.")
+    return (f"**Eine Entscheidung, die Phantasia nicht umgesetzt hat** (Fall C{cid}, {CASE_URL}{cid}): Phantasias Frage an "
+            f"Veit wurde am {when} über den Entscheidungslink beantwortet (von Veit, außer die Antwort beginnt mit "
+            f"„Stufe B (NEBULITE_Owner)“). {max(1, (now - item['at']) // 60)} Minuten später hatte Phantasia sie weder "
+            "umgesetzt noch als Aufgabe gespeichert, deshalb kommt sie direkt zu dir. Lies vor dem Ausführen den Fall: Hat "
+            "Phantasia oder jemand anderes es inzwischen erledigt, nichts doppelt tun, nur den Beleg hier eintragen.")
 
 
 def route_answers(pc, cfg, state, answer_convs, now, summary):
