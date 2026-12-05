@@ -372,6 +372,17 @@ def chatwoot_label(bridge, tok, label):
     return out
 
 
+def recent_conversations(bridge, tok, pages=(('open', 1), ('open', 2), ('open', 3), ('pending', 1))):
+    """The most recently active cases. An owner answer is a private note and moves its case to the top,
+    so an answer Phantasia left unhandled is among these (answer safety net, phantasia_routing)."""
+    out = []
+    for status, page in pages:
+        r = bridge.http('GET', bridge.CW + f'/api/v1/accounts/1/conversations?status={status}&assignee_type=all'
+                        f'&sort_by=last_activity_at_desc&page={page}', {'api_access_token': tok})
+        out += ((r or {}).get('data') or {}).get('payload') or []
+    return out
+
+
 def handed_over(old, handed):
     """A card that was open before its item went to NEBULITE_Owner: one day as done, then gone."""
     ident, at = handed
@@ -587,7 +598,8 @@ def run(config, bridge=None, now=None):
         routed = phantasia_routing.Routed()
         if tok and config['phantasia'].get('routing_config'):
             try:
-                routed = phantasia_routing.tick(config['phantasia'], questions, todo_convs, now)
+                routed = phantasia_routing.tick(config['phantasia'], questions, todo_convs, now,
+                                                answer_source=lambda: recent_conversations(bridge, tok))
                 status['routing'] = routed.summary
             except Exception as exc:
                 routed = phantasia_routing.confirmed(config['phantasia'])
