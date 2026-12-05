@@ -290,6 +290,92 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(routing.todo_key({'id': None, 'at': 5.0}), 'null:5')
 
 
+def answered(cid, answer, at, qid='C1-m5-v', todos=None, done_at=0, name='Ann Beispiel'):
+    attrs = {'phantasia_owner_answer': answer, 'phantasia_owner_answer_at': at, 'phantasia_done_at': done_at,
+             'phantasia_question': json.dumps({'id': qid, 'token': 'secret-token', 'question': f'{name} wartet auf die Rechnung. Wie weiter?',
+                                               'options': ['A', 'B'], 'owner_action': 'promise_followup', 'asked_at': at - 600})}
+    if todos is not None:
+        attrs['phantasia_todo'] = json.dumps(todos)
+    return {'id': cid, 'meta': {'sender': {'name': name, 'email': 'ann@example.org'}}, 'labels': ['veit-entscheidung'], 'custom_attributes': attrs}
+
+
+class AnswerSafetyNet(RoutingTests):
+    """05.12.2026, C3080/AUR-783: Veit answered, Phantasia's write failed, the answer reached nobody."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(todos='live', todos_since=self.now - 100, b_questions='shadow', answers='live', answers_since=self.now - 10_000)
+
+    def tick_answers(self, pc, convs, now=None, todo_convs=None):
+        calls = []
+
+        def source():
+            calls.append(1)
+            return convs
+        routed = routing.tick(self.cfg, None, todo_convs, now or self.now, client=pc, answer_source=source)
+        return routed, len(calls)
+
+    def test_an_unhandled_answer_reaches_nebulite_owner_once(self):
+        pc = FakePaperclip()
+        c = answered(31, '1) Neue Rechnung nur an die Bestell-E-Mail senden', self.now - 2000)
+        routed, _ = self.tick_answers(pc, [c])
+        self.assertEqual(routed.summary.get('answers_routed'), 1)
+        issue = next(iter(pc.issues.values()))
+        text = issue['body']['title'] + issue['body']['description']
+        self.assertIn('Neue Rechnung nur an die Bestell-E-Mail senden', text)
+        self.assertIn('nicht umgesetzt', text)
+        for secret in ('Ann', 'ann@example.org', 'secret-token'):
+            self.assertNotIn(secret, text)
+        # later runs: nothing twice
+        self.tick_answers(pc, [c], now=self.now + 400)
+        self.tick_answers(pc, [c], now=self.now + 800)
+        self.assertEqual((len(pc.issues), len(pc.comments)), (1, 0))
+
+    def test_an_open_case_issue_gets_a_comment(self):
+        pc = FakePaperclip()
+        self.tick(pc, todo_convs=[conv(32, [{'id': 'm1', 'text': 'Rechnung schicken', 'at': self.now - 50}])], now=self.now - 1000)
+        self.assertEqual(len(pc.issues), 1)
+        self.tick_answers(pc, [answered(32, '1) Ja', self.now - 1900)])
+        self.assertEqual((len(pc.issues), len(pc.comments)), (1, 1))
+        self.assertIn('nicht umgesetzt', pc.comments[0][1])
+
+    def test_phantasias_own_chance_first(self):
+        pc = FakePaperclip()
+        routed, _ = self.tick_answers(pc, [answered(33, '1) Ja', self.now - 600)])
+        self.assertEqual(len(pc.issues), 0)
+        # 30 minutes after the answer it goes over
+        self.tick_answers(pc, [answered(33, '1) Ja', self.now - 600)], now=self.now + 1300)
+        self.assertEqual(len(pc.issues), 1)
+
+    def test_answers_before_the_cutoff_or_already_handled_stay_put(self):
+        pc = FakePaperclip()
+        old = answered(34, '1) Ja', self.now - 20_000)
+        acted = answered(35, '1) Ja', self.now - 5000, done_at=self.now - 4000)
+        as_todo = answered(36, '1) Ja', self.now - 5000, qid='C36-m9-v', todos=[{'id': 'C36-m9-v', 'text': 'Veit-Entscheidung umsetzen: 1) Ja', 'at': self.now - 4900}])
+        self.tick_answers(pc, [old, acted, as_todo])
+        self.assertEqual(len(pc.issues), 0)
+
+    def test_checked_every_few_minutes_and_off_is_off(self):
+        pc = FakePaperclip()
+        _, n1 = self.tick_answers(pc, [])
+        _, n2 = self.tick_answers(pc, [], now=self.now + 60)
+        _, n3 = self.tick_answers(pc, [], now=self.now + 400)
+        self.assertEqual((n1, n2, n3), (1, 0, 1))
+        self.write(todos='live', todos_since=self.now - 100, b_questions='shadow', answers='off')
+        _, n4 = self.tick_answers(pc, [answered(37, '1) Ja', self.now - 5000)], now=self.now + 2000)
+        self.assertEqual((n4, len(pc.issues)), (0, 0))
+
+    def test_chatwoot_down_is_retried(self):
+        pc = FakePaperclip()
+
+        def broken():
+            raise OSError('down')
+        routed = routing.tick(self.cfg, None, None, self.now, client=pc, answer_source=broken)
+        self.assertTrue(routed.summary.get('errors'))
+        _, n = self.tick_answers(pc, [], now=self.now + 60)
+        self.assertEqual(n, 1)
+
+
 class FeederIntegration(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -17,6 +17,10 @@ Both used to become Cuntrol cards with a push to Veit. The inbox feeder calls `t
   Veit still gets every question. `"live"` hands B questions to the case issue instead of Veit.
   Only money-free items qualify. A refund needs an explicit Regelwerk rule (`REFUND_RULES`), and there is
   none, so every refund stays A. When in doubt: A.
+- **Answers** (`"answers": "live"`): a safety net. Veit answered a Phantasia question, but after
+  `answer_grace` seconds Phantasia has neither acted on it nor stored it as a to-do. The answer then goes
+  to the case issue like a to-do (comment, or a new issue). Until 05.12.2026 such answers vanished
+  silently (Chatwoot rejected Phantasia's write, C3080/AUR-783). Only answers since `answers_since`.
 
 Config `~/.config/phantasia-bridge/routing.json` (missing = everything as before), state in
 `~/.local/state/phantasia-bridge/`. Stdlib only. Never writes to Chatwoot, never messages a customer,
@@ -55,6 +59,11 @@ DEFAULTS = {
     'max_waiting_issues': 40,       # routed issues not yet started (backlog/todo); beyond that the card stays with Veit
     'backfill_max_new_per_run': 2,
     'backfill_max_waiting': 4,
+    'answers': 'off',               # off | live: owner answers Phantasia did not act on go to the case issue
+    'answers_since': None,          # epoch seconds; older answers were checked by hand
+    'answer_grace': 1800,           # Phantasia's own chance first (it runs every 2 minutes)
+    'answer_check_every': 300,
+    'max_answer_issues_per_run': 3,
 }
 CLOSED = ('done', 'cancelled')
 WAITING = ('backlog', 'todo')
@@ -79,8 +88,8 @@ def load_config(path):
     if not isinstance(raw, dict):
         raise ValueError('routing.json ist kein Objekt')
     cfg = {**DEFAULTS, **raw}
-    if cfg['todos'] not in ('off', 'live') or cfg['b_questions'] not in ('off', 'shadow', 'live'):
-        raise ValueError('routing.json: todos muss off|live sein, b_questions off|shadow|live')
+    if cfg['todos'] not in ('off', 'live') or cfg['b_questions'] not in ('off', 'shadow', 'live') or cfg['answers'] not in ('off', 'live'):
+        raise ValueError('routing.json: todos und answers müssen off|live sein, b_questions off|shadow|live')
     return cfg
 
 
@@ -425,11 +434,13 @@ def _names(conv, items=(), question=None):
     return contact_names(conv, *[i['text'] for i in items], (question or {}).get('question'))
 
 
-def issue_body(cid, conv, items=(), question=None, verdict=None):
+def issue_body(cid, conv, items=(), question=None, verdict=None, lead=None):
     names = _names(conv, items, question)
     parts = [f"Phantasia (NEBULITE KI-Support) hat im Chatwoot-Fall C{cid} Arbeit für das Team hinterlegt. "
              "Bisher landete sie als Karte bei Veit, seit 28.11.2026 bist du zuständig. Es gibt ein Issue pro Fall: "
              "Neue Aufgaben dieses Falls kommen als Kommentar dazu.", f"Fall: {CASE_URL}{cid}"]
+    if lead:
+        parts.append(lead)
     if items:
         parts.append('## Offen\n' + todo_block(items, names))
     if question is not None:
@@ -445,11 +456,11 @@ def issue_title(cid, conv, items=(), question=None):
     return f"Phantasia-Frage C{cid}: " + scrub(clip((question or {}).get('question'), 110), names)
 
 
-def comment_body(cid, conv, items=(), question=None, verdict=None):
+def comment_body(cid, conv, items=(), question=None, verdict=None, lead=None):
     names = _names(conv, items, question)
     if items:
-        return f"Neue Aufgabe aus Phantasia im Fall C{cid} ({CASE_URL}{cid}):\n\n" + todo_block(items, names) + \
-            '\n\nVorgehen wie in der Beschreibung.'
+        head = f"{lead}\n\n" if lead else f"Neue Aufgabe aus Phantasia im Fall C{cid} ({CASE_URL}{cid}):\n\n"
+        return head + todo_block(items, names) + '\n\nVorgehen wie in der Beschreibung.'
     return f"Neue Frage von Phantasia im Fall C{cid}:\n\n" + question_block(cid, question, verdict, names)
 
 
@@ -462,18 +473,18 @@ def _issue_status(pc, issue, now, fresh=False):
     return issue.get('status')
 
 
-def _deliver(pc, cfg, state, cid, conv, now, items=(), question=None, verdict=None, budget=None):
+def _deliver(pc, cfg, state, cid, conv, now, items=(), question=None, verdict=None, budget=None, lead=None):
     """Comment on the case's open issue or create a new one. Returns the issue record, or None if paced."""
     case = _case(state, cid)
     current = case['issues'][-1] if case['issues'] else None
     key = items[0]['key'] if items else f"q:{question.get('id')}:{question.get('token')}"
     if current and _issue_status(pc, current, now, fresh=True) not in CLOSED:
-        pc.comment(current['id'], comment_body(cid, conv, items, question, verdict), f"phantasia-C{cid}-{key}")
+        pc.comment(current['id'], comment_body(cid, conv, items, question, verdict, lead), f"phantasia-C{cid}-{key}")
         return current
     if budget is not None and not budget():
         return None
     issue = pc.create_issue({
-        'title': issue_title(cid, conv, items, question), 'description': issue_body(cid, conv, items, question, verdict),
+        'title': issue_title(cid, conv, items, question), 'description': issue_body(cid, conv, items, question, verdict, lead),
         'status': cfg['issue_status'], 'priority': 'medium', 'projectId': cfg['project_id'],
         'assigneeAgentId': cfg['agent_id'], 'idempotencyKey': f"phantasia-route:C{cid}:{key}"[:255]})
     record = {'id': issue['id'], 'identifier': issue.get('identifier'), 'status': issue.get('status'),
@@ -570,21 +581,93 @@ def handle_questions(pc, cfg, state, questions, now, shadow_path, summary):
     state['shadow'] = {k: v for k, v in state['shadow'].items() if now - v < SHADOW_KEEP}
 
 
-def tick(feeder_cfg, questions, todo_convs, now=None, client=None):
+def _int(value):
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
+
+
+def stuck_answer(conv, now, since, grace):
+    """Veit's answer to a Phantasia question that Phantasia has not acted on after `grace` seconds, as a to-do
+    item for `_deliver`; else None. Phantasia clears `phantasia_owner_answer` when it acts, and stores the
+    decision as a to-do whose id is the question id: then `route_todos` carries it, not this."""
+    ca = conv.get('custom_attributes') or {}
+    answer, at = _norm(ca.get('phantasia_owner_answer')), _int(ca.get('phantasia_owner_answer_at'))
+    if not answer or not at or since is None or at < since or now - at < grace or _int(ca.get('phantasia_done_at')) >= at:
+        return None
+    try:
+        question = json.loads(ca.get('phantasia_question') or 'null')
+    except (TypeError, ValueError):
+        question = None
+    question = question if isinstance(question, dict) else {}
+    qid = str(question.get('id') or f'C{conv["id"]}')
+    if any(item['key'].startswith(qid + ':') for item in todo_items(conv)):
+        return None
+    asked = clip(_norm(question.get('question')), 300)
+    return {'key': f'answer:{qid}:{at}', 'qid': qid, 'kind': str(question.get('owner_action') or ''), 'at': at, 'answer': answer,
+            'text': f'Veit-Entscheidung umsetzen: {answer}' + (f' (Frage: {asked})' if asked else '')}
+
+
+def answer_lead(cid, item, now):
+    when = time.strftime('%d.%m.%Y %H:%M', time.localtime(item['at']))
+    return (f"**Veits Entscheidung, die Phantasia nicht umgesetzt hat** (Fall C{cid}, {CASE_URL}{cid}): Veit hat "
+            f"Phantasias Frage am {when} beantwortet. {max(1, (now - item['at']) // 60)} Minuten später hatte Phantasia "
+            "die Antwort weder umgesetzt noch als Aufgabe gespeichert, deshalb kommt sie direkt zu dir. Lies vor dem "
+            "Ausführen den Fall: Hat Phantasia oder jemand anderes es inzwischen erledigt, nichts doppelt tun, nur "
+            "den Beleg hier eintragen. Gehört die Entscheidung zu einer offenen Freigabe an diesem Issue, gilt sie als "
+            "Veits Antwort darauf, soweit sie genau dieselbe Aktion beschreibt.")
+
+
+def route_answers(pc, cfg, state, answer_convs, now, summary):
+    made = 0
+    for conv in answer_convs or []:
+        cid = int(conv['id'])
+        item = stuck_answer(conv, now, cfg.get('answers_since'), cfg['answer_grace'])
+        if not item:
+            continue
+        case = _case(state, cid)
+        answers = case.setdefault('answers', {})
+        if item['key'] in answers or any(k.startswith(item['qid'] + ':') for k in case.get('todos', {})):
+            continue
+        if made >= cfg['max_answer_issues_per_run']:
+            summary['answers_paced'] = summary.get('answers_paced', 0) + 1
+            continue
+        try:
+            issue = _deliver(pc, cfg, state, cid, conv, now, items=[item], lead=answer_lead(cid, item, now))
+        except RoutingError as exc:
+            summary.setdefault('errors', []).append(f'C{cid}: {exc}')
+            continue
+        answers[item['key']] = {'issue': issue['id'], 'at': now}
+        made += 1
+        summary['answers_routed'] = summary.get('answers_routed', 0) + 1
+
+
+def tick(feeder_cfg, questions, todo_convs, now=None, client=None, answer_source=None):
     """One feeder run. Returns Routed with everything confirmed at NEBULITE_Owner plus a summary.
-    Paperclip failures go into summary['errors'] and leave the cards where they were."""
+    Paperclip failures go into summary['errors'] and leave the cards where they were.
+    `answer_source()` returns recent conversations for the answer safety net; it is called only when due."""
     now = int(now or time.time())
     config_path, state_path, shadow_path = _paths(feeder_cfg)
     cfg = load_config(config_path)
     state = load_state(state_path)
-    summary = {'todos': cfg['todos'], 'b_questions': cfg['b_questions']}
-    if cfg['todos'] == 'off' and cfg['b_questions'] == 'off':
+    summary = {'todos': cfg['todos'], 'b_questions': cfg['b_questions'], 'answers': cfg['answers']}
+    if cfg['todos'] == 'off' and cfg['b_questions'] == 'off' and cfg['answers'] == 'off':
         return Routed(summary=summary)
     pc = client or CLIENT(cfg['paperclip_api'], cfg['company_id'])
     if cfg['todos'] == 'live' and todo_convs is not None:
         route_todos(pc, cfg, state, todo_convs, now, summary)
     if cfg['b_questions'] != 'off' and questions is not None:
         handle_questions(pc, cfg, state, questions, now, shadow_path, summary)
+    if cfg['answers'] == 'live' and now - _int(state.get('answers_checked_at')) >= cfg['answer_check_every']:
+        convs = {int(c['id']): c for c in (todo_convs or [])}
+        try:
+            convs.update({int(c['id']): c for c in (answer_source() if answer_source else [])})
+        except Exception as exc:  # noqa: BLE001 - Chatwoot unreadable: try again next time
+            summary.setdefault('errors', []).append(f'Antworten nicht lesbar: {type(exc).__name__}')
+        else:
+            route_answers(pc, cfg, state, list(convs.values()), now, summary)
+            state['answers_checked_at'] = now
     save_state(state_path, state)
     routed = _routed(cfg, state)
     routed.summary = summary
