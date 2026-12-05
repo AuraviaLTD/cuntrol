@@ -8,6 +8,8 @@ from pathlib import Path
 
 from . import priority
 
+REPLY_QUEUE_GIVE_UP = 24 * 3600  # seconds after the answer
+
 
 def revision(record):
     return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -347,12 +349,21 @@ class Store:
             db.execute('DELETE FROM reply_queue WHERE id=?', (reply_id,))
 
     def queue_reply(self, reply_id, thread, message):
-        """Retry only transport failures proven to precede input dispatch."""
+        """Retry only transport failures proven to precede input dispatch. A day after the answer it stops:
+        Codex Desktop lost the interface on 22.11.2026, and answers then sat in this queue for weeks while
+        the card said they would arrive (05.12.2026). Blocked is visible; the owner passes it on himself."""
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT * FROM reply_queue WHERE id=?', (reply_id,)).fetchone()
             if row and row['thread'] != thread:
                 raise ValueError('Die gespeicherte Antwort gehört zu einer anderen Aufgabe.')
+            answered = db.execute('SELECT at FROM replies WHERE id=?', (reply_id,)).fetchone()
+            if answered and time.time() - answered['at'] > REPLY_QUEUE_GIVE_UP:
+                db.execute("UPDATE replies SET state='blocked',receipt=? WHERE id=?",
+                           (message + ' Seit über einem Tag nicht zustellbar, deshalb nicht angekommen. '
+                            'Bitte die Antwort direkt in der Aufgabe geben oder als Paperclip-Aufgabe.', reply_id))
+                db.execute('DELETE FROM reply_queue WHERE id=?', (reply_id,))
+                return
             attempts = row['attempts'] + 1 if row else 1
             delay = min(300, 5 * 2 ** min(attempts - 1, 6))
             db.execute('INSERT OR REPLACE INTO reply_queue VALUES(?,?,?,?)',
