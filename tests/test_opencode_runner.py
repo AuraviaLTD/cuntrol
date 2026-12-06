@@ -23,7 +23,8 @@ class FakeLane(OpencodeLane):
         return True
 
     def call(self, method, route, body=None, timeout=None):
-        self.calls.append((method, route, body))
+        if (method, route) != ('GET', '/config/providers'):  # model lookups are not dispatches
+            self.calls.append((method, route, body))
         # Routes may carry a working-directory query; scripted answers are
         # keyed on the path itself.
         path = route.split('?')[0]
@@ -199,3 +200,21 @@ class SessionPermissionTests(unittest.TestCase):
         lane = self.lane({'bash': 'allow'})
         lane.open_session('Titel', '/private/work')
         self.assertEqual('/session?directory=/private/work', lane.calls[0][1])
+
+
+class ModelResolutionTests(unittest.TestCase):
+    def test_a_dispatch_uses_the_newest_model_of_the_family(self):
+        catalog = {'providers': [{'id': 'anthropic', 'models': {
+            'claude-sonnet-4-6': {'release_date': '2026-02-01'},
+            'claude-sonnet-5-5': {'release_date': '2026-10-01'}}}]}
+        lane = FakeLane(lane_config(), {'/config/providers': catalog, '/session': {'id': 'ses_1'}})
+        lane.open_session('Titel')
+        lane.send('ses_1', 'Arbeite.', 'msg_1')
+        bodies = [body for method, route, body in lane.calls if method == 'POST']
+        self.assertEqual(dict(providerID='anthropic', id='claude-sonnet-5-5'), bodies[0]['model'])
+        self.assertEqual(dict(providerID='anthropic', modelID='claude-sonnet-5-5'), bodies[1]['model'])
+
+    def test_a_pinned_lane_keeps_its_exact_id(self):
+        lane = FakeLane(dict(lane_config(), pin_model=True), {'/session': {'id': 'ses_1'}})
+        lane.open_session('Titel')
+        self.assertEqual(dict(providerID='anthropic', id='claude-sonnet-4-6'), lane.calls[-1][2]['model'])

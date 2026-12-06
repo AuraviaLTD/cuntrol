@@ -133,6 +133,7 @@ def read_lane(raw, seen):
         if directory is not None and (not isinstance(directory, str) or not directory.startswith('/')):
             raise LaneConfigError(f'Die Lane {lane_id} hat ein ungültiges Arbeitsverzeichnis.')
         lane.update(profile=profile, model=model, provider=model.split('/', 1)[0], directory=directory,
+                    pin_model=raw.get('pin_model') is True,
                     agent=raw['agent'] if isinstance(raw.get('agent'), str) and raw['agent'] else None,
                     permissions=read_permissions(raw.get('permissions'), lane_id))
     return lane

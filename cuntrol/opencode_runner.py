@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .desktop import DeliveryError
 from .discovery import match, scan
+from .models import FamilyResolver
 
 LISTENING = re.compile(r'listening on http://(127\.0\.0\.1|localhost):(\d+)')
 START_TIMEOUT_SECONDS = 45
@@ -75,6 +76,20 @@ class OpencodeLane:
         self.password = secrets.token_urlsafe(32)
         self._health = dict(checked_at=None, running=False, authenticated=False, reason='', state='unknown')
         self._dispatched = set()
+        self._families = FamilyResolver()
+
+    def model_ref(self):
+        """(provider, model) to send: a family or older Claude id resolves to the newest."""
+        provider, model = self.lane['model'].split('/', 1)
+
+        def listed():
+            data = self.call('GET', '/config/providers', timeout=15) or {}
+            for item in data.get('providers', []):
+                if isinstance(item, dict) and item.get('id') == provider:
+                    return item.get('models') or {}
+            return {}
+
+        return provider, self._families.resolve(provider, model, listed, pin=bool(self.lane.get('pin_model')))
 
     # ---- process lifecycle -------------------------------------------------
 
@@ -316,7 +331,7 @@ class OpencodeLane:
         return f'?directory={quote(directory, safe="/")}' if directory else ''
 
     def open_session(self, title, directory=None):
-        model = self.lane['model'].split('/', 1)
+        model = self.model_ref()
         body = dict(title=title[:200], model=dict(providerID=model[0], id=model[1]))
         if self.lane.get('agent'):
             body['agent'] = self.lane['agent']
@@ -344,7 +359,7 @@ class OpencodeLane:
         with self._send_lock:
             if key in self._dispatched:
                 raise DeliveryError('Diese Anweisung wurde für diese Lane bereits abgeschickt.')
-            provider, model = self.lane['model'].split('/', 1)
+            provider, model = self.model_ref()
             body = dict(messageID=message_id, model=dict(providerID=provider, modelID=model),
                         parts=[dict(type='text', text=text)])
             if self.lane.get('agent'):
@@ -356,7 +371,7 @@ class OpencodeLane:
                 raise self._delivery_error(exc, dispatched=True) from exc
             self.mark_working()
             return json.dumps(dict(platform='opencode', lane=self.id, session=session_id,
-                                   message=message_id, model=self.lane['model'],
+                                   message=message_id, model=f'{provider}/{model}',
                                    directory=directory, attached=self.attached is not None,
                                    accepted_at=time.time()), ensure_ascii=False)
 
