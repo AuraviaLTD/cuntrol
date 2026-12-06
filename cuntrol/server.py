@@ -974,7 +974,7 @@ def handler_for(app):
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
                 if route.startswith('/app/api/'):
                     try:
-                        return self.json(200, app.app_api.post(route, body))
+                        return self.json(200, app.app_api.post(route, body, client=self.headers.get('User-Agent', '')))
                     except LookupError:
                         return self.json(404, {'error': 'Nicht gefunden.'})
                 if app.inbox and route.startswith('/inbox/api/'):

@@ -309,11 +309,39 @@ class AppApiTests(unittest.TestCase):
     def test_restart_turns_an_interrupted_op_into_unknown(self):
         body = op('reply', 'task:app', self.revision, text='Ja', known_replies=[])
         with self.api.db() as db:
-            db.execute("INSERT INTO ops VALUES(?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO ops(id,kind,card,fingerprint,state,result,message,at,done_at) VALUES(?,?,?,?,?,?,?,?,?)",
                        (body['op_id'], 'reply', 'task:app', 'x', 'sending', '', '', time.time(), None))
         restarted = AppApi(self.app, start=False)
         self.assertEqual(restarted.status(body['op_id'])['state'], 'unknown')
         self.assertEqual(restarted.status(str(uuid.uuid4()))['state'], 'unseen')
+
+    def test_ledger_from_before_the_client_column_keeps_its_ops(self):
+        import sqlite3
+        path = self.root / 'state' / 'app-ops.sqlite3'
+        path.unlink()
+        db = sqlite3.connect(path)
+        db.execute('CREATE TABLE ops(id TEXT PRIMARY KEY, kind TEXT, card TEXT, fingerprint TEXT, '
+                   'state TEXT, result TEXT, message TEXT, at REAL, done_at REAL)')
+        old = str(uuid.uuid4())
+        db.execute('INSERT INTO ops VALUES(?,?,?,?,?,?,?,?,?)', (old, 'seen', 'task:app', 'x', 'done', 'seen', '', time.time(), time.time()))
+        db.commit()
+        db.close()
+        api = AppApi(self.app, start=False)
+        self.assertEqual(api.status(old)['state'], 'done')
+        body = op('seen', 'task:app', self.revision, flag=True)
+        self.assertEqual(api.submit(body, 'cuntrol-android/1')['state'], 'done')
+        with api.db() as db:
+            clients = dict(db.execute('SELECT id, client FROM ops'))
+        self.assertEqual(clients, {old: '', body['op_id']: 'cuntrol-android/1'})
+
+    def test_refused_op_leaves_a_trace_with_its_client(self):
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = self.api.post('/app/api/op', op('seen', '', self.revision), client='cuntrol-android/1 (Pixel)')
+        self.assertEqual(result['result'], 'invalid')
+        self.assertIn('client=cuntrol-android/1 kind=seen', err.getvalue())
 
     def test_invalid_requests_are_refused_before_the_ledger(self):
         for bad in ({'op_id': 'x', 'kind': 'reply', 'card': 'task:app', 'expected': 'r'},
@@ -598,6 +626,14 @@ class AppApiHttpTests(unittest.TestCase):
         self.assertEqual((status, json.loads(data)['state']), (200, 'done'))
         status, _, data = self.request('GET', '/app/api/op?id=' + body['op_id'])
         self.assertEqual(json.loads(data)['state'], 'done')
+        with self.app.app_api.db() as db:  # which program sent it: the phone, the desktop or a browser
+            self.assertEqual(db.execute('SELECT client FROM ops WHERE id=?', (body['op_id'],)).fetchone()[0], '')
+        phone = op('seen', 'task:http', revision, flag=True)
+        status, _, data = self.request('POST', '/app/api/op', phone, headers={'X-Cuntrol-CSRF': self.app.csrf,
+                                                                            'User-Agent': 'cuntrol-android/1'})
+        self.assertEqual((status, json.loads(data)['state']), (200, 'done'))
+        with self.app.app_api.db() as db:
+            self.assertEqual(db.execute('SELECT client FROM ops WHERE id=?', (phone['op_id'],)).fetchone()[0], 'cuntrol-android/1')
         status, _, data = self.request('POST', '/app/api/op', {'op_id': 'nope'}, headers={'X-Cuntrol-CSRF': self.app.csrf})
         self.assertEqual((status, json.loads(data)['state']), (200, 'failed'))
         self.assertEqual(self.request('GET', '/app/api/unknown')[0], 404)

@@ -32,6 +32,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 import urllib.error
@@ -66,6 +67,14 @@ APP_PACKAGES = ('lol.cuntrol.app', 'lol.cuntrol.app.debug')
 KEEP_OPS_DAYS = 30
 
 
+def client_of(user_agent):
+    """Which program sent an op, from its User-Agent: 'cuntrol-android/1' (the phone),
+    'cuntrol-desktop/1' (the GNOME notifier), else the browser's first token. Kept in the
+    ledger so a missing "Gesehen" from the phone can be told from one that never left it."""
+    first = (user_agent or '').strip().split(' ')[0]
+    return re.sub(r'[^A-Za-z0-9._/-]', '', first)[:40]
+
+
 class Conflict(Exception):
     def __init__(self, result, message):
         super().__init__(message)
@@ -89,6 +98,8 @@ class AppApi:
                 state TEXT, result TEXT, message TEXT, at REAL, done_at REAL);
               CREATE INDEX IF NOT EXISTS ops_at ON ops(at);
             ''')
+            if 'client' not in {r[1] for r in db.execute('PRAGMA table_info(ops)')}:
+                db.execute("ALTER TABLE ops ADD COLUMN client TEXT NOT NULL DEFAULT ''")
             # Interrupted by a restart while acting: it may have reached Codex or
             # Phantasia. Never act again on it; report it as unclear.
             db.execute("UPDATE ops SET state='unknown', message=? WHERE state='sending'",
@@ -150,12 +161,15 @@ class AppApi:
             return True
         return False
 
-    def post(self, route, body):
+    def post(self, route, body, client=''):
         """Answer a POST under /app/api/. Raises LookupError for an unknown route."""
         if route == '/app/api/op':
             try:
-                return self.submit(body)
+                return self.submit(body, client)
             except ValueError as exc:  # refused before the ledger: nothing happened, and resending will not help
+                # Leave a trace: the ledger never sees it, the phone only shows it in its outbox.
+                print(f'app op refused before the ledger: client={client_of(client) or "?"} kind={str(body.get("kind"))[:20]} '
+                      f'card={str(body.get("card"))[:80]} reason={exc}', file=sys.stderr, flush=True)
                 return {'op_id': str(body.get('op_id', ''))[:64], 'state': 'failed', 'result': 'invalid', 'message': str(exc)}
         if route == '/app/api/push/register':
             return self.push.register(body.get('fid'))
@@ -189,7 +203,7 @@ class AppApi:
             return {'op_id': op_id, 'state': 'unseen'}
         return {'op_id': op_id, 'state': row['state'], 'result': row['result'] or '', 'message': row['message'] or ''}
 
-    def submit(self, body):
+    def submit(self, body, client=''):
         try:
             op_id = str(uuid.UUID(str(body.get('op_id', ''))))
         except ValueError:
@@ -223,8 +237,9 @@ class AppApi:
                         return {'op_id': op_id, 'state': 'failed', 'result': 'mismatch',
                                 'message': 'Diese Op-ID gehört zu einer anderen Antwort. Nichts gesendet.'}
                     return {'op_id': op_id, 'state': row['state'], 'result': row['result'] or '', 'message': row['message'] or ''}
-                db.execute('INSERT INTO ops VALUES(?,?,?,?,?,?,?,?,?)',
-                           (op_id, kind, card, fingerprint, 'sending', '', '', time.time(), None))
+                db.execute('INSERT INTO ops(id,kind,card,fingerprint,state,result,message,at,done_at,client) '
+                           'VALUES(?,?,?,?,?,?,?,?,?,?)',
+                           (op_id, kind, card, fingerprint, 'sending', '', '', time.time(), None, client_of(client)))
             try:
                 state, result, message = self.execute(op_id, kind, card, expected, known, body)
             except Conflict as exc:
