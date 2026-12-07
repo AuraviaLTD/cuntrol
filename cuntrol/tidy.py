@@ -36,6 +36,8 @@ from datetime import date, datetime, timedelta, timezone
 from . import card_answers, priority
 
 GRACE_DAYS = 14
+# A report keeps itself only for a date this close ahead: a far date in a status line is no deadline.
+REPORT_HORIZON = 60
 IN_FLIGHT = ('sending', 'queued', 'unknown')
 # Reports that stand for a person waiting on an answer: never a plain report.
 REPLY_SOURCES = {'outreach reply-alert'}
@@ -43,7 +45,8 @@ MONTHS = {name: i + 1 for i, name in enumerate(
     ('januar', 'februar', 'märz', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'dezember'))}
 MONTHS.update({'jan': 1, 'feb': 2, 'mär': 3, 'mrz': 3, 'apr': 4, 'jun': 6, 'jul': 7, 'aug': 8, 'sep': 9, 'sept': 9,
                'okt': 10, 'nov': 11, 'dez': 12})
-NUMERIC = re.compile(r'(?<![\d.])(\d{1,2})\.\s?(\d{1,2})\.(\d{4}|\d{2}(?!\d))?')
+# Not a version number: "WLED 14.5.1" or "App Store 5.1.1" is no date (a digit after the second dot).
+NUMERIC = re.compile(r'(?<![\d.])(\d{1,2})\.\s?(\d{1,2})\.(\d{4}|\d{2})?(?![\d])')
 WORDED = re.compile(r'(?<![\d.])(\d{1,2})\.\s?(' + '|'.join(sorted(MONTHS, key=len, reverse=True)) + r')\b\.?\s*(\d{4})?', re.IGNORECASE)
 
 
@@ -84,9 +87,10 @@ def text_dates(text, anchor):
     return out
 
 
-def live_date(card, today, anchor, grace=GRACE_DAYS):
-    """True when the card names a deadline ahead, or one less than `grace` days past."""
+def live_date(card, today, anchor, grace=GRACE_DAYS, horizon=None):
+    """True when the card names a deadline ahead (within `horizon` days, if given), or one less than `grace` days past."""
     limit = today - timedelta(days=grace)
+    last = today + timedelta(days=horizon) if horizon else date.max
     due = parse_time(card.get('due_at'))
     dates = [due.date()] if due else []
     if isinstance(card.get('due_on'), str):
@@ -97,7 +101,7 @@ def live_date(card, today, anchor, grace=GRACE_DAYS):
     for key in ('title', 'next', 'waiting_on'):
         if isinstance(card.get(key), str):
             dates += text_dates(card[key], anchor)
-    return any(d >= limit for d in dates)
+    return any(limit <= d <= last for d in dates)
 
 
 def is_report(card):
@@ -128,9 +132,10 @@ def stale_reason(card, now, days, grace=GRACE_DAYS, since=None, info_days=None):
     age = (now - verified).days
     if age < days:
         return None
-    if live_date(card, now.astimezone().date(), verified.date(), grace):
+    report = bool(info_days) and is_report(card)
+    if live_date(card, now.astimezone().date(), verified.date(), grace, horizon=REPORT_HORIZON if report else None):
         return None
-    if info_days and is_report(card):
+    if report:
         return f'Reine Meldung ohne Frage, seit {age} Tagen unverändert.'
     return f'Seit {age} Tagen weder bestätigt noch geändert.'
 

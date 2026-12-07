@@ -55,6 +55,19 @@ class ReportRuleTests(unittest.TestCase):
         self.assertIsNotNone(tidy.stale_reason(report(title='DHL holt am 21.11. ab'), NOW, 30, info_days=2))
 
 
+class DateTests(unittest.TestCase):
+    def test_version_numbers_are_no_dates(self):
+        anchor = datetime(2026, 12, 3).date()
+        self.assertEqual(tidy.text_dates('WLED 14.5.1 → MoonLight 2.1.0, App Store 5.1.1(v)', anchor), [])
+        self.assertEqual(len(tidy.text_dates('Termin Di 8.12. 18:50, Frist 24.11.2026 und 1.10.26', anchor)), 3)
+
+    def test_a_report_with_a_version_number_still_leaves(self):
+        card = report(title='S3-Migrator-Fix live: WLED 14.5.1 → MoonLight', outcome='S3-Migrator-Fix live: WLED 14.5.1 → MoonLight')
+        self.assertIsNotNone(tidy.stale_reason(card, NOW, 30, info_days=2))
+        far = report(title='Release geplant am 20.3.2027', outcome='Release geplant am 20.3.2027')
+        self.assertIsNotNone(tidy.stale_reason(far, NOW, 30, info_days=2), 'a far date in a report is no deadline')
+
+
 class StaleRuleTests(unittest.TestCase):
     def reason(self, **updates):
         return tidy.stale_reason(card(**updates), NOW, 30)
