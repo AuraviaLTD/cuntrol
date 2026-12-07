@@ -388,7 +388,8 @@ def handed_over(old, handed):
     ident, at = handed
     info = {**(old.get('inbox') or {}), 'answered_at': iso(at), 'token': None}
     return {**old, 'status': 'Done', 'needs_owner': False, 'inbox': info,
-            'next': f'An NEBULITE_Owner übergeben ({ident}).' if ident else 'An NEBULITE_Owner übergeben.'}
+            'next': (f'An die Claude-Session NEBULITE übergeben ({ident}).' if str(ident).startswith('notify-') else
+                     f'An NEBULITE_Owner übergeben ({ident}).' if ident else 'An NEBULITE_Owner übergeben.')}
 
 
 def todo_records(previous, now, bridge, tok, convs=None, routed=None):

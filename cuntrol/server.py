@@ -634,7 +634,9 @@ class App:
         try:
             identifier = phantasia_routing.owner_instruction(card_answers.phantasia_case(card), card.get('title', ''), text, rid)
         except phantasia_routing.RoutingError as exc:
-            raise PaperclipReplyError(f'Nicht an NEBULITE_Owner übergeben: {exc}') from None
+            raise PaperclipReplyError(f'Nicht übergeben: {exc}') from None
+        if str(identifier).startswith('notify-'):
+            return f'An die Claude-Session NEBULITE übergeben (Karte {identifier}).'
         return f'An NEBULITE_Owner übergeben ({identifier}).'
 
     def archive_after_answer(self, card_id, expected):
