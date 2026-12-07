@@ -29,6 +29,7 @@ import signal
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 
 import gi
@@ -45,6 +46,9 @@ CONFIG = Path.home() / '.config/cuntrol/desktop.json'
 CHANNELS = {SUPPORT: 'NEBULITE Support', CLAUDE: 'Claude-Fragen', COCKPIT: 'Für mich'}
 BATCH = 3  # more new questions at once: one summary instead of a flood
 KEEP_ANSWERED = 300  # seconds an answer sent from here hides its question until the sync shows it
+TICK = 2  # seconds between main-loop heartbeats
+STALL_DUMP = 10  # main loop silent this long: every thread's stack goes to the journal
+STALL_EXIT = 30  # ... this long: exit, systemd starts a fresh notifier (no "not responding" force quit)
 
 
 def load_config(path):
@@ -78,6 +82,64 @@ def short(text, limit=28):
 def first_line(text, limit=140):
     line = (text or '').strip().split('\n', 1)[0]
     return short(line, limit)
+
+
+class Stall(threading.Thread):
+    """Notices a stuck GTK main loop, records where it hangs and ends the process so systemd restarts it.
+
+    The main loop calls `tick` every TICK seconds. This thread writes every thread's stack to the
+    journal after STALL_DUMP silent seconds and exits after STALL_EXIT, so a hang never waits for a
+    "not responding" force quit. CLOCK_MONOTONIC stops during suspend: sleep is no stall.
+    (faulthandler.dump_traceback_later is not used: under Python 3.14 it can freeze the process.)
+    """
+
+    def __init__(self, dump=STALL_DUMP, limit=STALL_EXIT, out=None, end=os._exit):
+        super().__init__(daemon=True)
+        self.dump, self.limit, self.out, self.end = dump, limit, out, end
+        self.last = self.seen = time.monotonic()
+        self.dumped = False
+        self.stopped = threading.Event()
+
+    def say(self, text):
+        print(text, file=self.out or sys.stderr, flush=True)
+
+    def stacks(self):
+        names = {t.ident: t.name for t in threading.enumerate()}
+        for ident, frame in sys._current_frames().items():
+            if ident != threading.get_ident() or self.out is not None:  # this watchdog only in tests
+                self.say(f'--- thread {names.get(ident, ident)}\n' + ''.join(traceback.format_stack(frame)).rstrip())
+
+    def tick(self):
+        now = time.monotonic()
+        if now - self.last >= self.dump:
+            self.say(f'cuntrol-desktop: main loop was stuck for {now - self.last:.0f}s')
+        self.last, self.dumped = now, False
+        return not self.stopped.is_set()
+
+    def check(self):
+        now = time.monotonic()
+        paused, self.seen = now - self.seen > 3 * TICK, now
+        if paused:  # this thread stood still too: the whole process was frozen (cgroup freezer, SIGSTOP)
+            self.last, self.dumped = now, False
+            return False
+        stalled = now - self.last
+        if stalled >= self.dump and not self.dumped:
+            self.dumped = True
+            self.say(f'cuntrol-desktop: main loop stuck for {stalled:.0f}s, stacks:')
+            self.stacks()
+        if stalled >= self.limit:
+            self.say(f'cuntrol-desktop: main loop stuck for {stalled:.0f}s, restarting')
+            self.end(1)  # Restart=on-failure brings a fresh notifier
+            return True
+        return False
+
+    def run(self):
+        while not self.stopped.wait(TICK):
+            if self.check():
+                return
+
+    def stop(self):
+        self.stopped.set()
 
 
 class Worker(threading.Thread):
@@ -211,6 +273,10 @@ class DesktopApp(Adw.Application):
         self.shown = set(saved.get('shown') or [])
         self.worker = Worker(self)
         self.worker.start()
+        self.stall = Stall()
+        self.stall.tick()
+        GLib.timeout_add_seconds(TICK, self.stall.tick)
+        self.stall.start()
 
     def do_activate(self):
         if self.background:
@@ -219,6 +285,8 @@ class DesktopApp(Adw.Application):
         self.show_list()
 
     def do_shutdown(self):
+        if getattr(self, 'stall', None):
+            self.stall.stop()
         if self.worker:
             self.worker.stopped.set()
             self.worker.wake.set()
