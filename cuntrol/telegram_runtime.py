@@ -823,21 +823,12 @@ class GroupRuntime:
                 if media or media_error:
                     db.execute('UPDATE cuntrol_telegram_jobs SET media=? WHERE update_id=?',
                                (json.dumps({'error': media_error} if media_error else media), update['update_id']))
-                capacity = 'green'
-                if inserted and group['active_profile'] == 'fanclave_codex_thread' and self.capacity_status:
-                    try:
-                        capacity = json.loads(self.capacity_status.read_text()).get('level')
-                    except (OSError, ValueError):
-                        capacity = 'unknown'
-                    if capacity not in ('green', 'yellow'):
-                        row = {'group_id': group['id'], 'revision': group['revision'], 'chat_id': chat['id'],
-                               'sender_id': sender['id'], 'message_id': message['message_id']}
                 if inserted and group['active_profile'] == 'fanclave_codex_thread':
+                    # worker_once never holds a bridge message for host capacity (it only
+                    # continues an existing session), so the receipt never says "protection mode".
                     row = {'group_id': group['id'], 'revision': group['revision'], 'chat_id': chat['id'],
                            'sender_id': sender['id'], 'message_id': message['message_id']}
-                    notice = ('Message saved. This machine is in protection mode; '
-                              'delivery will resume automatically.' if capacity not in ('green', 'yellow')
-                              else 'Delivering your message to ' + self._label(group['id']) + '…')
+                    notice = 'Delivering your message to ' + self._label(group['id']) + '…'
                     self._queue(db, 'progress:' + str(update['update_id']), row, notice)
             else:
                 # Never silently swallow an addressed message at the abuse limit.

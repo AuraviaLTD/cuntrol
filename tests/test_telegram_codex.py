@@ -306,15 +306,17 @@ class CodexBridgeTests(unittest.TestCase):
         self.assertIn('Delivered', self.api.sent[-1]['text'])
         self.assertEqual(1, len(self.bridge.desktop.calls))
 
-    def test_red_capacity_acknowledges_protection_mode(self):
+    def test_red_capacity_still_delivers_bridge_message(self):
+        # A bridge message continues one existing session; holding it under memory
+        # pressure made the group silent for days, so neither worker nor receipt holds it.
         capacity = Path(self.temp.name) / 'capacity.json'
         capacity.write_text(json.dumps({'level': 'red'}))
         self.runtime.capacity_status = capacity
         self.assertTrue(self.runtime.receive(self.api, self.message(200, 7)))
-        self.assertFalse(self.runtime.worker_once(self.api))
         self.assertTrue(self.runtime.deliver_once(self.api))
-        self.assertIn('protection mode', self.api.sent[-1]['text'])
-        self.assertEqual([], self.bridge.desktop.calls)
+        self.assertNotIn('protection mode', self.api.sent[-1]['text'])
+        self.assertTrue(self.runtime.worker_once(self.api))
+        self.assertEqual(1, len(self.bridge.desktop.calls))
 
     def test_followup_is_steered_into_busy_codex_turn(self):
         self.assertTrue(self.runtime.receive(self.api, self.message(200, 7)))
