@@ -496,3 +496,72 @@ class FeederIntegration(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CuntrolTargetTests(unittest.TestCase):
+    """Since 07.12.2026: target cuntrol, one low-priority notify card per case instead of a Paperclip issue."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.records = root / 'records'
+        self.config_path = root / 'routing.json'
+        self.cfg = {'routing_config': str(self.config_path), 'routing_state_dir': str(root / 'state')}
+        self.now = 1_800_000_000
+        self.config_path.write_text(json.dumps({'todos': 'live', 'todos_since': self.now - 100, 'b_questions': 'shadow',
+                                                'answers': 'off', 'target': 'cuntrol'}))
+        patcher = mock.patch.object(routing, 'client_for', lambda cfg: routing.CuntrolCards(self.records))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def card(self, cid):
+        return json.loads((self.records / f'notify-phantasia-c{cid}.json').read_text())
+
+    def test_a_todo_becomes_one_quiet_card_and_no_paperclip_call(self):
+        with mock.patch.object(routing, 'CLIENT', side_effect=AssertionError('no Paperclip')):
+            routed = routing.tick(self.cfg, None, [conv(7, [{'id': 't1', 'text': 'Code schicken', 'at': self.now}])], self.now)
+        card = self.card(7)
+        self.assertEqual((card['urgency'], card['status'], card['project']), ('low', 'Waiting', 'NEBULITE'))
+        self.assertIn('Code schicken', card['details'])
+        self.assertIn('cuntrol notify --done phantasia-C7', card['details'])
+        self.assertTrue(card['source_url'].endswith('/conversations/7'))
+        self.assertEqual(list(routed.todos.values())[0][0], 'notify-phantasia-c7')
+
+    def test_a_later_todo_is_added_to_the_open_card_once(self):
+        routing.tick(self.cfg, None, [conv(7, [{'id': 't1', 'text': 'Code schicken', 'at': self.now}])], self.now)
+        todos = [{'id': 't1', 'text': 'Code schicken', 'at': self.now}, {'id': 't2', 'text': 'Label drucken', 'at': self.now + 5}]
+        routing.tick(self.cfg, None, [conv(7, todos)], self.now + 10)
+        routing.tick(self.cfg, None, [conv(7, todos)], self.now + 20)
+        details = self.card(7)['details']
+        self.assertEqual(details.count('Label drucken'), 1)
+        self.assertEqual(len(list(self.records.glob('*.json'))), 1)
+
+    def test_a_done_card_is_opened_again_by_a_new_todo(self):
+        from cuntrol import notify
+        routing.tick(self.cfg, None, [conv(7, [{'id': 't1', 'text': 'Code schicken', 'at': self.now}])], self.now)
+        notify.done('phantasia-C7', self.records)
+        routing.tick(self.cfg, None, [conv(7, [{'id': 't2', 'text': 'Neu: Tracking senden', 'at': self.now + 700}])], self.now + 700)
+        card = self.card(7)
+        self.assertEqual(card['status'], 'Waiting')
+        self.assertIn('Tracking senden', card['details'])
+
+    def test_an_old_paperclip_issue_in_the_state_does_not_block_a_card(self):
+        state_dir = Path(self.cfg['routing_state_dir'])
+        state_dir.mkdir(parents=True)
+        (state_dir / 'routing-state.json').write_text(json.dumps({'version': 1, 'shadow': {}, 'cases': {'7': {
+            'issues': [{'id': 'b0a1c2d3-0000-4000-8000-000000000000', 'identifier': 'AUR-1', 'status': 'blocked'}],
+            'todos': {}, 'questions': {}}}}))
+        routing.tick(self.cfg, None, [conv(7, [{'id': 't1', 'text': 'Code schicken', 'at': self.now}])], self.now)
+        self.assertIn('Code schicken', self.card(7)['details'])
+
+    def test_a_cuntrol_card_instruction_lands_on_the_case_card(self):
+        ident = routing.owner_instruction(2989, 'Antwort in C2989 nicht zugestellt', 'fix das!', 'rid-1', now=self.now,
+                                          feeder_cfg=self.cfg)
+        self.assertEqual(ident, 'notify-phantasia-c2989')
+        self.assertIn('fix das!', self.card(2989)['details'])
+
+    def test_b_questions_live_needs_paperclip(self):
+        self.config_path.write_text(json.dumps({'target': 'cuntrol', 'b_questions': 'live'}))
+        with self.assertRaises(ValueError):
+            routing.load_config(self.config_path)

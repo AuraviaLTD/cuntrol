@@ -50,6 +50,7 @@ DEFAULTS = {
     'todos_since': None,       # epoch seconds: the switch time. A case with a to-do from then on goes over whole.
     'backfill': False,         # also cases whose open to-dos are all older, slowly (backfill_* limits)
     'b_questions': 'off',      # off | shadow | live
+    'target': 'paperclip',     # paperclip | cuntrol: where to-dos, answers and card instructions go
     'paperclip_api': 'http://127.0.0.1:3100/api',
     'company_id': 'cdc74cb6-6a30-445d-a705-7ddc27cd22e0',
     'project_id': 'fda90781-7496-4077-ad0a-931b9cb7207d',   # NEBULITE
@@ -90,7 +91,18 @@ def load_config(path):
     cfg = {**DEFAULTS, **raw}
     if cfg['todos'] not in ('off', 'live') or cfg['b_questions'] not in ('off', 'shadow', 'live') or cfg['answers'] not in ('off', 'live'):
         raise ValueError('routing.json: todos und answers müssen off|live sein, b_questions off|shadow|live')
+    if cfg['target'] not in ('paperclip', 'cuntrol'):
+        raise ValueError('routing.json: target muss paperclip|cuntrol sein')
+    if cfg['target'] == 'cuntrol' and cfg['b_questions'] == 'live':
+        raise ValueError('routing.json: Stufe-B-Fragen live gibt es nur mit target paperclip')
     return cfg
+
+
+def client_for(cfg):
+    """Where routed items go: Paperclip (NEBULITE_Owner) or, since 07.12.2026, one Cuntrol card per case."""
+    if cfg['target'] == 'cuntrol':
+        return CuntrolCards()
+    return CLIENT(cfg['paperclip_api'], cfg['company_id'])
 
 
 def load_state(path):
@@ -377,6 +389,66 @@ class Paperclip:
 CLIENT = Paperclip  # tests replace it
 
 
+class CuntrolCards:
+    """The Paperclip calls above, served by Cuntrol notify cards: one card per Chatwoot case.
+
+    Since 07.12.2026 NEBULITE runs in a Claude Desktop session instead of Paperclip's NEBULITE_Owner
+    (paused). The card has priority low (Egal: collapsed, no push): it is work for that session, not a
+    question for Veit. Whoever finishes the case closes it with `cuntrol notify --done <key>`; a later
+    to-do of the same case then opens it again with the new text."""
+
+    LEAD = ('Für die Claude-Desktop-Session NEBULITE (Commerce-Lead), nicht für Veit. Arbeitsliste: '
+            '~/git/portfolio-ops/nebulite/claude-worklist.md. Fertig: Beleg als private Notiz im Fall, '
+            'Label veit-todo entfernen, diese Karte mit „cuntrol notify --done {key}“ schließen.')
+
+    def __init__(self, records_dir=None):
+        from . import notify
+        self.notify, self.records_dir = notify, records_dir
+
+    def _path(self, card_id):
+        return Path(self.records_dir or self.notify.RECORDS) / (card_id + '.json')
+
+    def create_issue(self, body):
+        match = re.match(r'phantasia-route:C(\d+):', body.get('idempotencyKey') or '')
+        if not match:
+            raise RoutingError('Cuntrol-Karte ohne Fallnummer')
+        key = f'phantasia-C{match.group(1)}'
+        details = self.LEAD.format(key=key) + '\n\n' + (body.get('description') or '')
+        record = self.notify.build('NEBULITE', body.get('title') or f'Phantasia-Fall C{match.group(1)}', CASE_URL + match.group(1),
+                                   details, key, 'low', 'Fall lesen, umsetzen, Beleg in Chatwoot, dann Karte schließen.',
+                                   source='phantasia_routing')
+        try:
+            self.notify.save(record, self.records_dir)
+        except (ValueError, OSError) as exc:
+            raise RoutingError(f'Cuntrol-Karte nicht gespeichert ({type(exc).__name__})') from None
+        return {'id': record['id'], 'identifier': record['id'], 'status': 'todo'}
+
+    def get_issue(self, issue_id):
+        """Open card: todo. Done, gone, or an older Paperclip issue id: done, so the next item makes a new card."""
+        try:
+            record = json.loads(self._path(issue_id).read_text()) if str(issue_id).startswith(self.notify.PREFIX) else None
+        except (OSError, ValueError):
+            record = None
+        status = 'todo' if record and record.get('status') != 'Done' else 'done'
+        return {'id': issue_id, 'identifier': issue_id, 'status': status}
+
+    def comment(self, issue_id, body, request_key):
+        try:
+            record = json.loads(self._path(issue_id).read_text())
+        except (OSError, ValueError):
+            raise RoutingError('Cuntrol-Karte nicht lesbar') from None
+        marker = f'[{request_key}]'
+        if marker not in record.get('details', ''):
+            text = record.get('details', '') + f'\n\n---\n{marker} ' + body
+            record['details'] = text if len(text) <= 9000 else text[:3000] + '\n…\n' + text[-5900:]
+            record.update(status='Waiting', needs_owner=True, verified_at=self.notify.now_iso())
+            try:
+                self.notify.save(record, self.records_dir)
+            except (ValueError, OSError) as exc:
+                raise RoutingError(f'Cuntrol-Karte nicht gespeichert ({type(exc).__name__})') from None
+        return {'id': request_key}
+
+
 # ---------------------------------------------------------------- issue texts
 
 def _strip_prefix(text):
@@ -655,7 +727,7 @@ def tick(feeder_cfg, questions, todo_convs, now=None, client=None, answer_source
     summary = {'todos': cfg['todos'], 'b_questions': cfg['b_questions'], 'answers': cfg['answers']}
     if cfg['todos'] == 'off' and cfg['b_questions'] == 'off' and cfg['answers'] == 'off':
         return Routed(summary=summary)
-    pc = client or CLIENT(cfg['paperclip_api'], cfg['company_id'])
+    pc = client or client_for(cfg)
     if cfg['todos'] == 'live' and todo_convs is not None:
         route_todos(pc, cfg, state, todo_convs, now, summary)
     if cfg['b_questions'] != 'off' and questions is not None:
@@ -687,7 +759,7 @@ def owner_instruction(cid, title, text, request_id, now=None, client=None, feede
     config_path, state_path, _ = _paths(feeder_cfg)
     cfg = load_config(config_path)
     state = load_state(state_path)
-    pc = client or CLIENT(cfg['paperclip_api'], cfg['company_id'])
+    pc = client or client_for(cfg)
     item = {'key': f'cuntrol:{request_id}', 'kind': 'Veit-Anweisung', 'at': now, 'text': f'Veit-Entscheidung umsetzen: {text}'}
     lead = (f"**Anweisung von Veit aus Cuntrol** zur Meldung „{clip(title, 200)}“ (Fall C{cid}, {CASE_URL}{cid}). "
             "Die Meldung kam vom Phantasia-Wächter (owner_bridge). Erst den Fall lesen, dann umsetzen; was "
