@@ -84,6 +84,17 @@ def is_notify(card):
     return str(card.get('id', '')).startswith(NOTIFY_PREFIX) and not card.get('thread_id')
 
 
+CASE_LINK = re.compile(r'/conversations/(\d{1,9})(?:[/?#]|$)')
+
+
+def phantasia_case(card):
+    """The Chatwoot case of a Phantasia alert card (owner_bridge), or None."""
+    if not is_notify(card) or notify_source(card) != 'phantasia owner_bridge':
+        return None
+    match = CASE_LINK.search(str(card.get('source_url') or ''))
+    return int(match.group(1)) if match else None
+
+
 def notify_source(card):
     match = re.match(r'Quelle:\s*([^;]+)', str(card.get('evidence') or ''))
     return match.group(1).strip() if match else ''
@@ -286,6 +297,15 @@ def offer(card, codex_available, demo=False, chat_options=None):
         else:
             choices = [_choice(cid, label, tone={'notify:done': 'positive', 'notify:no': 'negative'}.get(cid))
                        for cid, label, _ in _notify_choices(card)] if needs else []
+        case = phantasia_case(card)
+        if case:
+            # A Phantasia alert about one case: text is an instruction to NEBULITE_Owner on the case's issue.
+            choices = [dict(c, label=ALERT_DONE_LABEL) if c['id'] == 'notify:done' else c for c in choices]
+            return {'route': 'phantasia_case', 'target': 'NEBULITE_Owner', 'choices': choices, 'free_text': True,
+                    'placeholder': f'Anweisung an NEBULITE_Owner zu C{case} …',
+                    'note': (f'Text geht als Anweisung an NEBULITE_Owner, ins Paperclip-Issue zum Fall C{case}. '
+                             f'„{ALERT_DONE_LABEL}“ allein schließt nur die Karte.'),
+                    'delivered_label': 'An NEBULITE_Owner übergeben'}
         if source in AUTOMATED_NOTIFY_SOURCES:
             # The only choice: read as a plain "Erledigt" with a check mark it looked like the card's status (29.11.).
             choices = [dict(c, label=ALERT_DONE_LABEL) if c['id'] == 'notify:done' else c for c in choices]
@@ -344,6 +364,8 @@ def resolve(card, current_offer, choice_id, text):
         result['text'] = (next(body for cid, _, body in _notify_choices(card) if cid == choice_id)
                           + (f'\n{text}' if text and text != label and current_offer.get('free_text') is not False else ''))
         result['archive'] = choice_id == 'notify:done'
+        if where == 'phantasia_case' and not (text and text != label):
+            result['kind'] = 'notify'  # "Erledigt" alone: nothing for NEBULITE_Owner, the card closes
     elif choice_id.startswith('issue:'):
         _, _, status, body = next(c for c in OWNER_ISSUE_CHOICES if c[0] == choice_id)
         result.update(status=status, text=body + (f'\n\n{text}' if text and text != label else ''))

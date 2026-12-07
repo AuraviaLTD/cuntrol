@@ -127,7 +127,8 @@ fun ChoiceButton(choice: String, enabled: Boolean = true, tone: String = Attenti
             Text(symbol, color = p.surface, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
         }
         Spacer(Modifier.width(8.dp))
-        Text(choice, color = if (enabled) fg else p.muted, fontWeight = FontWeight.SemiBold)
+        // weight: a long label wraps inside the button instead of running past its edge.
+        Text(choice, color = if (enabled) fg else p.muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
     }
 }
 

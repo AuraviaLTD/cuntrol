@@ -29,6 +29,7 @@ from .paperclip_health import projection_health
 from .store import Store, receipt_turn
 from .codex_requests import NativeResponses
 from .inbox import Inbox, STATIC as INBOX_STATIC
+from . import phantasia_routing
 from .app_api import AppApi
 from .paperclip_reply import (ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card,
                               deliver_issue_status, deliver_approval, deliver_decision)
@@ -576,7 +577,7 @@ class App:
         if choice is None and isinstance(response, dict) and set(response) == {'choice'}:
             choice, response = response['choice'], None
         offer = self.answer_offer(card)
-        if choice is None and not (offer and offer['route'] in ('notify', 'paperclip_issue', 'paperclip_approval', 'paperclip_decision')):
+        if choice is None and not (offer and offer['route'] in ('notify', 'phantasia_case', 'paperclip_issue', 'paperclip_approval', 'paperclip_decision')):
             return None, response
         if choice is not None and response is not None:
             raise ValueError('Eine Auswahl und eine Formularantwort zugleich sind nicht möglich.')
@@ -611,6 +612,8 @@ class App:
                     receipt = deliver_decision(card, rid, resolved['decision'], resolved.get('input') or '')
                 elif kind == 'paperclip_approval':
                     receipt = deliver_approval(card, rid, text, resolved['decision'])
+                elif kind == 'phantasia_case':
+                    receipt = self.deliver_phantasia_case(card, rid, text)
                 else:
                     raise ValueError('Unbekannter Antwortweg.')
                 state = 'delivered'
@@ -623,6 +626,16 @@ class App:
             self.archive_after_answer(card['id'], expected)
         self.changed()
         return state, receipt
+
+    def deliver_phantasia_case(self, card, rid, text):
+        """Text on a Phantasia alert card: an instruction to NEBULITE_Owner on the case's issue."""
+        if self.config.get('demo'):
+            raise ValueError('Demo: keine Paperclip-Zustellung.')
+        try:
+            identifier = phantasia_routing.owner_instruction(card_answers.phantasia_case(card), card.get('title', ''), text, rid)
+        except phantasia_routing.RoutingError as exc:
+            raise PaperclipReplyError(f'Nicht an NEBULITE_Owner übergeben: {exc}') from None
+        return f'An NEBULITE_Owner übergeben ({identifier}).'
 
     def archive_after_answer(self, card_id, expected):
         """"Ignorieren & archivieren", "Erledigt": the owner archived with the answer."""

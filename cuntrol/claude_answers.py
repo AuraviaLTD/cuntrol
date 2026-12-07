@@ -26,10 +26,12 @@ Layout under `root` (default `~/.local/state/cuntrol-inbox/claude`):
 
 Standard library only: the hook must start fast in any Python.
 """
+import glob
 import json
 import os
 import re
 import stat
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -45,6 +47,11 @@ WAITER_MARK = 'cuntrol.claude_wait'
 # The feeder treats a turn with this mark like an answer: it closes the open wrap_up questions.
 WAKE_MARK = 'Neue Antwort in Cuntrol'
 ANSWER_MAX = 4000
+# Claude Desktop's session index: per chat its CLI session (`cliSessionId`) and folder (`cwd`).
+SESSION_INDEX = os.environ.get('CUNTROL_CLAUDE_INDEX_GLOB',
+                               str(Path.home() / '.config/Claude/claude-code-sessions/*/*/{chat}.json'))
+CLI_ID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+CLAUDE_COMMAND = [str(Path.home() / '.local/bin/claude')]
 
 # wrap_up buttons that are app actions carry no label; as an answer they become a sentence.
 ACTION_ANSWERS = {
@@ -228,3 +235,64 @@ def answer_options(actions):
         if text:
             out.append(text)
     return out
+
+
+# ---------------------------------------------------------------- a chat nobody waits in
+
+def chat_session(chat, index=None):
+    """(CLI session id, folder) of a Desktop chat from the app's session index, or None."""
+    if not CHAT.match(chat or ''):
+        return None
+    for path in glob.glob((index or SESSION_INDEX).format(chat=chat)):
+        try:
+            meta = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            continue
+        cli = meta.get('lastAssistantCliSessionId') or meta.get('cliSessionId')
+        cwd = meta.get('cwd')
+        if meta.get('sessionId') == chat and isinstance(cli, str) and CLI_ID.match(cli) \
+                and isinstance(cwd, str) and os.path.isdir(cwd):
+            return cli, cwd
+    return None
+
+
+def session_running(cli, proc='/proc'):
+    """True while a claude process runs this CLI session (Desktop starts each with --resume=<id>)."""
+    for entry in os.scandir(proc):
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(os.path.join(entry.path, 'cmdline'), 'rb') as handle:
+                args = handle.read().decode(errors='replace').split('\0')
+        except OSError:
+            continue
+        for i, arg in enumerate(args):
+            if arg in (f'--resume={cli}', f'--session-id={cli}') or (
+                    arg in ('--resume', '-r', '--session-id') and i + 1 < len(args) and args[i + 1] == cli):
+                return True
+    return False
+
+
+def resume_text(question, text):
+    return f'Antwort von Veit über Cuntrol auf deine Frage „{question}“:\n\n{text}'
+
+
+def resume(base, chat, tool_id, card, question, text, cli, cwd, command=None, now=None):
+    """Continue a chat whose Claude process is gone: `claude -p --resume <cli>` with the answer as
+    the next message, in the chat's folder, in the background. Records the delivery like a waiter."""
+    if not CHAT.match(chat or '') or not TOOL.match(tool_id or '') or not CLI_ID.match(cli or ''):
+        raise ValueError('Diese Karte gehört zu keiner Frage aus einem Claude-Chat.')
+    text = (text or '').strip()
+    if not 0 < len(text) <= ANSWER_MAX:
+        raise ValueError(f'Die Antwort muss 1 bis {ANSWER_MAX} Zeichen haben.')
+    base = ensure(base)
+    logs = base / 'resumed'
+    logs.mkdir(mode=0o700, exist_ok=True)
+    fd = os.open(logs / f'{tool_id}.log', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    with os.fdopen(fd, 'ab') as log:
+        proc = subprocess.Popen(list(command or CLAUDE_COMMAND) + ['-p', '--resume', cli, resume_text(question, text)],
+                                cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    entry = {'chat': chat, 'tool_id': tool_id, 'card': card, 'question': question, 'text': text,
+             'at': int(now or time.time()), 'via': 'resume', 'resume_pid': proc.pid}
+    return mark_delivered(base, tool_id, entry, now)

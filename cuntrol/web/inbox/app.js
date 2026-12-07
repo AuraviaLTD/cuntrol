@@ -229,7 +229,7 @@ function claudeCard(c) {
     options.length ? h('div', {class: 'options'}, options)
       : (c.options || []).length ? h('div', {class: 'chips'}, c.options.map(o => h('span', {class: 'chip'}, o))) : null,
     own,
-    answerable ? h('p', {class: 'muted'}, 'Geht direkt an den wartenden Chat; er wacht damit auf und arbeitet weiter.') : null,
+    answerable ? h('p', {class: 'muted'}, 'Geht an den Chat auf srv0: Wartet er, wacht er damit auf; arbeitet er gerade, bekommt er sie danach; ist er beendet, läuft er damit weiter.') : null,
     isOpen(c) && c.answer_note ? h('p', {class: 'muted'}, c.answer_note) : null,
     result(c),
     !isOpen(c) && c.answer && !c.sent ? h('p', {class: 'result ok'}, `Antwort: ${c.answer}`) : null,

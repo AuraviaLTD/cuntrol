@@ -302,7 +302,7 @@ fun ClaudeCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boolea
             OutlinedTextField(draft, { if (it.length <= 4000) draft = it }, Modifier.fillMaxWidth().padding(top = 6.dp),
                 placeholder = { Text("Deine Antwort an den Chat …") }, minLines = 2)
             Outline("Antwort senden", enabled = draft.isNotBlank()) { confirmText = true }
-            Muted("Geht direkt an den wartenden Chat; er wacht damit auf und arbeitet weiter.", Modifier.padding(top = 4.dp))
+            Muted("Geht an den Chat auf srv0: Wartet er, wacht er damit auf; arbeitet er gerade, bekommt er sie danach; ist er beendet, läuft er damit weiter.", Modifier.padding(top = 4.dp))
         } else if (c.options.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
             c.options.forEach { o ->
                 Text(o, color = p.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp)

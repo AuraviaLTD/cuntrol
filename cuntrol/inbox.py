@@ -75,6 +75,9 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
+CLAUDE_QUEUED = ('Gespeichert: Der Chat arbeitet gerade. Er bekommt deine Antwort, sobald sein aktueller '
+                 'Schritt endet.')
+CLAUDE_RESUMED = 'Zugestellt: Der Chat läuft auf srv0 mit deiner Antwort weiter.'
 CLAUDE_DELIVERED = 'Zugestellt: Der wartende Chat wurde geweckt und holt deine Antwort ab.'
 CLAUDE_UNCLAIMED = ('Übergeben, aber der Chat hat sie noch nicht abgeholt. Sie geht an ihn, sobald er wieder '
                     'auf diese Frage wartet; sonst bitte im Chat antworten.')
@@ -112,6 +115,8 @@ class Inbox:
         self.fetch = cfg.get('_fetch') or self._fetch
         self.claude_root = Path(cfg.get('claude_answers') or claude_answers.ROOT)
         self.pickup_seconds = float(cfg.get('claude_pickup_seconds', CLAUDE_PICKUP_SECONDS))
+        self.claude_command = list(cfg.get('claude_command') or claude_answers.CLAUDE_COMMAND)
+        self.claude_index = cfg.get('claude_index')
         self.lock = threading.Lock()
         self.closed = threading.Event()
         self.data_file = self.state / 'inbox.json'
@@ -223,11 +228,13 @@ class Inbox:
         return match.group(1), match.group(2)
 
     def claude_answerable(self, record):
-        """True while the chat's waiter waits for exactly this question and nothing was sent for it."""
+        """True for an open question nothing was sent for, in a chat Cuntrol can reach: its waiter
+        waits, its Claude process still runs (the answer waits for its next stop), or the process
+        is gone and the chat can be resumed with the answer."""
         found = self.claude_question(record)
         if not found or record.get('needs_owner') is not True or self.sent_for(record):
             return False
-        return claude_answers.waits_for(self.claude_root, *found)
+        return claude_answers.waits_for(self.claude_root, *found) or bool(claude_answers.chat_session(found[0], self.claude_index))
 
     def _settle_claude(self, record):
         """Inside the lock: a handed-over answer the waiter has delivered since reads as delivered."""
@@ -260,8 +267,11 @@ class Inbox:
             else:
                 raise ValueError('Bitte eine Option wählen oder eine Antwort schreiben.')
             if not claude_answers.waits_for(self.claude_root, *found):
-                raise ValueError('Dieser Chat wartet gerade nicht über Cuntrol auf eine Antwort. '
-                                 'Bitte im Chat antworten („Auf srv0 öffnen“). Nichts gesendet.')
+                session = claude_answers.chat_session(found[0], self.claude_index)
+                if not session:
+                    raise ValueError('Diesen Chat findet Cuntrol in Claude Desktop nicht mehr. '
+                                     'Bitte im Chat antworten („Auf srv0 öffnen“). Nichts gesendet.')
+                return self._answer_claude_without_waiter(card_id, record, found, answer, session, op)
             claude_answers.put_answer(self.claude_root, found[0], found[1], card_id, record.get('title', ''), answer)
             self.data['sent'][card_id] = {'at': int(time.time()), 'answer': answer[:300], 'result': 'sending',
                                           'route': 'claude', 'instance': self.instance(record),
@@ -280,6 +290,27 @@ class Inbox:
                 entry.update(result='unknown', message=CLAUDE_UNCLAIMED)
             self.save()
             return {'ok': entry['result'] == 'saved', 'result': entry['result'], 'message': entry['message']}
+
+    def _answer_claude_without_waiter(self, card_id, record, found, answer, session, op):
+        """Inside the lock. A running chat gets the answer at its next stop (its waiter claims it
+        from the answers folder); a chat whose process is gone is resumed with it now."""
+        cli, cwd = session
+        sent = {'at': int(time.time()), 'answer': answer[:300], 'route': 'claude', 'instance': self.instance(record)}
+        if isinstance(op, str) and 0 < len(op) <= 128:
+            sent['op'] = op
+        if claude_answers.session_running(cli):
+            claude_answers.put_answer(self.claude_root, found[0], found[1], card_id, record.get('title', ''), answer)
+            sent.update(result='sending', message=CLAUDE_QUEUED)
+        else:
+            try:
+                claude_answers.resume(self.claude_root, found[0], found[1], card_id, record.get('title', ''), answer,
+                                      cli, cwd, command=self.claude_command)
+            except OSError:
+                raise ValueError('Der Chat ließ sich auf srv0 nicht fortsetzen. Nichts gesendet.')
+            sent.update(result='saved', message=CLAUDE_RESUMED)
+        self.data['sent'][card_id] = sent
+        self.save()
+        return {'ok': sent['result'] == 'saved', 'result': sent['result'], 'message': sent['message']}
 
     def notify_options(self):
         """{notify card id: [option]}: the buttons of a chat question the feeder hid behind that

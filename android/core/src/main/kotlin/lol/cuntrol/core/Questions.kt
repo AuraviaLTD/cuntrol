@@ -221,5 +221,13 @@ fun optionFromReply(reply: String, options: List<String>): Int? {
 }
 
 /** How an option appears on a button or chip. */
+/** A label cut on a word for a button of fixed width (notification actions, quick replies). */
+fun shortLabel(text: String, max: Int = 24): String {
+    val t = text.trim().replace(Regex("\\s+"), " ")
+    if (t.length <= max) return t
+    val cut = t.take(max - 1).substringBeforeLast(' ').trimEnd(',', ';', ':', '-', '–').ifBlank { t.take(max - 1) }
+    return "$cut…"
+}
+
 fun chipLabel(index: Int, option: String, recommended: Boolean = false): String =
     "${index + 1} · $option" + if (recommended) " ★" else ""

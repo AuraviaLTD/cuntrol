@@ -18,7 +18,7 @@ h3 { font-size: 16px; margin: 0; }
 .top p { margin: 2px 0 0; }
 .push { display: flex; gap: 6px; }
 button { font: inherit; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink);
-  padding: 8px 12px; cursor: pointer; }
+  padding: 8px 12px; cursor: pointer; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.quiet { background: transparent; border-color: transparent; color: var(--muted); padding: 6px 8px; }

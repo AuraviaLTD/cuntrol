@@ -675,6 +675,28 @@ def tick(feeder_cfg, questions, todo_convs, now=None, client=None, answer_source
     return routed
 
 
+# ---------------------------------------------------------------- an instruction from a Cuntrol card
+
+def owner_instruction(cid, title, text, request_id, now=None, client=None, feeder_cfg=None):
+    """Veit wrote on a Phantasia alert card in Cuntrol ("Antwort in C2989 nicht zugestellt", "Phantasia
+    bearbeitet C… immer wieder"). The text goes to NEBULITE_Owner like a to-do: a comment on the case's
+    open issue, else a new issue. Idempotent per `request_id`. Reads the routing state, never writes it
+    (the feeder owns it). Returns the issue identifier; raises RoutingError."""
+    now = int(now or time.time())
+    cid = int(cid)
+    config_path, state_path, _ = _paths(feeder_cfg)
+    cfg = load_config(config_path)
+    state = load_state(state_path)
+    pc = client or CLIENT(cfg['paperclip_api'], cfg['company_id'])
+    item = {'key': f'cuntrol:{request_id}', 'kind': 'Veit-Anweisung', 'at': now, 'text': f'Veit-Entscheidung umsetzen: {text}'}
+    lead = (f"**Anweisung von Veit aus Cuntrol** zur Meldung „{clip(title, 200)}“ (Fall C{cid}, {CASE_URL}{cid}). "
+            "Die Meldung kam vom Phantasia-Wächter (owner_bridge). Erst den Fall lesen, dann umsetzen; was "
+            "Phantasia oder jemand anderes schon erledigt hat, nicht doppelt tun.")
+    view = {'cases': {str(cid): json.loads(json.dumps(_case(state, cid)))}}  # a copy: the state stays unwritten
+    issue = _deliver(pc, cfg, view, cid, {'id': cid}, now, items=[item], lead=lead)
+    return issue.get('identifier') or issue['id']
+
+
 # ---------------------------------------------------------------- shadow comparison
 
 OWNER_NOTE = re.compile(r'^(Veit-Entscheidung|Entscheidung von Veit|Veit:)\s*:?\s*', re.I)

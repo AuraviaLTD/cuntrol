@@ -159,6 +159,52 @@ class WaiterTests(Case):
         questions, _ = feeder.chat_questions(self.transcript.read_text().splitlines())
         self.assertEqual(feeder.close_delivered(questions, self.root)[0]['answer'], 'Über Cuntrol: Ja, mergen und danach deployen')
 
+    def inbox_with_session(self, cli='5a994196-d5bb-4b21-969a-198b6cc9a43b'):
+        workdir = self.dir / 'project'
+        workdir.mkdir(exist_ok=True)
+        (self.index / f'{CHAT}.json').write_text(json.dumps({'sessionId': CHAT, 'cliSessionId': cli, 'cwd': str(workdir)}))
+        inbox, card = self.inbox()
+        inbox.claude_index = str(self.index / '{chat}.json')
+        script = self.dir / 'fake-claude'
+        script.write_text('#!/bin/sh\npwd > "$0.cwd"\nprintf "%s\\n" "$@" > "$0.args"\n')
+        script.chmod(0o700)
+        inbox.claude_command = [str(script)]
+        return inbox, card, script, workdir, cli
+
+    def test_without_a_waiter_a_finished_chat_is_resumed_with_the_answer(self):
+        inbox, card, script, workdir, cli = self.inbox_with_session()
+        public = next(c for c in inbox.snapshot()['cards'] if c['id'] == card)
+        self.assertTrue(public['answerable'], 'a chat whose process is gone can still be answered')
+        with mock.patch.object(ca, 'session_running', return_value=False):
+            result = inbox.answer(card, option=0, text='und danach deployen', instance=public['instance_key'])
+        self.assertEqual(result['result'], 'saved', result)
+        self.assertTrue(self.until(lambda: Path(f'{script}.args').exists()))
+        args = Path(f'{script}.args').read_text().splitlines()
+        self.assertEqual(args[:3], ['-p', '--resume', cli])
+        self.assertIn('„Mergen?“', '\n'.join(args[3:]))
+        self.assertIn('Ja, mergen', '\n'.join(args[3:]))
+        self.assertEqual(Path(f'{script}.cwd').read_text().strip(), str(workdir))
+        self.assertEqual(ca.delivered(self.root, TOOL)['text'], 'Ja, mergen\nund danach deployen')
+        with self.assertRaises(ValueError):
+            inbox.answer(card, option=1, instance=public['instance_key'])  # once only
+
+    def test_without_a_waiter_a_running_chat_gets_the_answer_at_its_next_stop(self):
+        inbox, card, script, _, _ = self.inbox_with_session()
+        public = next(c for c in inbox.snapshot()['cards'] if c['id'] == card)
+        with mock.patch.object(ca, 'session_running', return_value=True):
+            result = inbox.answer(card, option=1, instance=public['instance_key'])
+        self.assertEqual(result['result'], 'sending', result)
+        self.assertFalse(Path(f'{script}.args').exists(), 'a running chat is never resumed a second time')
+        self.assertEqual(ca.pending_answer(self.root, TOOL)['text'], 'Nein')
+
+    def test_a_chat_missing_from_the_index_stays_closed(self):
+        inbox, card = self.inbox()
+        inbox.claude_index = str(self.index / 'none-{chat}.json')
+        public = next(c for c in inbox.snapshot()['cards'] if c['id'] == card)
+        self.assertFalse(public['answerable'])
+        with self.assertRaises(ValueError):
+            inbox.answer(card, option=0, instance=public['instance_key'])
+
     def test_the_waiter_steps_aside_when_the_chat_moves_on(self):
         self.write_transcript(wrap(TOOL, iso(time.time() - 5), 'Mergen?', [{'label': 'Ja'}]))
         proc = self.start()
@@ -168,7 +214,7 @@ class WaiterTests(Case):
         self.assertEqual(proc.stderr.read(), '')
         self.assertIsNone(ca.waiter(self.root, CHAT))
         inbox, card = self.inbox()
-        with self.assertRaisesRegex(ValueError, 'wartet gerade nicht'):
+        with self.assertRaisesRegex(ValueError, 'findet Cuntrol in Claude Desktop nicht'):
             inbox.answer(card, text='zu spät')
         self.assertFalse(list((self.root / 'answers').glob('*.json')))
 
@@ -240,6 +286,15 @@ class WaiterTests(Case):
 
 
 class HelperTests(unittest.TestCase):
+    def test_a_running_session_is_found_by_its_resume_argument(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for pid, args in (('101', ['claude', '--resume=aaaa']), ('102', ['claude', '-p', '--resume', 'bbbb']), ('x', ['n'])):
+                (Path(tmp) / pid).mkdir()
+                (Path(tmp) / pid / 'cmdline').write_bytes('\0'.join(args).encode() + b'\0')
+            self.assertTrue(ca.session_running('aaaa', proc=tmp))
+            self.assertTrue(ca.session_running('bbbb', proc=tmp))
+            self.assertFalse(ca.session_running('cccc', proc=tmp))
+
     def test_app_actions_become_sentences_and_labels_stay(self):
         self.assertEqual(ca.answer_options([{'label': 'Ja, fix 1'}, {'action': 'commit', 'label': 'ignored'},
                                             {'action': 'new_session'}, 'x', {'label': ''}]),

@@ -143,6 +143,24 @@ class OfferTests(unittest.TestCase):
         done = card_answers.resolve(alert, offer, 'notify:done', 'egal')
         self.assertEqual((done['text'], done['archive']), ('Erledigt.', True))
 
+    def test_a_phantasia_alert_takes_an_instruction_for_nebulite_owner(self):
+        alert = notify_card(id='notify-phantasia-failed-2989-28930', title='Antwort in C2989 nicht zugestellt',
+                            outcome='Antwort in C2989 nicht zugestellt',
+                            source_url='https://support.nebulite.berlin/app/accounts/1/conversations/2989',
+                            evidence='Quelle: phantasia owner_bridge; angelegt 2026-12-06T15:18:53Z')
+        self.assertEqual(card_answers.phantasia_case(alert), 2989)
+        offer = card_answers.offer(alert, False)
+        self.assertEqual((offer['route'], offer['free_text'], offer['target']), ('phantasia_case', True, 'NEBULITE_Owner'))
+        self.assertIn('C2989', offer['note'])
+        text = card_answers.resolve(alert, offer, None, 'fix das!')
+        self.assertEqual((text['kind'], text['text']), ('phantasia_case', 'fix das!'))
+        done = card_answers.resolve(alert, offer, 'notify:done', '')
+        self.assertEqual((done['kind'], done['archive']), ('notify', True))
+        both = card_answers.resolve(alert, offer, 'notify:done', 'Label gesetzt, bitte prüfen')
+        self.assertEqual((both['kind'], both['archive']), ('phantasia_case', True))
+        other = dict(alert, source_url='https://support.nebulite.berlin/app/accounts/1/inbox')
+        self.assertFalse(card_answers.offer(other, False)['free_text'], 'an alert without a case stays choice-only')
+
     def test_owner_ticket_and_approval_choices_need_confirmation(self):
         for card, ids in ((owner_issue_card(), ['issue:done', 'issue:cancel']),
                           (approval_card(), ['approval:approve', 'approval:reject'])):

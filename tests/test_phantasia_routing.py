@@ -122,6 +122,30 @@ class RoutingTests(unittest.TestCase):
     def write(self, **values):
         self.config_path.write_text(json.dumps(values))
 
+    def test_an_instruction_from_a_cuntrol_alert_card_reaches_nebulite_owner_once(self):
+        pc = FakePaperclip()
+        state_file = Path(self.cfg['routing_state_dir']) / 'routing-state.json'
+        first = routing.owner_instruction(2989, 'Antwort in C2989 nicht zugestellt', 'fix das!', 'rid-1', now=self.now,
+                                          client=pc, feeder_cfg=self.cfg)
+        self.assertEqual(first, 'AUR-901')
+        body = next(iter(pc.issues.values()))['body']
+        self.assertIn('fix das!', body['description'])
+        self.assertIn('Antwort in C2989 nicht zugestellt', body['description'])
+        self.assertEqual(body['assigneeAgentId'], routing.DEFAULTS['agent_id'])
+        again = routing.owner_instruction(2989, 'Antwort in C2989 nicht zugestellt', 'fix das!', 'rid-1', now=self.now,
+                                          client=pc, feeder_cfg=self.cfg)
+        self.assertEqual((again, len(pc.issues)), ('AUR-901', 1), 'the same request never makes a second issue')
+        self.assertFalse(state_file.exists(), 'the feeder alone writes the routing state')
+
+    def test_an_instruction_goes_onto_the_open_case_issue(self):
+        pc = FakePaperclip()
+        self.tick(pc, todo_convs=[conv(7, [{'id': 't1', 'text': 'Code schicken', 'at': self.now}])])
+        issue = next(iter(pc.issues.values()))
+        self.assertEqual(routing.owner_instruction(7, 'Phantasia bearbeitet C7 immer wieder', 'Label setzen', 'rid-2',
+                                                   now=self.now, client=pc, feeder_cfg=self.cfg), issue['identifier'])
+        self.assertEqual(len(pc.issues), 1)
+        self.assertIn('Label setzen', pc.comments[-1][1])
+
     def tick(self, pc, questions=None, todo_convs=None, now=None):
         return routing.tick(self.cfg, questions, todo_convs, now or self.now, client=pc)
 

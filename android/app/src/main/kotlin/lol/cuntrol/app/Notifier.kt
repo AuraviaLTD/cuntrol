@@ -18,6 +18,7 @@ import androidx.core.content.LocusIdCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import lol.cuntrol.core.shortLabel
 import lol.cuntrol.core.Channel
 import lol.cuntrol.core.ImageRef
 import lol.cuntrol.core.NotificationPlan
@@ -131,7 +132,7 @@ object Notifier {
     private fun replyAction(context: Context, q: Question, label: String, chips: List<String>): NotificationCompat.Action {
         val input = RemoteInput.Builder(REPLY_KEY)
             .setLabel(if (q.freeText) "Antwort oder Nummer der Option" else "Nummer der Option")
-            .setChoices(chips.toTypedArray())
+            .setChoices(chips.map { shortLabel(it, 40) }.toTypedArray())
             .setAllowFreeFormInput(true)
             .build()
         return NotificationCompat.Action.Builder(0, label, action(context, q, ACTION_REPLY, mutable = true))
@@ -243,7 +244,7 @@ object Notifier {
         when (q.reply) {
             ReplyMode.SUPPORT, ReplyMode.COCKPIT -> when {
                 n in 1..2 || (n == 3 && !q.freeText) -> {
-                    q.options.forEachIndexed { i, _ -> b.addAction(0, chips[i], action(context, q, ACTION_CHOOSE, i)) }
+                    q.options.forEachIndexed { i, _ -> b.addAction(0, shortLabel(chips[i]), action(context, q, ACTION_CHOOSE, i)) }
                     if (q.freeText && n <= 2) b.addAction(replyAction(context, q, "Antworten", emptyList()))
                 }
                 n >= 3 -> { b.addAction(replyAction(context, q, "Antworten", chips)); b.addAction(0, "Öffnen", open) }

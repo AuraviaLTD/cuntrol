@@ -94,6 +94,7 @@ private fun Back(onBack: () -> Unit, title: String, position: String? = null) {
 }
 
 /** Everything the cockpit's detail dialog shows, plus this phone's outbox for the card. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, toast: (String) -> Unit, onChat: () -> Unit,
                   position: String? = null, onBack: () -> Unit) {
@@ -222,7 +223,8 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
         }
         if (a.isOpen(c) && !c.archived) {
             Text("Priorität", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.padding(top = 18.dp))
-            Row(Modifier.padding(top = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                 Priority.LEVELS.forEach { level ->
                     val name = Priority.LABELS.getValue(level)
                     Text(name + if (level == shown.prioritySource) " (Quelle)" else "", color = if (shown.priority == level) p.surface else p.ink,
