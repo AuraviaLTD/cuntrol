@@ -275,6 +275,16 @@ class Outbox(
             cardTitle = card.title, createdAt = clock()))
     }
 
+    /** "Auf srv0 öffnen" on a cockpit card a Claude chat sent: the host opens that chat (server 09.12.). */
+    fun cockpitOpen(card: CockpitCard): Op {
+        if (card.chat == null) throw OutboxRejected("Zu dieser Karte gehört kein Claude-Chat.")
+        if (forCard(card.id).any { it.kind == OpKind.INBOX_OPEN && it.state.active }) {
+            throw OutboxRejected("Das Öffnen auf srv0 wartet schon im Ausgang.")
+        }
+        return add(Op(newId(), OpKind.INBOX_OPEN, card.id, card.revision.ifEmpty { "0" }, label = "Auf srv0 öffnen",
+            cardTitle = card.title, createdAt = clock()))
+    }
+
     fun inboxDismiss(card: InboxCard, undo: Boolean): Op =
         add(Op(newId(), OpKind.INBOX_DISMISS, card.id, card.instanceKey, flag = undo,
             label = if (undo) "Wieder anzeigen" else "Ausblenden", cardTitle = card.title, createdAt = clock()))

@@ -33,7 +33,7 @@ from . import phantasia_routing
 from .app_api import AppApi
 from .paperclip_reply import (ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card,
                               deliver_issue_status, deliver_approval, deliver_decision)
-from . import card_answers
+from . import card_answers, card_text
 from .paperclip_response import validate_response
 from .runtime import RuntimeObserver, scope_runtime
 from .thread_lifecycle import ThreadLifecycle
@@ -678,6 +678,10 @@ class App:
             if card['source_error']:
                 card['choices'] = []
             card['answer_offer'] = self.answer_offer(card)
+            # A question a Claude chat sent: "Auf srv0 öffnen" opens that chat (inbox_open with this card's id).
+            chat = card_text.notify_chat(card)
+            card['chat'] = chat if chat and self.inbox else None
+            card_text.present(card)
             card['action_results'] = action_results.get(card['id'], [])
             card['attention_group'] = self.config.get('attention_groups',{}).get(card['id'])
             if parked.get(card['id'], {}).get('state') in ('parked', 'kept'):
@@ -1114,6 +1118,12 @@ def handler_for(app):
                     app.store.set_priority(card_id, expected, body['priority'], also=app.attention_peers(card_id))
                     app.changed()
                     return self.json(200, {'ok': True})
+                if route == '/api/open-chat':
+                    # "Auf srv0 öffnen" on a card a Claude chat sent with `cuntrol notify`.
+                    chat = card_text.notify_chat(app.store.get(card_id)[0])
+                    if not chat or not app.inbox:
+                        raise ValueError('Zu dieser Karte gehört kein Claude-Chat.')
+                    return self.json(200, app.inbox.open_chat_id(chat))
                 archive_after = False
                 if route == '/api/reply':
                     card, revision = app.store.get(card_id)

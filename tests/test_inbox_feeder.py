@@ -271,3 +271,16 @@ class FeederRunTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NotifyMatchTests(unittest.TestCase):
+    def test_two_cards_seconds_apart_take_the_question_that_shares_their_words(self):
+        # 08.12.: shipment and energy label were sent 10 s apart; the shipment buttons landed on the label card.
+        cards = [
+            {'id': 'notify-label', 'open': True, 'at': 1010.0,
+             'words': feeder.words('EU-Energielabel: Auravia in EPREL registrieren und Lichtstrom messen lassen?')},
+            {'id': 'notify-shipment', 'open': True, 'at': 1000.0,
+             'words': feeder.words('Shipment 3 bei Trustloops: Express nach Geroskipou buchen oder Spediteur anfragen?')},
+        ]
+        question = {'question': 'Shipment 3: Express buchen oder erst einen Spediteur anfragen?', 'asked_at': 1012.0}
+        self.assertEqual(feeder.asked_as_notify(question, cards), 'notify-shipment')

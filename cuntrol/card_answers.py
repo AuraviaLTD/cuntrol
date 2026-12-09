@@ -100,17 +100,117 @@ def notify_source(card):
     return match.group(1).strip() if match else ''
 
 
+RECOMMENDATION_EN = re.compile(r'\bRecommendation\b\s*:?\s*(.+?)(?=\.\s|\.$|;|\n|\)|\s\(\d+\)|$)', re.I)
+# "anlassen (Empfehlung) oder aus": the marker names the option in front of it.
+MARKED = re.compile(r'([^\s,:;()][^,:;()]*?)\s*\((?:Empfehlung|empfohlen|recommended)\)', re.I)
+
+
 def recommendations(card):
     """The recommendations a notify question states, in order, without parentheses."""
     text = str(card.get('outcome') or card.get('title') or '')
     out = []
+    for match in MARKED.finditer(text):
+        out.append(match.group(1).strip().split(' ')[-1] if len(match.group(1)) > 40 else match.group(1).strip())
+    text = MARKED.sub(lambda m: m.group(1), text)
     # Asides in parentheses go, except a recommendation written as one: "freigeben (Empfehlung ja)".
-    text = re.sub(r'\(([^()]*)\)', lambda m: f'; {m.group(1)};' if re.search(r'\bEmpfehlung\b', m.group(1), re.I) else '', text)
-    for match in RECOMMENDATION.finditer(text):
-        rec = re.sub(r'\s+', ' ', match.group(1)).strip(' ,:-–')
-        if rec and rec.casefold() not in {r.casefold() for r in out}:
+    text = re.sub(r'\(([^()]*)\)', lambda m: f'; {m.group(1)};' if re.search(r'\b(?:Empfehlung|Recommendation)\b', m.group(1), re.I) else '', text)
+    for match in list(RECOMMENDATION.finditer(text)) + list(RECOMMENDATION_EN.finditer(text)):
+        rec = re.sub(r'\s+', ' ', match.group(1)).strip(' ,:-–;')
+        if rec.casefold() in ('yes', 'no'):
+            rec = {'yes': 'ja', 'no': 'nein'}[rec.casefold()]
+        if re.search(r'\w', rec) and rec.casefold() not in {r.casefold() for r in out}:
             out.append(rec)
     return out
+
+
+LETTERED = re.compile(r'(?:(?:(?<=\s)|^|\()([A-D])\)|\(([a-d])\)|\b(?:Option|Variante?)\s+([A-D])\s*:)\s+')
+# "(1) … (2) …" or "1) … 2) …": several decisions on one card, each with its own recommendation.
+NUMBERED = re.compile(r'(?:(?<=\s)|^|\()([1-9])\)\s')
+ALT_LIMIT = 70
+
+
+def _plain(text):
+    """An option without asides in parentheses, quotes or a trailing question mark."""
+    text = re.sub(r'\s*\([^()]*\)', '', text)
+    return re.sub(r'\s+', ' ', text).strip(' ,;:.?!–-„“"\'')
+
+
+def alternatives(card):
+    """The options a notify question asks to choose between, as [(label, answer)], or [].
+
+    Read from "(A) … (B) …" when the question picks between letters, from
+    "X oder Y?" and from "Welches … (X, Y oder Z)?". The recommended option comes first."""
+    text = ' '.join(str(card.get('outcome') or card.get('title') or '').split())
+    recs = recommendations(card)
+    found = []
+    if len({m.group(1) for m in NUMBERED.finditer(text)}) >= 2:
+        return []
+    letters = [((m.group(1) or m.group(2) or m.group(3)).upper(), m.start(), m.end()) for m in LETTERED.finditer(text)]
+    names = [l for l, _, _ in letters]
+    if len(letters) >= 2 and names == sorted(set(names)) and names[0] == 'A':
+        picks = any(re.search(rf'(?<![\w-]){l}(?![\w-])', r) for r in recs for l in names) \
+            or re.search(r'\b[A-D]\s*(?:oder|or|/)\s*[A-D]\b|\b(?:Welche|Welcher|Which|Optionen|Options)\b', text) \
+            or '?' in text[:letters[0][1]]
+        if picks:
+            for i, (letter, _, end) in enumerate(letters):
+                stop = letters[i + 1][1] if i + 1 < len(letters) else len(text)
+                body = re.split(r'\s(?:Empfehlung|Recommendation)\b|(?<=[.?!])\s', text[end:stop])[0]
+                body = _plain(body.rstrip(' ;,('))
+                if body:
+                    found.append((letter, body))
+            if len(found) >= 2:
+                out = [(f'{l}: {b}', f'{l}: {b}') for l, b in found]
+                return _recommended_first(out, recs, letters=True)
+    from .card_text import split_sentences
+    questions = [q for q in split_sentences(text) if q.endswith('?')]
+    for q in questions:
+        listed = re.search(r'\(([^()]+?(?:,\s*[^()]+?)*\s(?:oder|or)\s[^()]+?)\)\s*\?$', q.strip())
+        if listed and re.match(r'\s*(?:Welche|Welcher|Welches|Which|What)\b', q):
+            parts = [p.strip() for p in re.split(r',\s*|\s(?:oder|or)\s', listed.group(1)) if p.strip()]
+            if 2 <= len(parts) <= 5 and all(len(p) <= ALT_LIMIT for p in parts):
+                return _recommended_first([(p, p) for p in parts], recs)
+        plain = _plain(q)
+        halves = re.split(r',?\s(?:oder|or)\s', plain)
+        if len(halves) != 2:
+            continue
+        first = re.split(r'[:;]\s+', halves[0])[-1].strip()
+        second = halves[1].strip()
+        if first and second and len(first) <= ALT_LIMIT and len(second) <= ALT_LIMIT and len(first.split()) <= 12:
+            options = [(first[0].upper() + first[1:], first), (second[0].upper() + second[1:], second)]
+            # A recommendation that names neither side answers another question on the card.
+            if recs and not any(_names(label, rec) for rec in recs for label, _ in options):
+                return []
+            return _recommended_first(options, recs)
+    return []
+
+
+def _names(label, rec):
+    """Whether a recommendation names this option: the option itself or a long word of it."""
+    label, rec = label.casefold(), rec.casefold()
+    if label in rec or rec in label:
+        return True
+    return bool({w for w in re.findall(r'\w{5,}', label)} & {w for w in re.findall(r'\w{5,}', rec)})
+
+
+def _recommended_first(options, recs, letters=False):
+    """Options with the one the recommendation names first, marked "(empfohlen)"."""
+    def letter_at(label, rec):
+        match = re.search(rf'(?<![\w-]){re.escape(label[0])}(?![\w-])', rec)
+        return match.start() if match else None
+    for rec in recs:
+        if letters:
+            spots = [(letter_at(label, rec), i) for i, (label, _) in enumerate(options)]
+            spots = [spot for spot in spots if spot[0] is not None]
+            hits = [min(spots)[1]] if spots else []
+        else:
+            hits = [i for i, (label, _) in enumerate(options) if _names(label, rec)]
+        if len(hits) == 1:
+            i = hits[0]
+            label, answer = options[i]
+            if not _names(answer, rec) or len(rec) > len(answer) + 3:
+                answer = f'{answer} (wie empfohlen: {rec})'
+            return [(label + ' (empfohlen)', answer)] + options[:i] + options[i + 1:]
+    return options
 
 
 def _short(text, limit=CHOICE_LABEL_MAX):
@@ -123,6 +223,16 @@ def _short(text, limit=CHOICE_LABEL_MAX):
 def _notify_choices(card):
     """(id, label, stored answer): "Wie empfohlen" only names what the card recommends.
     A recommended yes gets "Nein" beside it, a recommended no gets "Ja"."""
+    alts = alternatives(card)
+    if alts:
+        mark = ' (empfohlen)'
+
+        def shown(label):
+            if label.endswith(mark):
+                return _short(label[:-len(mark)], CHOICE_LABEL_MAX - len(mark)) + mark
+            return _short(label)
+        return [(f'notify:alt:{i}', shown(label), f'{answer}.' if not answer.endswith(('.', '?', '!')) else answer)
+                for i, (label, answer) in enumerate(alts)][:5] + [NOTIFY_DONE]
     recs = recommendations(card)
     out = []
     if len(recs) == 1:
@@ -286,7 +396,6 @@ def offer(card, codex_available, demo=False, chat_options=None):
         return {'route': where, 'target': target, 'choices': choices, 'free_text': bool(field),
                 'placeholder': placeholder, 'note': note, 'delivered_label': delivered}
     else:  # notify
-        key = str(card['id'])[len(NOTIFY_PREFIX):]
         source = notify_source(card)
         own = _chat_choices(chat_options) if source not in AUTOMATED_NOTIFY_SOURCES else []
         if needs and own:
@@ -295,17 +404,19 @@ def offer(card, codex_available, demo=False, chat_options=None):
             for choice, (_, _, text) in zip(choices, own):
                 choice['answer'] = text
         else:
-            choices = [_choice(cid, label, tone={'notify:done': 'positive', 'notify:no': 'negative'}.get(cid))
+            choices = [_choice(cid, label, tone='positive' if label.endswith('(empfohlen)') and cid.startswith('notify:alt:')
+                               else {'notify:done': 'positive', 'notify:no': 'negative'}.get(cid))
                        for cid, label, _ in _notify_choices(card)] if needs else []
         case = phantasia_case(card)
         if case:
-            # A Phantasia alert about one case: text is an instruction to NEBULITE_Owner on the case's issue.
+            # A Phantasia alert about one case: text is an instruction for whoever works NEBULITE's cases
+            # (since 07.12. the NEBULITE session in Claude, phantasia_routing target "cuntrol").
             choices = [dict(c, label=ALERT_DONE_LABEL) if c['id'] == 'notify:done' else c for c in choices]
-            return {'route': 'phantasia_case', 'target': 'NEBULITE_Owner', 'choices': choices, 'free_text': True,
-                    'placeholder': f'Anweisung an NEBULITE_Owner zu C{case} …',
-                    'note': (f'Text geht als Anweisung an NEBULITE_Owner, ins Paperclip-Issue zum Fall C{case}. '
+            return {'route': 'phantasia_case', 'target': 'die NEBULITE-Session', 'choices': choices, 'free_text': True,
+                    'placeholder': f'Anweisung zu C{case} …',
+                    'note': (f'Text geht als Anweisung zum Fall C{case} an die NEBULITE-Session. '
                              f'„{ALERT_DONE_LABEL}“ allein schließt nur die Karte.'),
-                    'delivered_label': 'An NEBULITE_Owner übergeben'}
+                    'delivered_label': 'An die NEBULITE-Session übergeben'}
         if source in AUTOMATED_NOTIFY_SOURCES:
             # The only choice: read as a plain "Erledigt" with a check mark it looked like the card's status (29.11.).
             choices = [dict(c, label=ALERT_DONE_LABEL) if c['id'] == 'notify:done' else c for c in choices]
@@ -315,8 +426,7 @@ def offer(card, codex_available, demo=False, chat_options=None):
                              + f'„{ALERT_DONE_LABEL}“ schließt die Karte.'),
                     'delivered_label': 'Erledigt'}
         target, placeholder = 'die fragende Session', 'Deine Antwort an die fragende Session …'
-        note = (f'Wird auf der Karte gespeichert. Die fragende Session liest sie mit „cuntrol notify --answer {key}“. '
-                'Es startet kein Agent von selbst.')
+        note = 'Die Session, die gefragt hat, holt die Antwort hier ab.'
         delivered = 'Gespeichert für die fragende Session'
     return {'route': where, 'target': target, 'choices': choices, 'free_text': True,
             'placeholder': placeholder, 'note': note, 'delivered_label': delivered}

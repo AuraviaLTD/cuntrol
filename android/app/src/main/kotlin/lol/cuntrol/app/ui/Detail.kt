@@ -167,6 +167,7 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
             (!c.paperclipForm || c.answerOffer != null)
         Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Antworten", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.weight(1f))
+            if (c.chat != null && !c.archived) OpenOnHostButton(c, ops, online, toast)
             if (c.replyAvailable && !c.paperclipForm) LinkButton("Als Chat") { onChat() }
         }
         if (c.paperclipForm) {

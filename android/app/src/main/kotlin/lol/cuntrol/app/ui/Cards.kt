@@ -175,6 +175,7 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         mine.filter { it.state != OpState.DONE }.forEach { OpLine(it) }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Muted(agoIso(c.verifiedAt), Modifier.weight(1f))
+            if (c.chat != null && !c.archived) OpenOnHostButton(c, ops, online, toast)
             if (c.unread) QuietButton("Gesehen") { queue(toast, online, "Als gesehen markiert.") { Repo.seen(c) } }
             if (c.archived && !c.ownerUnavailable) QuietButton("Wiederherstellen") {
                 queue(toast, online, "Wird wiederhergestellt.") { Repo.archive(c, false) }
@@ -334,6 +335,15 @@ fun ClaudeCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boolea
         ConfirmSend("Antwort senden?", "${c.chatTitle.ifEmpty { c.project }}\n\n${draft.trim()}",
             onConfirm = { queue(toast, online, "Geht an den wartenden Chat.") { Repo.answer(c, null, draft).also { draft = "" } } },
             onDismiss = { confirmText = false })
+    }
+}
+
+/** "Auf srv0 öffnen" for a cockpit card a Claude chat sent: opens that chat in Claude Desktop on the host. */
+@Composable
+fun OpenOnHostButton(c: CockpitCard, ops: List<Op>, online: Boolean, toast: (String) -> Unit) {
+    val opening = ops.any { it.cardId == c.id && it.kind == OpKind.INBOX_OPEN && it.state.active }
+    Outline(if (opening) "Öffnen wartet …" else "Auf srv0 öffnen", enabled = !opening) {
+        queue(toast, online, "Wird auf srv0 geöffnet.") { Repo.openOnHost(c) }
     }
 }
 

@@ -444,6 +444,12 @@ class Inbox:
         chat = (record.get('inbox') or {}).get('chat', '')
         if (record.get('inbox') or {}).get('type') not in ('claude', 'claude-chat') or not LOCAL_ID.match(chat):
             raise ValueError('Zu dieser Karte gehört kein Claude-Chat.')
+        return self.open_chat_id(chat)
+
+    def open_chat_id(self, chat):
+        """Open one Claude Desktop chat on this host (also for a `cuntrol notify` card the chat sent)."""
+        if not LOCAL_ID.match(chat or ''):
+            raise ValueError('Zu dieser Karte gehört kein Claude-Chat.')
         link = f'claude://claude.ai/epitaxy/{chat}'
         try:
             done = subprocess.run(self.open_command + [link], timeout=15, capture_output=True, check=False)

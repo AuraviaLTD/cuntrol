@@ -49,7 +49,7 @@ try:
 except ImportError:  # pragma: no cover - depends on the host
     CRYPTO = False
 
-from . import priority
+from . import card_text, priority
 from .desktop import DeliveryError
 from .inbox import InstanceChanged
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
@@ -439,6 +439,16 @@ class AppApi:
         if not inbox:
             raise ValueError('Der Posteingang ist auf diesem Rechner nicht eingerichtet.')
         record = inbox.raw_cards().get(card_id)
+        if not record and kind == 'inbox_open':
+            # "Auf srv0 öffnen" on a cockpit card a Claude chat sent with `cuntrol notify`.
+            try:
+                chat = card_text.notify_chat(self.app.store.get(card_id)[0])
+            except ValueError:
+                chat = None
+            if not chat:
+                raise Conflict('gone', 'Zu dieser Karte gehört kein Claude-Chat.')
+            result = inbox.open_chat_id(chat)
+            return ('done', 'opened', result['message']) if result.get('ok') else ('failed', 'not_opened', result['message'])
         if not record:
             raise Conflict('gone', 'Diese Frage gibt es nicht mehr. Nichts gesendet.')
         if inbox.instance_key(record) != expected and kind != 'inbox_open':

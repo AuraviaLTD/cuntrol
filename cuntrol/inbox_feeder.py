@@ -222,9 +222,14 @@ def asked_as_notify(question, cards, same=NOTIFY_SAME, window=NOTIFY_WINDOW):
         common = asked & card['words']
         return len(common) >= least and len(common) >= 0.6 * len(asked)
 
+    # Several cards within `same` (a chat that asks two things at once, 08.12.: shipment and
+    # energy label 10 s apart): the one that shares the most words with the question.
+    close = [card for card in cards if card['at'] and abs(card['at'] - question['asked_at']) <= same]
+    if close:
+        return max(close, key=lambda card: (len(asked & card['words']), -abs(card['at'] - question['asked_at'])))['id']
     for card in cards:
         apart = abs(card['at'] - question['asked_at']) if card['at'] else None
-        if apart is not None and (apart <= same or (apart <= window and worded(card, 2))):
+        if apart is not None and apart <= window and worded(card, 2):
             return card['id']
     for card in cards:
         if card['open'] and worded(card, 3):

@@ -58,6 +58,8 @@ class CockpitCard(val json: JSONObject) {
     val replyUnavailableMessage: String = json.obj("reply_delivery")?.text("message") ?: ""
     /** What can be answered on this card here (cuntrol/card_answers.py); null from older servers. */
     val answerOffer: AnswerOffer? = AnswerOffer.of(json.obj("answer_offer"))
+    /** The Claude Desktop chat that sent this card (`cuntrol notify`): "Auf srv0 öffnen" opens it there. */
+    val chat: String? = json.str("chat")?.takeIf { it.startsWith("local_") }
     val replies: List<Reply> = json.arr("replies").objects().map {
         Reply(it.text("id"), it.text("revision"), it.text("body"), it.text("state"), it.text("receipt"), it.double("at") ?: 0.0)
     }

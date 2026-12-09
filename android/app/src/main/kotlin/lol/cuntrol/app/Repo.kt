@@ -204,6 +204,7 @@ object Repo {
     fun priority(card: CockpitCard, level: String) = queued { outbox.priority(card, level) }
     fun answer(card: InboxCard, option: Int?, text: String?) = queued { outbox.inboxAnswer(card, option, text) }
     fun openOnHost(card: InboxCard) = queued { outbox.inboxOpen(card) }
+    fun openOnHost(card: CockpitCard) = queued { outbox.cockpitOpen(card) }
     fun dismiss(card: InboxCard, undo: Boolean) = queued { outbox.inboxDismiss(card, undo) }
     /** A server choice on the card; `text` carries what Veit typed with it, else the label. */
     fun replyChoice(card: CockpitCard, text: String, choice: lol.cuntrol.core.OfferChoice) =

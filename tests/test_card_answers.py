@@ -72,7 +72,7 @@ class OfferTests(unittest.TestCase):
         offer = card_answers.offer(notify_card(outcome='Migration löscht Spalte X – ok? Empfehlung: ja'), codex_available=False)
         self.assertEqual(offer['route'], 'notify')
         self.assertTrue(offer['free_text'])
-        self.assertIn('cuntrol notify --answer cuntrol-test', offer['note'])
+        self.assertNotIn('cuntrol notify', offer['note'])  # no command lines on the card (09.12.)
         self.assertEqual([c['id'] for c in offer['choices']], ['notify:yes', 'notify:no', 'notify:done'])
         self.assertEqual(offer['choices'][0]['label'], 'Ja (empfohlen)')
 
@@ -81,10 +81,11 @@ class OfferTests(unittest.TestCase):
             return [c['label'] for c in card_answers.offer(notify_card(outcome=outcome), False)['choices']]
         # No recommendation, nothing to confirm: only "Erledigt" (and free text).
         self.assertEqual(labels('Strap-QR ist live. Bitte testen.'), ['Erledigt'])
-        self.assertEqual(labels('Kontur klebt nicht: wie genau? (a) versetzt (b) zu groß'), ['Erledigt'])
+        # A question that names its options gets one button per option (09.12.: "multiple choice without buttons").
+        self.assertEqual(labels('Kontur klebt nicht: wie genau? (a) versetzt (b) zu groß'), ['A: versetzt', 'B: zu groß', 'Erledigt'])
         # A recommendation is in the button; "Nein" only where it is a yes/no question.
         self.assertEqual(labels('Mergen? Empfehlung: ja, mergen.'), ['Wie empfohlen: ja, mergen', 'Nein', 'Erledigt'])
-        self.assertEqual(labels('Automatisch oder Knopf? Empfehlung: Knopf anbieten.'), ['Wie empfohlen: Knopf anbieten', 'Erledigt'])
+        self.assertEqual(labels('Automatisch oder Knopf? Empfehlung: Knopf anbieten.'), ['Knopf (empfohlen)', 'Automatisch', 'Erledigt'])
         # Asides in parentheses are dropped, long ones are cut on a word.
         label = labels('IG getrennt. Empfehlung: in Metricool (Konto x@y.z) Instagram neu verbinden und Teil 10 neu planen, '
                        'danach die Serie prüfen.')[0]
@@ -102,8 +103,37 @@ class OfferTests(unittest.TestCase):
     def test_notify_yes_stores_the_recommendation_for_the_session(self):
         card = notify_card(outcome='Partnerzugang oder Login teilen? Empfehlung: Partnerzugang über die Business-ID.')
         offer = card_answers.offer(card, False)
+        self.assertEqual([c['label'] for c in offer['choices']], ['Partnerzugang (empfohlen)', 'Login teilen', 'Erledigt'])
+        self.assertEqual(card_answers.resolve(card, offer, 'notify:alt:0', '')['text'],
+                         'Partnerzugang (wie empfohlen: Partnerzugang über die Business-ID).')
+        card = notify_card(outcome='Partnerzugang einrichten? Empfehlung: Partnerzugang über die Business-ID.')
+        offer = card_answers.offer(card, False)
         self.assertEqual(card_answers.resolve(card, offer, 'notify:yes', '')['text'],
                          'Ja, wie empfohlen: Partnerzugang über die Business-ID.')
+
+    def test_options_in_the_question_become_buttons(self):
+        def labels(outcome):
+            return [c['label'] for c in card_answers.offer(notify_card(outcome=outcome), False)['choices']]
+        # "(Empfehlung)" after an option marks that option; it never becomes a button text of its own.
+        self.assertEqual(labels('Bis unser Modell fertig ist: anlassen (Empfehlung) oder aus (klassisch, schlechter)?'),
+                         ['Anlassen (empfohlen)', 'Aus', 'Erledigt'])
+        self.assertEqual(labels('Worauf rechnen? A) tatsächlicher Erlös B) Listenpreis wie gebaut. Empfehlung: A, vor dem Verkauf.'),
+                         ['A: tatsächlicher Erlös (empfohlen)', 'B: Listenpreis wie gebaut', 'Erledigt'])
+        self.assertEqual(labels('Option A: paused for her. Option B: outbound on right away. Recommendation: A.'),
+                         ['A: paused for her (empfohlen)', 'B: outbound on right away', 'Erledigt'])
+        # The letter named first in the recommendation is the recommended one.
+        self.assertEqual(labels('Optionen: (A) Abgleich bauen; (B) manuell lassen. Empfehlung: B jetzt, A danach.')[0], 'B: manuell lassen (empfohlen)')
+        self.assertEqual(labels('Welches Gerät hat er (HELIO-Kugel, S3-Jacke oder ESP32-Jacke)? Empfehlung: du schickst die Datei.'),
+                         ['HELIO-Kugel', 'S3-Jacke', 'ESP32-Jacke', 'Erledigt'])
+        # Prices listed as A) and B) are no choice when nothing asks to pick one.
+        self.assertEqual(labels('Preise: A) ohne Projektor 49 € B) mit Projektor 149 €. Empfehlung: so übernehmen.'),
+                         ['Wie empfohlen: so übernehmen', 'Erledigt'])
+        # Several numbered decisions keep one button for all recommendations, not the options of one of them.
+        self.assertEqual(labels('(1) Variante A oder B? Empfehlung: A. (2) Satz weglassen? Empfehlung: ja.'),
+                         ['Beides wie empfohlen', 'Erledigt'])
+        # "ca. 1 h" does not end the sentence the options are read from.
+        self.assertEqual(labels('Druckst du (Bambu, ca. 1 h) selbst, oder soll ich einen Druckdienst anfragen? Empfehlung: selbst drucken.')[:2],
+                         ['Druckst du selbst (empfohlen)', 'Soll ich einen Druckdienst anfragen'])
 
     def test_a_recommended_no_gets_a_yes_beside_it(self):
         card = notify_card(outcome='Soll veitos echte Room-Render-Jobs aus Prod übernehmen? Empfehlung: nein, vorerst nicht.')
@@ -150,7 +180,8 @@ class OfferTests(unittest.TestCase):
                             evidence='Quelle: phantasia owner_bridge; angelegt 2026-12-06T15:18:53Z')
         self.assertEqual(card_answers.phantasia_case(alert), 2989)
         offer = card_answers.offer(alert, False)
-        self.assertEqual((offer['route'], offer['free_text'], offer['target']), ('phantasia_case', True, 'NEBULITE_Owner'))
+        self.assertEqual((offer['route'], offer['free_text'], offer['target']), ('phantasia_case', True, 'die NEBULITE-Session'))
+        self.assertNotIn('Paperclip', offer['note'])
         self.assertIn('C2989', offer['note'])
         text = card_answers.resolve(alert, offer, None, 'fix das!')
         self.assertEqual((text['kind'], text['text']), ('phantasia_case', 'fix das!'))
