@@ -199,6 +199,22 @@ The release key is outside the repository:
 key, and without it the app has to be uninstalled, which deletes answers still
 waiting in the outbox.
 
+### Self-update
+
+After `assembleRelease`, publish the APK for the phones:
+
+```sh
+tools/publish-android-update.sh   # copies it to ~/.local/state/cuntrol/app-update, writes latest.json
+```
+
+The sync then carries `app_update` (version, size, SHA-256). The app downloads
+`/app/api/update.apk` through the same tunnel and login, checks size and hash and
+installs it with the PackageInstaller. Once the app has installed itself, Android
+lets later updates through without a tap (`USER_ACTION_NOT_REQUIRED`, update
+ownership). The first one after an adb or file-manager install asks once through a
+notification ("Cuntrol … ist bereit"). A version that failed is tried again after
+six hours.
+
 Install on the phone by sideload (allow installs from the file manager or
 browser once). Then in the app:
 

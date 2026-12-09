@@ -131,6 +131,9 @@ class OfferTests(unittest.TestCase):
         # Several numbered decisions keep one button for all recommendations, not the options of one of them.
         self.assertEqual(labels('(1) Variante A oder B? Empfehlung: A. (2) Satz weglassen? Empfehlung: ja.'),
                          ['Beides wie empfohlen', 'Erledigt'])
+        # The question's lead and its closing verb belong to both options (09.12., Silk and Will).
+        self.assertEqual(labels('Hast du dich im Windows-Chrome oder am Handy angemeldet?'),
+                         ['Im Windows-Chrome angemeldet', 'Am Handy angemeldet', 'Erledigt'])
         # "ca. 1 h" does not end the sentence the options are read from.
         self.assertEqual(labels('Druckst du (Bambu, ca. 1 h) selbst, oder soll ich einen Druckdienst anfragen? Empfehlung: selbst drucken.')[:2],
                          ['Druckst du selbst (empfohlen)', 'Soll ich einen Druckdienst anfragen'])

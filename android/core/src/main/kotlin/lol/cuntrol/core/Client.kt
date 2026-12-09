@@ -119,6 +119,15 @@ class CuntrolClient(
         null
     }
 
+    /** The published APK (`/app/api/update.apk`) when it is exactly [info], else null. */
+    fun updateApk(info: AppUpdateInfo): ByteArray? = try {
+        val r = http.execute(HttpRequest("GET", url("/app/api/update.apk"),
+            headers(false) + ("Accept" to "application/vnd.android.package-archive"), null, 180_000, binary = true))
+        r.bytes?.takeIf { r.code == 200 && !blockedByAccess(r) && info.matches(it) }
+    } catch (e: java.io.IOException) {
+        null
+    }
+
     /** Cloudflare Access answers for the edge, before anything reaches Cuntrol. */
     private fun blockedByAccess(r: HttpResponse): Boolean =
         r.code in setOf(302, 303, 401, 403) && (r.header("cf-access-domain").isNotEmpty() ||

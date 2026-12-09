@@ -154,6 +154,7 @@ object Repo {
         if (result.online == true) {
             runCatching { addPictures() }
             runCatching { Push.ensureRegistered(context, _data.value) }
+            runCatching { AppUpdater.check(context, _data.value.appUpdate, client, settings) }
         }
         result
     }

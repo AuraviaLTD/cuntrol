@@ -175,6 +175,7 @@ def alternatives(card):
             continue
         first = re.split(r'[:;]\s+', halves[0])[-1].strip()
         second = halves[1].strip()
+        first, second = _parallel(first, second)
         if first and second and len(first) <= ALT_LIMIT and len(second) <= ALT_LIMIT and len(first.split()) <= 12:
             options = [(first[0].upper() + first[1:], first), (second[0].upper() + second[1:], second)]
             # A recommendation that names neither side answers another question on the card.
@@ -190,6 +191,25 @@ def _names(label, rec):
     if label in rec or rec in label:
         return True
     return bool({w for w in re.findall(r'\w{5,}', label)} & {w for w in re.findall(r'\w{5,}', rec)})
+
+
+# "Hast du dich", "Soll ich", "Willst du es": the question's lead, shared by both options.
+QUESTION_LEAD = re.compile(r'^(?:\w+\s+(?:du|ich|wir|ihr|sie|er|es|man|Sie)(?:\s+(?:dich|mich|sich|uns|euch|es|ihn|sie|das))?)\s+(?=\S)')
+PRONOUN_LEAD = re.compile(r'^\w+\s+(?:du|ich|wir|ihr|sie|er|es|man|Sie)\b')
+
+
+def _parallel(first, second):
+    """Both sides of "Hast du dich im Windows-Chrome oder am Handy angemeldet?" as options:
+    the lead ("Hast du dich") goes, the verb at the end ("angemeldet") belongs to both."""
+    lead = QUESTION_LEAD.match(first)
+    if not lead or PRONOUN_LEAD.match(second):
+        return first, second  # no shared lead, or the second side is a question of its own
+    core = first[lead.end():].strip()
+    words = second.split()
+    tail = words[-1] if len(words) >= 2 and words[-1][:1].islower() and words[-1] not in core.split() else ''
+    if not core:
+        return first, second
+    return (f'{core} {tail}' if tail else core), second
 
 
 def _recommended_first(options, recs, letters=False):

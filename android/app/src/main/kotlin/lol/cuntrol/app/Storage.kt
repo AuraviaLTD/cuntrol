@@ -186,6 +186,10 @@ class SqlOutboxStore(private val db: Db) : OutboxStore {
 
 /** Session cookie, CSRF and tunnel credentials, encrypted in the same database. */
 class Settings(private val db: Db) : SessionStore {
+    /** A plain stored value (self-update bookkeeping). */
+    fun value(key: String): String? = db.get(key)
+    fun setValue(key: String, value: String?) = db.put(key, value)
+
     override var session: String?
         get() = db.get("session")
         set(value) = db.put("session", value)

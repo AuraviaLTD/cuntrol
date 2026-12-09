@@ -107,6 +107,8 @@ class AppApi:
             db.execute('DELETE FROM ops WHERE at < ?', (time.time() - KEEP_OPS_DAYS * 86400,))
         os.chmod(self.path, 0o600)
         self.push = AppPush(app, Path(app.state), Path(cfg.get('firebase_dir') or Path(app.state) / 'firebase'))
+        # The newest APK for the app's self-update (tools/publish-android-update.sh writes it).
+        self.update_dir = Path(cfg.get('update_dir') or Path(app.state) / 'app-update')
         if start:
             threading.Thread(target=self.push.loop, daemon=True).start()
 
@@ -134,6 +136,18 @@ class AppApi:
         if route == '/app/api/op':
             op_id = (parse_qs(urlsplit(handler.path).query).get('id') or [''])[0]
             handler.json(200, self.status(op_id))
+            return True
+        if route == '/app/api/update.apk':
+            data = self.update_apk()
+            if data is None:
+                handler.json(404, {'error': 'Kein App-Update veröffentlicht.'})
+                return True
+            handler.send_response(200)
+            handler.send_header('Content-Type', 'application/vnd.android.package-archive')
+            handler.send_header('Content-Length', str(len(data)))
+            handler.security_headers()
+            handler.end_headers()
+            handler.wfile.write(data)
             return True
         if route == '/app/api/sync':
             body = self.sync_payload()
@@ -188,11 +202,39 @@ class AppApi:
             ops = [dict(r) for r in db.execute('SELECT id,kind,card,state,result,message,at,done_at FROM ops '
                                                'ORDER BY at DESC LIMIT 200')]
         body = {'outbox': True, 'csrf': self.app.csrf, 'cockpit': cockpit, 'inbox': inbox, 'ops': ops,
-                'push': self.push.info()}
+                'push': self.push.info(), 'app_update': self.update_info()}
         # The inbox clock ticks every second; it must not make every sync look new.
         stable = dict(body, inbox=dict(inbox, now=0) if inbox else None)
         body['etag'] = hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:32]
         return body
+
+    # ------------------------------------------------------------ self-update
+
+    def update_info(self):
+        """The newest published APK: {version_code, version_name, size, sha256}, or None."""
+        try:
+            meta = json.loads((self.update_dir / 'latest.json').read_text())
+            name = meta['file']
+            if not isinstance(name, str) or not re.fullmatch(r'[\w.-]+\.apk', name):
+                return None
+            apk = self.update_dir / name
+            code = int(meta['version_code'])
+            sha = str(meta['sha256'])
+            if not re.fullmatch(r'[0-9a-f]{64}', sha) or not apk.is_file():
+                return None
+            return {'version_code': code, 'version_name': str(meta.get('version_name') or code),
+                    'size': apk.stat().st_size, 'sha256': sha}
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def update_apk(self):
+        """The bytes of the published APK, or None."""
+        info = self.update_info()
+        if not info:
+            return None
+        meta = json.loads((self.update_dir / 'latest.json').read_text())
+        data = (self.update_dir / meta['file']).read_bytes()
+        return data if hashlib.sha256(data).hexdigest() == info['sha256'] else None
 
     # ------------------------------------------------------------ ledger
 

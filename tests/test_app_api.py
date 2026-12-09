@@ -565,6 +565,26 @@ if __name__ == '__main__':
     unittest.main()
 
 
+    def test_a_published_apk_is_offered_in_the_sync_and_served_whole(self):
+        import hashlib
+        self.assertIsNone(self.api.sync_payload()['app_update'])
+        folder = self.api.update_dir
+        folder.mkdir(parents=True, exist_ok=True)
+        data = b'PK\x03\x04 apk bytes'
+        (folder / 'cuntrol-1.11.apk').write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        (folder / 'latest.json').write_text(json.dumps({'version_code': 14, 'version_name': '1.11',
+                                                        'file': 'cuntrol-1.11.apk', 'sha256': sha}))
+        self.assertEqual(self.api.sync_payload()['app_update'],
+                         {'version_code': 14, 'version_name': '1.11', 'size': len(data), 'sha256': sha})
+        self.assertEqual(self.api.update_apk(), data)
+        # A changed file or a path outside the folder is never served.
+        (folder / 'cuntrol-1.11.apk').write_bytes(b'other')
+        self.assertIsNone(self.api.update_apk())
+        (folder / 'latest.json').write_text(json.dumps({'version_code': 14, 'file': '../x.apk', 'sha256': sha}))
+        self.assertIsNone(self.api.update_info())
+
+
 class AppApiHttpTests(unittest.TestCase):
     """The cockpit routes /app/api/ after its own Host, Origin, login and CSRF checks."""
 

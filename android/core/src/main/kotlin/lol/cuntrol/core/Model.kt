@@ -168,6 +168,11 @@ class SyncData(val json: JSONObject) {
         return FirebaseConfig(f.text("project_id"), f.text("sender_id"), app.text("app_id"), app.text("api_key")).takeIf { it.complete }
     }
     val title: String = cockpit.str("title") ?: "Cuntrol"
+    /** The newest APK Cuntrol offers for the app's self-update (`app_update`), or null. */
+    val appUpdate: AppUpdateInfo? = json.obj("app_update")?.let { u ->
+        AppUpdateInfo(u.optLong("version_code", 0L), u.text("version_name"), u.optLong("size", 0L), u.text("sha256"))
+            .takeIf { it.versionCode > 0 && it.size > 0 && Regex("[0-9a-f]{64}").matches(it.sha256) }
+    }
     val feederErrors: List<String> = inbox?.obj("feeder")?.arr("errors")?.strings() ?: emptyList()
 
     fun card(id: String): CockpitCard? = cards.firstOrNull { it.id == id }
@@ -194,4 +199,12 @@ data class FirebaseConfig(val projectId: String, val senderId: String, val appId
             }
         }
     }
+}
+
+
+/** A published app version (cuntrol/app_api.py `update_info`). */
+data class AppUpdateInfo(val versionCode: Long, val versionName: String, val size: Long, val sha256: String) {
+    /** The downloaded bytes are exactly this version. */
+    fun matches(bytes: ByteArray): Boolean = bytes.size.toLong() == size &&
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == sha256
 }
