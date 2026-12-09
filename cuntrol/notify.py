@@ -34,6 +34,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -55,6 +56,7 @@ try:
 except ImportError:  # installed as a single file next to the live tree
     sys.path.insert(0, str(TREE))
     from cuntrol.sources import read_records
+from cuntrol.attachments import FILE_TYPES, MAX_FILE_BYTES, normalize_attachments
 from cuntrol import claude_answers
 
 
@@ -125,10 +127,93 @@ def build(project, question, url=None, details=None, key=None, urgency='normal',
     return record
 
 
-def check(record):
+MAX_FILES = 8
+# A file named in the question ("Vorschau: ~/Documents/x/contact-sheet.jpg", "output/angebot.pdf").
+FILE_IN_TEXT = re.compile(r'(?:^|(?<=[\s„"\'`(\[<]))((?:~|\.{1,2})?/?[^\s"\'`<>()\[\]„“*|]+\.(?:'
+                          + '|'.join(sorted(e[1:] for e in FILE_TYPES)) + r'))(?=$|[\s"\'`<>()\[\]„“.,;:!?])', re.I)
+PRIVATE_PART = re.compile(r'^\.(?:ssh|gnupg|password-store|aws|kube)$|secret|token|passw|credential|\.env$', re.I)
+
+
+def named_files(texts, cwd=None):
+    """Files the question names that exist on this machine, in order, at most eight."""
+    cwd = Path(cwd or os.getcwd())
+    found = []
+    for text in texts:
+        for match in FILE_IN_TEXT.finditer(text or ''):
+            token = match.group(1)
+            if '://' in token or token.startswith('www.'):
+                continue
+            path = Path(token).expanduser()
+            if not path.is_absolute():
+                path = cwd / path
+            if path not in found:
+                found.append(path)
+    return [p for p in found if usable(p)][:MAX_FILES]
+
+
+def usable(path):
+    try:
+        path = Path(path).resolve()
+        return (path.is_file() and path.suffix.lower() in FILE_TYPES and 0 < path.stat().st_size <= MAX_FILE_BYTES
+                and not any(PRIVATE_PART.search(part) for part in path.parts[1:]))
+    except OSError:
+        return False
+
+
+def attach(record, files, records_dir=None):
+    """Copy FILES next to the card (records/assets/<id>/) and list them as its attachments:
+    pictures show on the card, everything else opens from it. Unchanged copies stay as they are,
+    so the links of a card that is sent again keep working."""
+    records_dir = Path(records_dir or RECORDS)
+    folder = records_dir / 'assets' / record['id']
+    items, keep = [], set()
+    for index, source in enumerate(files[:MAX_FILES]):
+        source = Path(source).expanduser().resolve()
+        if not usable(source):
+            raise ValueError(f'Datei nicht anhängbar: {source.name} (fehlt, zu groß oder Typ nicht erlaubt).')
+        name = re.sub(r'[^\w.+-]+', '-', source.name).strip('-.') or f'datei{source.suffix.lower()}'
+        target = folder / f'{index + 1}-{name}'
+        keep.add(target.name)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not (target.is_file() and target.stat().st_size == source.stat().st_size and target.read_bytes() == source.read_bytes()):
+            tmp = folder / f'.{target.name}.part'
+            shutil.copyfile(source, tmp)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target)
+        relative = f'assets/{record["id"]}/{target.name}'
+        title = source.name[:120]
+        for kind in ('image', 'video', 'file') if source.suffix.lower() in ('.png', '.jpg', '.jpeg') else \
+                (('video', 'file') if source.suffix.lower() == '.mp4' else ('file',)):
+            item = {'type': kind, 'title': title, 'path': relative}
+            if kind in ('image', 'video'):
+                item['alt'] = title
+            else:
+                item['name'] = source.name[:160]
+            try:  # a picture the cockpit cannot show inline (too big, unusual PNG) still opens as a file
+                normalize_attachments([item], str(records_dir), record['id'], 'private', None)
+            except (OSError, ValueError):
+                continue
+            items.append(item)
+            break
+    if folder.is_dir():
+        for old in folder.iterdir():
+            if old.name not in keep:
+                old.unlink(missing_ok=True)
+    if items:
+        record['attachments'] = items
+    else:
+        record.pop('attachments', None)
+    return record
+
+
+def check(record, records_dir=None):
     """The cockpit rejects a whole source for one bad record: check this one alone first."""
     if not record.get('id', '').startswith(PREFIX):
         raise ValueError('Eine Notify-Karte braucht eine ID mit dem Präfix notify-.')
+    files = record.get('attachments')
+    if files:  # they live next to the real records, not in the temporary folder
+        normalize_attachments(files, str(Path(records_dir or RECORDS)), record['id'], 'private', None)
+        record = {k: v for k, v in record.items() if k != 'attachments'}
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, 'r.json').write_text(json.dumps(record, ensure_ascii=False))
         cards = read_records({'sources': [{'name': 'check', 'path': tmp, 'visibility': 'private', 'replies': False}]})
@@ -169,13 +254,14 @@ def tidy(records_dir, now=None):
             record = json.loads(path.read_text())
             if record.get('status') == 'Done' and now - path.stat().st_mtime > KEEP_DONE_DAYS * 86400:
                 path.unlink()
+                shutil.rmtree(records_dir / 'assets' / record['id'], ignore_errors=True)
         except (OSError, ValueError):
             continue
 
 
 def save(record, records_dir=None):
     records_dir = Path(records_dir or RECORDS)
-    check(record)
+    check(record, records_dir)
     path = records_dir / (record['id'] + '.json')
     data = json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True)
     try:
@@ -288,6 +374,9 @@ def main(argv=None):
     parser.add_argument('-p', '--question', help='die konkrete Frage samt Empfehlung')
     parser.add_argument('-u', '--url', help='HTTPS-Link, den die Karte als „Quelle öffnen“ zeigt')
     parser.add_argument('-d', '--details', help='längerer Text auf der Karte; "-" liest von stdin')
+    parser.add_argument('-f', '--file', action='append', default=[], metavar='PFAD',
+                        help='Datei zur Abnahme anhängen (Bild, PDF, Video …); mehrfach möglich. '
+                             'Pfade, die in Frage oder Details stehen, werden auch erkannt.')
     parser.add_argument('-k', '--key', help='feste Kennung: dieselbe Kennung aktualisiert dieselbe Karte')
     parser.add_argument('-n', '--next', dest='next_step', help='nächster Schritt (Standard passend zum Link)')
     parser.add_argument('--priority', '--prio', choices=PRIORITIES,
@@ -338,6 +427,12 @@ def main(argv=None):
         urgency = args.priority or args.urgency or 'normal'
         details = sys.stdin.read() if args.details == '-' else args.details
         record = build(args.project, args.question, args.url, details, args.key, urgency, args.next_step, args.source)
+        files = [Path(f).expanduser() for f in args.file]
+        for f in files:
+            if not usable(f):
+                raise ValueError(f'Datei nicht anhängbar: {f} (fehlt, zu groß oder Typ nicht erlaubt).')
+        files += [f for f in named_files([args.question, details]) if f.resolve() not in {g.resolve() for g in files}]
+        attach(record, files)
         _, changed = save(record)
     except (ValueError, OSError) as exc:
         print(f'cuntrol notify: nicht angelegt: {exc}', file=sys.stderr)

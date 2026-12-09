@@ -67,10 +67,33 @@ data class Question(
 fun pinOf(card: CockpitCard): String = sha(card.revision + "\u0000" + card.replies.joinToString("\u0001") { it.id })
 fun pinOf(card: InboxCard): String = sha(card.instanceKey)
 
+private val SHOWN_PICTURES = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
+
+/** A card attachment the phone shows as a picture: an image, or an attached picture file up to 6 MB. */
+fun isPicture(att: org.json.JSONObject): Boolean = att.text("url").startsWith("/api/attachments/") &&
+    (att.text("type") == "image" || att.text("type") == "file" && att.text("mime") in SHOWN_PICTURES && att.optLong("size", 0L) in 1..(6L shl 20))
+
+/** A file on a card (PDF, video, a picture to open full size): opened in the phone's own viewer. */
+data class CardFile(val url: String, val name: String, val mime: String, val size: Long) {
+    val kind: String get() = when {
+        mime == "application/pdf" -> "PDF"
+        mime.startsWith("image/") -> "Bild"
+        mime.startsWith("video/") -> "Video"
+        mime.startsWith("audio/") -> "Audio"
+        else -> "Datei"
+    }
+    val sizeText: String get() = if (size >= 1L shl 20) "%.1f MB".format(java.util.Locale.GERMANY, size / 1048576.0) else "${maxOf(1L, size / 1024)} KB"
+}
+
+fun filesOf(card: CockpitCard): List<CardFile> = card.json.arr("attachments").objects()
+    .filter { it.text("url").startsWith("/api/attachments/") && it.text("type") in setOf("file", "video") }
+    .map { CardFile(it.text("url"), it.text("name").ifEmpty { it.text("title") }.ifEmpty { it.text("alt") }.ifEmpty { "Video.mp4" },
+        it.text("mime").ifEmpty { "video/mp4" }, it.optLong("size", 0L)) }
+
 /** Up to [max] pictures of a card, in the cockpit's order. */
 fun imagesOf(card: CockpitCard, max: Int = 8): List<ImageRef> =
-    card.json.arr("attachments").objects().filter { it.text("type") == "image" && it.text("url").startsWith("/api/attachments/") }
-        .take(max).map { ImageRef(it.text("url"), it.text("caption").ifEmpty { it.text("alt") }.ifEmpty { it.text("title") },
+    card.json.arr("attachments").objects().filter(::isPicture)
+        .take(max).map { ImageRef(it.text("url"), it.text("caption").ifEmpty { it.text("alt") }.ifEmpty { it.text("title") }.ifEmpty { it.text("name") },
             it.int("width") ?: 0, it.int("height") ?: 0) }
 
 private fun inboxKey(c: InboxCard) = "i:" + sha(c.instanceKey)

@@ -22,6 +22,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -35,7 +37,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import lol.cuntrol.app.Files
 import lol.cuntrol.app.Images
 import lol.cuntrol.app.Repo
 import lol.cuntrol.core.Answers
@@ -56,9 +60,24 @@ import lol.cuntrol.core.text
 import lol.cuntrol.core.repeatsTitle
 import lol.cuntrol.core.waitingShown
 
+/** A file on the card: one tap fetches it (once) and opens it in the phone's viewer. */
+@Composable
+internal fun FileButton(f: lol.cuntrol.core.CardFile, toast: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember(f.url) { mutableStateOf(false) }
+    Outline(if (busy) "${f.kind} wird geladen …" else "${f.kind} öffnen: ${f.name} (${f.sizeText})", enabled = !busy) {
+        busy = true
+        scope.launch {
+            Files.open(context, f)?.let(toast)
+            busy = false
+        }
+    }
+}
+
 /** A card picture: from the phone if it is there, otherwise fetched once (and kept encrypted). */
 @Composable
-private fun CardImage(url: String, caption: String, title: String) {
+internal fun CardImage(url: String, caption: String, title: String, maxHeight: androidx.compose.ui.unit.Dp? = null) {
     val context = LocalContext.current
     val state by produceState<Pair<Boolean, Bitmap?>>(false to null, url) {
         value = true to withContext(Dispatchers.IO) { if (url.startsWith("/api/attachments/")) runCatching { Images.load(context, url) }.getOrNull() else null }
@@ -67,7 +86,8 @@ private fun CardImage(url: String, caption: String, title: String) {
     if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
     when {
         bitmap != null -> Image(bitmap.asImageBitmap(), contentDescription = caption.ifEmpty { title },
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.FillWidth)
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp).let { m -> maxHeight?.let { m.heightIn(max = it) } ?: m }
+                .clip(RoundedCornerShape(10.dp)), contentScale = if (maxHeight != null) ContentScale.Fit else ContentScale.FillWidth)
         done -> Muted("Bild gerade nicht erreichbar. Es kommt beim nächsten Abgleich.")
         else -> Muted("Bild wird geladen …")
     }
@@ -150,7 +170,13 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
                     } }
                 })
                 "image" -> CardImage(att.text("url"), att.str("caption") ?: att.text("alt"), title)
-                else -> Field(title.ifEmpty { "Anhang" }, "Video: nur im Cockpit sichtbar." + (att.str("caption")?.let { "\n$it" } ?: ""))
+                "file", "video" -> {
+                    if (lol.cuntrol.core.isPicture(att)) CardImage(att.text("url"), att.str("caption") ?: "", title)
+                    else if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                    lol.cuntrol.core.filesOf(c).firstOrNull { it.url == att.text("url") }?.let { FileButton(it, toast) }
+                    att.str("caption")?.let { Muted(it) }
+                }
+                else -> Unit
             }
             att.arr("sources").objects().forEach { s ->
                 s.str("url")?.let { url -> LinkButton(s.text("label").ifEmpty { url }) { runCatching { uri.openUri(url) } } }

@@ -119,6 +119,17 @@ class CuntrolClient(
         null
     }
 
+    /** A card file (`/api/attachments/…`, PDF, video …, at most 64 MB). Null when it cannot be read now. */
+    fun file(path: String): ByteArray? = try {
+        require(path.startsWith("/api/attachments/") && ".." !in path)
+        val r = http.execute(HttpRequest("GET", url(path), headers(false) + ("Accept" to "*/*"), null, 180_000, binary = true))
+        if (r.code == 200 && !blockedByAccess(r)) r.bytes?.takeIf { it.size in 1..(64 shl 20) } else null
+    } catch (e: java.io.IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
     /** The published APK (`/app/api/update.apk`) when it is exactly [info], else null. */
     fun updateApk(info: AppUpdateInfo): ByteArray? = try {
         val r = http.execute(HttpRequest("GET", url("/app/api/update.apk"),

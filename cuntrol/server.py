@@ -14,7 +14,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from .desktop import Desktop, DeliveryError
 from .actions import LocalActions, public_actions
@@ -907,7 +907,7 @@ def handler_for(app):
                         data, mime = attachment_bytes(asset)
                     except (OSError, ValueError):
                         return self.json(404, {'error': 'Dieser Bildanhang ist nicht verfügbar.'})
-                range_header = self.headers.get('Range', '') if asset.get('type') == 'video' else ''
+                range_header = self.headers.get('Range', '') if asset.get('type') in ('video', 'file') else ''
                 start, end = 0, len(data) - 1
                 if range_header:
                     match = re.fullmatch(r'bytes=(\d*)-(\d*)', range_header.strip())
@@ -933,8 +933,14 @@ def handler_for(app):
                 self.send_response(206 if range_header else 200)
                 self.send_header('Content-Type', mime)
                 self.send_header('Content-Length', str(end - start + 1))
-                self.send_header('Content-Disposition', 'inline')
-                if asset.get('type') == 'video':
+                if asset.get('type') == 'file':
+                    # A downloaded or opened file keeps its name; nothing in it may run in this origin.
+                    self.send_header('Content-Disposition', "inline; filename*=UTF-8''" + quote(asset['name'], safe=''))
+                    if mime.startswith('text/'):
+                        self.send_header('Content-Security-Policy', 'sandbox')
+                else:
+                    self.send_header('Content-Disposition', 'inline')
+                if asset.get('type') in ('video', 'file'):
                     self.send_header('Accept-Ranges', 'bytes')
                     if range_header:
                         self.send_header('Content-Range', f'bytes {start}-{end}/{len(data)}')

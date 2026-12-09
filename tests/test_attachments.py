@@ -273,6 +273,23 @@ class AttachmentHTTPTests(unittest.TestCase):
         self.assertTrue(headers['Content-Range'].startswith('bytes 0-7/'))
         self.assertEqual(416, self.get(url, {'Range': 'bytes=99999-100000'})[0])
 
+    def test_a_pdf_opens_from_the_card_with_its_name(self):
+        source = self.root / 'team'
+        (source / 'assets' / 'angebot entwurf.pdf').write_bytes(b'%PDF-1.4 example')
+        (source / 'result.json').write_text(json.dumps(record(
+            [dict(type='file', path='assets/angebot entwurf.pdf', title='Angebot')], visibility='team')))
+        self.app.refresh()
+        url = self.url()
+        status, body, headers = self.get(url)
+        self.assertEqual((200, b'%PDF-1.4 example'), (status, body))
+        self.assertEqual('application/pdf', headers['Content-Type'])
+        self.assertIn("filename*=UTF-8''angebot%20entwurf.pdf", headers['Content-Disposition'])
+        (source / 'assets' / 'page.html').write_text('<script>x</script>')
+        (source / 'result.json').write_text(json.dumps(record(
+            [dict(type='file', path='assets/page.html')], visibility='team')))
+        self.app.refresh()
+        self.assertEqual(404, self.get(url)[0])  # HTML is never an attachment, and the old link is gone
+
     def test_symlink_swap_and_direct_path_probes_do_not_serve_files(self):
         original = self.url()
         image = self.root / 'team' / 'assets' / 'result.png'

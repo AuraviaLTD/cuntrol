@@ -11,6 +11,20 @@ from urllib.parse import urlsplit
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_VIDEO_BYTES = 64 * 1024 * 1024
+MAX_FILE_BYTES = 64 * 1024 * 1024
+# Files a card offers to open (PDFs, other pictures, sound, office files). No HTML or SVG:
+# they would run in Cuntrol's origin.
+FILE_TYPES = {
+    '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp', '.gif': 'image/gif', '.heic': 'image/heic',
+    '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
+    '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+    '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.csv': 'text/csv; charset=utf-8',
+    '.zip': 'application/zip',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
 
 
 def text(value, limit, required=False):
@@ -64,6 +78,42 @@ def local_video_path(value):
     if PurePosixPath(value).suffix.lower() != '.mp4':
         raise ValueError('Videoanhänge unterstützen nur MP4.')
     return value
+
+
+def local_file_path(value):
+    if not isinstance(value, str) or not value or len(value) > 300 or '\\' in value or '\x00' in value:
+        raise ValueError('Ein Dateianhang hat keinen gültigen lokalen Pfad.')
+    parts = value.split('/')
+    if len(parts) < 2 or parts[0] != 'assets' or any(part in ('', '.', '..') for part in parts):
+        raise ValueError('Dateianhänge müssen im assets-Verzeichnis ihrer Quelle liegen.')
+    if PurePosixPath(value).suffix.lower() not in FILE_TYPES:
+        raise ValueError('Dieser Dateityp kann nicht angehängt werden.')
+    return value
+
+
+def open_local_file(root, relative):
+    """Open a source-confined file without following links or accepting hard links."""
+    parts = local_file_path(relative).split('/')
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory = os.open('/', directory_flags)
+    try:
+        for part in (*Path(root).parts[1:], *parts[:-1]):
+            child = os.open(part, directory_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        descriptor = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+    finally:
+        os.close(directory)
+    file = os.fdopen(descriptor, 'rb')
+    info = os.fstat(file.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= MAX_FILE_BYTES:
+        file.close()
+        raise ValueError('Ein Dateianhang ist keine einzelne, ausreichend kleine Datei.')
+    return file, info
+
+
+def file_fingerprint(info):
+    return {'device': info.st_dev, 'inode': info.st_ino, 'size': info.st_size, 'mtime_ns': info.st_mtime_ns}
 
 
 def read_image(root, relative):
@@ -286,7 +336,7 @@ def normalize_attachments(raw, source_path, card_id, visibility, registry):
         raise ValueError('Eine Karte darf höchstens acht Ergebnisanhänge enthalten.')
     normalized = []
     for index, item in enumerate(raw):
-        if not isinstance(item, dict) or item.get('type') not in ('table', 'metrics', 'image', 'video'):
+        if not isinstance(item, dict) or item.get('type') not in ('table', 'metrics', 'image', 'video', 'file'):
             raise ValueError('Ein Ergebnisanhang hat einen unbekannten Typ.')
         kind = item['type']
         attachment = {'type': kind, 'title': text(item.get('title', ''), 120)}
@@ -325,6 +375,22 @@ def normalize_attachments(raw, source_path, card_id, visibility, registry):
                               url=f'/api/attachments/{key}?scope={visibility}')
             if registry is not None:
                 registry[key] = dict(type='image', root=root, path=relative, digest=digest, mime=mime, card_id=card_id, visibility=visibility)
+        elif kind == 'file':
+            relative = local_file_path(item.get('path'))
+            root = os.path.abspath(source_path)
+            file, info = open_local_file(root, relative)
+            file.close()
+            fingerprint = file_fingerprint(info)
+            identity = '\0'.join((root, str(card_id), visibility, str(index), relative,
+                                  *(str(fingerprint[k]) for k in ('device', 'inode', 'size', 'mtime_ns'))))
+            key = hashlib.sha256(identity.encode()).hexdigest()
+            name = text(item.get('name') or PurePosixPath(relative).name, 160, required=True)
+            mime = FILE_TYPES[PurePosixPath(relative).suffix.lower()]
+            attachment.update(name=name, size=info.st_size, mime=mime.split(';')[0],
+                              url=f'/api/attachments/{key}?scope={visibility}')
+            if registry is not None:
+                registry[key] = dict(type='file', root=root, path=relative, mime=mime, name=name,
+                                     fingerprint=fingerprint, card_id=card_id, visibility=visibility)
         else:
             relative = local_video_path(item.get('path'))
             root = os.path.abspath(source_path)
@@ -343,6 +409,17 @@ def normalize_attachments(raw, source_path, card_id, visibility, registry):
 
 
 def attachment_bytes(asset):
+    if asset.get('type') == 'file':
+        file, info = open_local_file(asset['root'], asset['path'])
+        try:
+            if file_fingerprint(info) != asset['fingerprint']:
+                raise ValueError('Der Dateianhang hat sich geändert. Bitte den aktuellen Kartenstand laden.')
+            data = file.read(MAX_FILE_BYTES + 1)
+            if len(data) != info.st_size:
+                raise ValueError('Der Dateianhang konnte nicht vollständig gelesen werden.')
+            return data, asset['mime']
+        finally:
+            file.close()
     if asset.get('type') == 'video':
         file, info = open_local_video(asset['root'], asset['path'])
         try:

@@ -57,6 +57,13 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <!-- Card files (PDFs, videos) for the phone's own viewers (Files.kt). -->
+        <provider
+            android:name=".FilesProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <!-- Google FCM: wake-ups without content. Firebase starts in CuntrolApp with the project
              Cuntrol names in the sync, so the provider that would start it from resources goes. -->
         <service

@@ -95,6 +95,7 @@ object Repo {
         val hadPush = settings.pushRegistered != null
         cache.delete()
         Images.clear(context)
+        Files.clear(context)
         db.clearAll()
         _data.value = SyncData.empty()
         refreshOps()
@@ -186,6 +187,7 @@ object Repo {
             if (fetched > 0 && Notifier.isShowing(context, q.key)) Notifier.post(context, q, silent = true)
         }
         Images.prune(context, d.cards.flatMap { imagesOf(it, max = 64) }.map { it.url })
+        Files.prune(context, d.cards.flatMap { lol.cuntrol.core.filesOf(it) }.map { it.url })
     }
 
     // ------------------------------------------------------------ actions (all queued, sent when online)

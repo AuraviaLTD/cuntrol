@@ -35,6 +35,31 @@ class NotifyTest(unittest.TestCase):
         self.assertEqual(card['choices'], [])
         self.assertIn('zweite Zeile', card['details'])
 
+    def test_files_named_in_the_question_are_attached(self):
+        import struct, zlib
+        work = Path(self.tmp.name) / 'work'
+        (work / 'output').mkdir(parents=True)
+        def chunk(kind, data):
+            return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+        png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+               + chunk(b'IDAT', zlib.compress(b'\x00\xff\x00\x00')) + chunk(b'IEND', b''))
+        (work / 'output' / 'sheet.png').write_bytes(png)
+        (work / 'angebot.pdf').write_bytes(b'%PDF-1.4')
+        (work / '.env').write_text('TOKEN=x')
+        files = notify.named_files(['Passt das Blatt output/sheet.png? Angebot: angebot.pdf, Link https://x.example/a.pdf',
+                                    'Nicht: ~/fehlt.pdf .env'], cwd=work)
+        self.assertEqual([work / 'output' / 'sheet.png', work / 'angebot.pdf'], files)
+        record = notify.attach(notify.build('p', 'Passt das?', key='abnahme'), files, self.dir)
+        notify.save(record, self.dir)
+        [card] = read_records(self.source(), {})
+        self.assertEqual(['image', 'file'], [a['type'] for a in card['attachments']])
+        self.assertEqual('angebot.pdf', card['attachments'][1]['name'])
+        self.assertEqual('application/pdf', card['attachments'][1]['mime'])
+        # Sent again unchanged: the copies stay, so the card (and its links) do not change.
+        again = notify.attach(notify.build('p', 'Passt das?', key='abnahme'), files, self.dir)
+        again['verified_at'], again['evidence'] = record['verified_at'], record['evidence']
+        self.assertFalse(notify.save(again, self.dir)[1])
+
     def test_invalid_card_is_never_written(self):
         record = notify.build('x', 'Frage', url='http://nicht-https.example')
         with self.assertRaises(ValueError):
