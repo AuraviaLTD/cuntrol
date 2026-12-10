@@ -586,6 +586,9 @@ policy and release checks continue to apply.
 
 ### Enchant Telegram project conversation
 
+This is the Paperclip route of the profile. It applies only while the group has
+no Claude session (see below).
+
 The Enchant SaaS profile accepts normal-language messages via `@cuntrol_bot`,
 `/ask@cuntrol_bot`, and direct replies. The registered members share one private
 Paperclip project conversation per policy revision; Enchant_Owner performs the
@@ -614,62 +617,25 @@ work. Only the project owner or the ticket assignee can supply them. Without a
 valid receipt after three minutes, the bot reports only the confirmed ticket
 status and link, explicitly stating that the outcome summary is missing.
 
-### FanClave Telegram to Codex Desktop
+### Telegram groups with a Claude session
 
-The `fanclave_codex_thread` profile connects one provider-verified private
-FanClave group to one existing local Codex Desktop task. Set
-`telegram.codex_thread_bridge` to its exact `group_id`, `thread_id`, local IPC
-`socket`, and matching `rollout_path` in the private Cuntrol configuration.
-Both registered numeric Telegram member IDs can send an addressed message or
-reply directly to the bot. No Paperclip agent, new Codex task, or separate model
-is started. The Desktop owner handles the work under its existing task settings.
-With Telegram group privacy enabled and the bot as an ordinary member, a plain
-message containing `@cuntrol_bot` is not delivered to the bot. Use a direct
-reply, `/ask@cuntrol_bot`, or the inline result until the bot can read group
-messages. Do not claim that a visible mention was received without an update.
-Telegram Desktop treats `@cuntrol_bot` at the start as an inline query. The bot
-now returns an **An FanClave-Codex senden** result which must be selected to
-post the message; replying directly to a bot message is simpler. Inline posts
-are accepted only from verified members in the pinned FanClave group.
+A verified group can be connected to one persistent Claude Code session. Each
+entry of `telegram.claude_session_bridges` in the private configuration names
+its `group_id` and `repo`; optional are `binary`, `project` (the name used in the
+chat), `language`, `instructions`, `permission_mode` and `model`. The model is a
+family (`opus`, `sonnet`, ...), never a fixed ID. A group with a session uses it
+for every request, whatever its profile; without one the brokered route to the
+Paperclip project owner applies. Restart receiver and worker after a change.
 
-The worker records the confirmed Codex turn ID once. It reads only new events
-from that task's local rollout and sends a final answer to the group only when
-the answer begins with the request-specific reply marker. Unknown delivery is
-never retried automatically, and a response from an unrelated turn is never
-forwarded. Attachments use the existing size/type validation and are passed as
-local paths to the same task. A yellow host capacity status does not delay
-forwarding to this existing Desktop task; red or unknown status does. Messages
-sent during an active Codex turn are steered into it. When Codex confirms the
-same turn for a newer message, its final group reply is associated with that
-newer message, while the earlier request remains in the task context.
+Members write `/ask@cuntrol_bot`, reply to a bot message, or pick the inline
+result of `@cuntrol_bot`. With Telegram group privacy enabled, a plain mention
+does not reach the bot. One status message shows the progress and becomes the
+answer; after more than a minute the answer is a message of its own, because
+Telegram notifies nobody about an edit. Files the session saves in the folder
+named in its prompt are attached.
 
-Telegram's automatic delivery, waiting, failure, help, and ticket-status
-messages are in English. `cuntrol-telegram-stream.service` forwards new visible
-assistant progress and final messages from the bound Codex task directly to the
-verified group. It starts at the current rollout tail, never replays old history,
-and does not forward tool output, reasoning, or user messages. The job worker
-still sends replies to Telegram-origin requests; those marked final answers are
-excluded from the stream so they do not appear twice. The stream retains at
-most 100 provider-confirmed bot messages in its own and the worker's outbox by
-deleting older bot messages where Telegram still permits deletion (under 48
-hours). Human messages are never deleted by this cleanup.
-For each Telegram-origin request, the bot now uses one delivery notice:
-"Delivering" is edited to "Delivered" after the existing Codex task accepts
-the request, and the first matching Codex reply edits that same message again.
-Later replies are new messages. Visible `**bold**` and `__bold__` spans render
-as Telegram bold entities; final answers are bold throughout. An ambiguous
-Telegram edit is held rather than resent as a potentially duplicate message.
-
-`cuntrol-telegram-backlog.service` reposts the team-visible FanClave backlog
-when card content changes. It shows task state and explicitly labels deployment
-checkboxes unverified until task-level deployment readback exists. Done/failed
-items disappear from this list after 48 hours from their last card update.
-Active blockers and decisions have separate notices; decision buttons use the
-card's existing revision-checked Cuntrol reply route. Only one message is
-pinned, in priority order: decision, blocker, backlog. Pinning disables Telegram
-notifications; the receiver removes Telegram's resulting service notice for a
-verified bot-owned navigation pin. The old
-five-minute summarization timer and three-panel service stay disabled. The
-group binding must point to the current supergroup ID after a migration.
+The session belongs to the machine, not to an account: whichever Claude account
+is signed in answers. `docs/architecture.md` describes limits, lost sessions
+and restarts, `docs/telegram-guard.md` the check of all groups.
 
 Fristen unterstützen `due_at` für einen Zeitpunkt mit Zeitzone und `due_on` für ein reines Kalenderdatum. Datumsfristen zeigen ausdrücklich die fehlende Uhrzeit und gelten erst am folgenden lokalen Kalendertag als überschritten. Das alte Feld `due` wird bei gültigem Datum beziehungsweise Zeitpunkt nur übernommen, wenn kein kanonisches Fristfeld vorhanden ist; ungültiger alter Freitext bleibt ohne Fristwirkung. Die Anzeige übernimmt die gemeldete Frist, bestätigt aber weder ihre fortdauernde Gültigkeit noch die Erledigung.

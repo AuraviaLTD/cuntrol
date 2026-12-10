@@ -72,26 +72,14 @@ class RetireTests(unittest.TestCase):
     def setUp(self):
         self.api = CleanupAPI()
 
-    def test_delete_unpins_first(self):
-        self.assertEqual('deleted', cleanup.retire(self.api, -100, 7, pinned=True))
-        self.assertEqual(['unpinChatMessage', 'deleteMessage'], [c[0] for c in self.api.calls])
+    def test_delete(self):
+        self.assertEqual('deleted', cleanup.retire(self.api, -100, 7))
+        self.assertEqual(['deleteMessage'], [c[0] for c in self.api.calls])
 
     def test_old_plain_message_is_kept_not_rewritten(self):
         self.api.refuse_delete.add(7)
         self.assertEqual('kept', cleanup.retire(self.api, -100, 7))
         self.assertNotIn('editMessageText', [c[0] for c in self.api.calls])
-
-    def test_old_panel_becomes_one_line_without_buttons(self):
-        self.api.refuse_delete.add(7)
-        self.assertEqual('stubbed', cleanup.retire(self.api, -100, 7, stub=True))
-        edit = self.api.calls[-1][2]
-        self.assertEqual({'inline_keyboard': []}, edit['reply_markup'])
-        self.assertEqual(cleanup.STUB, edit['text'])
-
-    def test_not_editable_either_is_gone(self):
-        self.api.refuse_delete.add(7)
-        self.api.refuse_edit.add(7)
-        self.assertEqual('gone', cleanup.retire(self.api, -100, 7, stub=True))
 
     def test_worker_bot_error_class_from_main_module_is_recognised(self):
         # The worker runs `python -m cuntrol.telegram_runtime`: its BotAPI raises
@@ -105,7 +93,6 @@ class RetireTests(unittest.TestCase):
                     error.code, error.method, error.category = 400, method, 'http'
                     raise error
                 return super().call(method, params, **kwargs)
-        self.assertEqual('stubbed', cleanup.retire(WorkerAPI(), -100, 7, stub=True))
         self.assertEqual('kept', cleanup.retire(WorkerAPI(), -100, 7))
 
     def test_transient_error_means_try_again(self):
@@ -366,39 +353,6 @@ class ProgressAndPanelCleanupTests(conversation_tests.ConversationRuntimeTests):
             self.row(db, 'progress:43', 903, progress_stage='delivered')
             self.row(db, 'result:43:0000', None, state='queued')  # will still replace it
         self.assertEqual([900], [o['message_id'] for o in cleanup.sweep(self.runtime, self.api)])
-
-    def test_orphaned_panel_is_unpinned_and_closed(self):
-        self.saas()
-        group = self.store.snapshot()[0]
-        from cuntrol.telegram_panel import init
-        with database(self.runtime) as db:
-            init(db)
-            db.execute('''INSERT INTO cuntrol_telegram_panel(slot,group_id,revision,chat_id,message_id,state,
-                content_hash,sent_at,pinned) VALUES('decisions',?,?,-100,2732,'sent','h',?,1)''',
-                (group['id'], group['revision'] - 2, time.time() - 50 * 86400))
-        self.api.refuse_delete.add(2732)
-        self.assertIsNone(self.runtime.codex_bridge)
-        self.assertEqual(['stubbed'], [o['outcome'] for o in cleanup.sweep(self.runtime, self.api)])
-        self.assertEqual(['unpinChatMessage', 'deleteMessage', 'editMessageText'], [c[0] for c in self.api.calls])
-        with database(self.runtime) as db:
-            self.assertEqual(0, db.execute('SELECT count(*) FROM cuntrol_telegram_panel').fetchone()[0])
-
-    def test_maintained_panel_is_left_to_its_maintainer(self):
-        self.saas()
-        group = self.store.snapshot()[0]
-
-        class Bridge:
-            group_id = group['id']
-        self.runtime.codex_bridge = Bridge()
-        self.store.get = (lambda original: lambda gid: dict(original(gid), active_profile='fanclave_codex_thread')
-                          )(self.store.get)
-        from cuntrol.telegram_panel import init
-        with database(self.runtime) as db:
-            init(db)
-            db.execute('''INSERT INTO cuntrol_telegram_panel(slot,group_id,revision,chat_id,message_id,state,
-                content_hash,sent_at,pinned) VALUES('decisions',?,?,-100,2732,'sent','h',?,1)''',
-                (group['id'], group['revision'], time.time()))
-        self.assertEqual([], cleanup.candidates(self.runtime))
 
     def test_worker_sweep_runs_at_most_every_interval_and_never_raises(self):
         self.saas()

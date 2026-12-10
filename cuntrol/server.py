@@ -157,13 +157,6 @@ class App:
         self._owner_cards = self.store.snapshot()
         self.source_snapshots = SourceSnapshots(self.store.runtime_cards())
         allowed_threads = set(adapter.get('allowed_threads', []))
-        telegram = config.get('telegram', {})
-        bridge = telegram.get('codex_thread_bridge') if telegram.get('enabled') else None
-        if isinstance(bridge, dict) and isinstance(bridge.get('thread_id'), str):
-            # A verified Telegram decision is also a Cuntrol card reply. The
-            # group bridge already permits this exact task, so both delivery
-            # paths must share its allowlist rather than silently blocking it.
-            allowed_threads.add(bridge['thread_id'])
         self.desktop = Desktop(adapter['socket'], allowed_threads, adapter.get('open_unloaded', False)) if adapter.get('socket') else None
         if self.desktop:
             self.desktop.delivery_guard = self.require_owner

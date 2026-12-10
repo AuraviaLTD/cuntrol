@@ -1,4 +1,4 @@
-"""Small, safe Telegram bold renderer for visible Codex text."""
+"""Small, safe Telegram bold renderer for visible agent text."""
 import re
 
 BOLD = re.compile(r'(\*\*|__)(.+?)\1', re.DOTALL)
@@ -7,16 +7,11 @@ IMAGE = re.compile(r'!\[([^\]\n]*)\]\((/?[^)\n]+)\)')
 LOCAL_LINK = re.compile(r'\[([^\]\n]+)\]\((?:</[^>]+>|/[^)\n]+)\)')
 
 
-def image_references(raw):
-    return [(match.group(2).strip('<>'), match.group(1)) for match in IMAGE.finditer(MEMORY.sub('', str(raw)))
-            if match.group(2).startswith(('/', '</'))]
-
-
 def clean_text(raw):
     raw = MEMORY.sub('', str(raw))
     raw = IMAGE.sub(lambda match: match.group(1) if match.group(2).startswith(('/', '</'))
                     else match.group(1) + ' ' + match.group(2), raw)
-    return LOCAL_LINK.sub(lambda match: match.group(1) + ' (file in Codex)', raw).strip()
+    return LOCAL_LINK.sub(lambda match: match.group(1), raw).strip()
 
 
 def _utf16(value):

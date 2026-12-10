@@ -4,15 +4,12 @@ The same question can reach Veit and the group members on several channels: a
 Cuntrol card, the app, Paperclip and the Telegram group itself. Once it is
 answered anywhere, or a status message is overtaken, the bot's copy in the group
 is clutter and can mislead. This sweep reads obsolescence from the source of
-truth (outbox receipts, job states, the Paperclip conversation issue, the panel
-maintainer). Only positive evidence removes a message; a failed read changes
-nothing.
+truth (outbox receipts, job states, the Paperclip conversation issue). Only
+positive evidence removes a message; a failed read changes nothing.
 
-Removal ladder: unpin if pinned, then deleteMessage. A plain message older
-than Telegram's 48-hour delete window is left as it is without any call, so
-collaborators keep their history. When Telegram refuses for good (HTTP
-400/403), a panel is edited to one line without buttons. A transient error
-ends the pass and the message is tried again later.
+A message older than Telegram's 48-hour delete window, or one Telegram refuses
+to delete for good (HTTP 400/403), stays as it is, so collaborators keep their
+history. A transient error ends the pass and the message is tried again later.
 
 The outbox `state` stays 'sent': settlement and the guard read it as the
 delivery receipt. The sweep records its outcome in `cleared` instead.
@@ -27,7 +24,6 @@ from contextlib import closing
 TERMINAL_JOBS = ('completed', 'held', 'failed')
 PENDING_SEND = ('queued', 'sending', 'edit_queued', 'editing', 'replacing')
 INTERIM = ('running', 'waiting')
-STUB = '☑ Closed: answered or no longer current. Open items are in Cuntrol.'
 RATE_NOTICE_AGE = 3600
 PAPERCLIP_RECHECK = 60
 BACKFILL_RETRY = 600
@@ -58,31 +54,14 @@ def _definitive(exc):
     return True
 
 
-def retire(api, chat_id, message_id, *, pinned=False, stub=False):
-    """Remove one bot message. Returns 'deleted', 'stubbed', 'kept' (Telegram
-    refuses and it is a plain message), 'gone' (refused and not editable) or
+def retire(api, chat_id, message_id):
+    """Remove one bot message: 'deleted', 'kept' (Telegram refuses for good) or
     None when the outcome is unknown and the message should be tried again."""
-    target = {'chat_id': chat_id, 'message_id': message_id}
-    if pinned:
-        try:
-            api.call('unpinChatMessage', dict(target))
-        except Exception as exc:
-            if not _definitive(exc):
-                return None
     try:
-        return 'deleted' if api.call('deleteMessage', dict(target)) is True else None
+        done = api.call('deleteMessage', {'chat_id': chat_id, 'message_id': message_id})
+        return 'deleted' if done is True else None
     except Exception as exc:
-        if not _definitive(exc):
-            return None
-    if not stub:
-        return 'kept'
-    try:
-        result = api.call('editMessageText', dict(target, text=STUB, reply_markup={'inline_keyboard': []}))
-    except Exception as exc:
-        return 'gone' if _definitive(exc) else None
-    exact = (isinstance(result, dict) and result.get('message_id') == message_id
-             and (result.get('chat') or {}).get('id') == chat_id)
-    return 'stubbed' if exact else None
+        return 'kept' if _definitive(exc) else None
 
 
 # -- evidence --------------------------------------------------------------
@@ -194,19 +173,6 @@ def _conversation(db, rows, paperclip):
             yield row, 'answered_in_cuntrol'
 
 
-def _panels(runtime, db):
-    from .telegram_panel import init
-    init(db)
-    bridge = runtime.codex_bridge
-    for row in db.execute('''SELECT * FROM cuntrol_telegram_panel WHERE state='sent'
-            AND message_id IS NOT NULL''').fetchall():
-        group = runtime.store.get(row['group_id'])
-        maintained = (bridge is not None and bridge.group_id == row['group_id'] and group
-                      and group.get('active_profile') == 'fanclave_codex_thread')
-        if not maintained:
-            yield row, 'panel_orphaned'
-
-
 # -- Paperclip reads -------------------------------------------------------
 
 def _paperclip_due(runtime):
@@ -309,35 +275,21 @@ def candidates(runtime, now=None):
     """Everything that is obsolete now, with its reason; reads only."""
     now = time.time() if now is None else now
     paperclip = PaperclipFacts(runtime, now)
-    found = []
     with closing(runtime._db()) as db:
         ensure_schema(db)
-        for row, reason in _progress(db):
-            found.append(('outbox', row, reason, False))
-        for row, reason in _acks(db):
-            found.append(('outbox', row, reason, False))
-        for row, reason in _status_labels(db):
-            found.append(('outbox', row, reason, False))
-        for row, reason in _rate_notices(db, now):
-            found.append(('outbox', row, reason, False))
-        for row, reason in _conversation(db, _conversation_rows(db), paperclip):
-            found.append(('outbox', row, reason, False))
-        for row, reason in _panels(runtime, db):
-            found.append(('panel', row, reason, True))
+        found = [*_progress(db), *_acks(db), *_status_labels(db), *_rate_notices(db, now),
+                 *_conversation(db, _conversation_rows(db), paperclip)]
     result, seen = [], set()
-    for kind, row, reason, stub in found:
-        key = (kind, row['id'] if kind == 'outbox' else row['group_id'] + ':' + row['slot'])
-        if key in seen:
+    for row, reason in found:
+        if row['id'] in seen:
             continue
-        seen.add(key)
+        seen.add(row['id'])
         group = runtime.store.get(row['group_id'])
         # Only the chat the group is bound to now; never a migrated or foreign chat.
         if not group or group.get('telegram_chat_id') != row['chat_id']:
             continue
-        result.append({'kind': kind, 'key': key[1], 'group_id': row['group_id'], 'chat_id': row['chat_id'],
-                       'message_id': row['message_id'], 'sent_at': row['sent_at'], 'reason': reason,
-                       'pinned': bool(kind == 'panel' and row['pinned']), 'stub': stub,
-                       'slot': row['slot'] if kind == 'panel' else None})
+        result.append({'key': row['id'], 'group_id': row['group_id'], 'chat_id': row['chat_id'],
+                       'message_id': row['message_id'], 'sent_at': row['sent_at'], 'reason': reason})
     # Newest first: Telegram deletes only for 48 hours, older ones rarely succeed.
     result.sort(key=lambda item: item['sent_at'] or 0, reverse=True)
     return result
@@ -356,17 +308,12 @@ def sweep(runtime, api, now=None, limit=PASS_LIMIT):
         backfill_reply_states(runtime, db, now=now)
     done, calls = [], 0
     for item in candidates(runtime, now):
-        local = not item['stub'] and now - (item['sent_at'] or 0) >= DELETE_WINDOW
+        local = now - (item['sent_at'] or 0) >= DELETE_WINDOW
         if not local and calls >= limit:
             continue
         with closing(runtime._db()) as db:
-            if item['kind'] == 'outbox':
-                claimed = db.execute('''UPDATE cuntrol_telegram_outbox SET cleared='retiring'
-                    WHERE id=? AND state='sent' AND cleared IS NULL''', (item['key'],)).rowcount
-            else:
-                claimed = db.execute('''UPDATE cuntrol_telegram_panel SET state='retiring'
-                    WHERE group_id=? AND slot=? AND state='sent' AND message_id=?''',
-                    (item['group_id'], item['slot'], item['message_id'])).rowcount
+            claimed = db.execute('''UPDATE cuntrol_telegram_outbox SET cleared='retiring'
+                WHERE id=? AND state='sent' AND cleared IS NULL''', (item['key'],)).rowcount
             db.commit()
         if not claimed:
             continue
@@ -374,18 +321,10 @@ def sweep(runtime, api, now=None, limit=PASS_LIMIT):
             outcome = 'kept'  # history; Telegram would refuse the delete anyway
         else:
             calls += 1
-            outcome = retire(api, item['chat_id'], item['message_id'], pinned=item['pinned'], stub=item['stub'])
+            outcome = retire(api, item['chat_id'], item['message_id'])
         with closing(runtime._db()) as db:
-            if item['kind'] == 'outbox':
-                db.execute("UPDATE cuntrol_telegram_outbox SET cleared=?,cleared_at=? WHERE id=? AND cleared='retiring'",
-                           (outcome, now if outcome else None, item['key']))
-            elif outcome:
-                # Same as the panel maintainer does after removing its message.
-                db.execute("DELETE FROM cuntrol_telegram_panel WHERE group_id=? AND slot=? AND state='retiring'",
-                           (item['group_id'], item['slot']))
-            else:
-                db.execute("UPDATE cuntrol_telegram_panel SET state='sent' WHERE group_id=? AND slot=? AND state='retiring'",
-                           (item['group_id'], item['slot']))
+            db.execute("UPDATE cuntrol_telegram_outbox SET cleared=?,cleared_at=? WHERE id=? AND cleared='retiring'",
+                       (outcome, now if outcome else None, item['key']))
             db.commit()
         done.append(dict(item, outcome=outcome))
         if outcome is None:
@@ -401,7 +340,7 @@ def main():
     import tempfile
     from pathlib import Path
     from .telegram_groups import TelegramGroupStore
-    from .telegram_runtime import GroupRuntime, configured_codex_bridge
+    from .telegram_runtime import GroupRuntime
     from .telegram_broker import EnchantBroker
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument('--config', type=Path, required=True)
@@ -415,14 +354,14 @@ def main():
             live.backup(target)
         store = TelegramGroupStore(copy, config['owner_id'])
         runtime = GroupRuntime(store, Path(temp), config['bot_username'], config['bot_id'], config['owner_id'],
-                               broker=EnchantBroker(), codex_bridge=configured_codex_bridge(config))
+                               broker=EnchantBroker())
         now = time.time()
         with closing(runtime._db()) as db:
             backfill_reply_states(runtime, db, limit=1000, now=now)
         for item in candidates(runtime, now):
             age = (now - item['sent_at']) / 3600 if item['sent_at'] else float('nan')
             print(f"{item['chat_id']} message {item['message_id']} · {item['reason']} · {item['key'][:60]} · "
-                  f"{age:.0f} h old" + (' · pinned' if item['pinned'] else ''))
+                  f"{age:.0f} h old")
 
 
 if __name__ == '__main__':

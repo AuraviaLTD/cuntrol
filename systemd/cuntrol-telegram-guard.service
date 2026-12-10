@@ -1,5 +1,5 @@
 [Unit]
-Description=Check Enchant Telegram route and recover stopped services
+Description=Check all Telegram groups and recover stopped services
 After=network-online.target
 
 [Service]

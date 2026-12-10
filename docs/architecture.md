@@ -49,44 +49,34 @@ The browser uses text escaping for source content; no Markdown/HTML from a
 record is executed. The owner session key persists privately across restarts; CSRF rotates on restart.
 Delete the private session-key file and restart to revoke existing browser sessions.
 
-### FanClave Telegram and Desktop restart recovery
+### Telegram groups and their Claude sessions
 
 The `cuntrol_bot` receiver (`cuntrol-telegram-receiver.service`, user manager)
-polls Telegram and validates the bound group and sender before storing one job
-per Telegram update in the private `telegram-groups.sqlite3` database. The
-`cuntrol-telegram-worker.service` system unit runs as the same local user and
-dispatches each FanClave job through Desktop IPC to the single configured
-existing thread. It never creates a second agent for that route.
+polls Telegram, validates the bound group and sender, stores one job per update
+in the private `telegram-groups.sqlite3` and delivers the outbox. The worker
+(`cuntrol-telegram-worker.service`, system unit, same local user) hands each job
+to the group's session (`telegram_claude`), one after the other per group.
 
-After a Desktop restart, owner discovery can return `no-client-found` because
-that thread has not been loaded yet. The FanClave adapter opens only its
-allowlisted existing thread through `codex://threads/<id>?hostId=local` and repeats owner
-discovery before sending any input. The headless system worker invokes the
-registered handler through the user's systemd manager, whose graphical session
-environment is available outside the worker's read-only filesystem namespace.
-The worker therefore needs `XDG_RUNTIME_DIR` and the user's D-Bus address.
+Every attempt is a transient user unit running `claude -p` with its directory
+under `claude-sessions/<group>/runs/<run>/`. The worker reads the result from
+there, so restarting Cuntrol never kills a run. `run.json` holds the plan and is
+written before anything is started; submitting the same Telegram update again
+returns the same run.
 
-An exact turn ID confirms Desktop submission. A matching marked final reply
-is read from the thread's rollout and sent through the durable Telegram outbox;
-Telegram's response confirms the destination, sender, text and message ID.
-`cuntrol-telegram-stream.service` mirrors permitted visible thread messages,
-and `cuntrol-telegram-backlog.service` maintains group backlog/decision panels.
-These Python services and SQLite state are local; Telegram and model inference
-are remote. The Cuntrol web UI is optional for an already configured bot route.
-Paperclip is used by the separate brokered Enchant route.
+| What happens | What the bridge does |
+|---|---|
+| Account switch | nothing; both accounts read the same session files |
+| Usage limit, expired sign-in, service down | waits 1, 2, 5, then every 10 minutes for up to six hours, then continues the same session with the account active then |
+| Session file gone (Claude Code deletes unused transcripts after 30 days) or rejected | new session with the group's last six exchanges as background |
+| Run interrupted or crashed | continues the session up to twice, told to check what is already done |
+| Empty answer, credential in the answer | asks once more |
+| Anything else | tells the group why and asks to send the message again |
 
-A pre-submission connection failure marked retryable keeps the original job and
-attachments queued. Retries wait 30, 60, 120, 240 and then 300 seconds, retain
-per-group message order, and repeat group/member/profile validation before
-submission. Only a confirmed turn receipt clears the pending request. An
-ambiguous submission is held and never automatically repeated. Waiting progress
-is announced once; unchanged retries do not send repeated status messages.
-Desktop load requests are throttled per thread/socket identity for two minutes,
-so a slow history load does not repeatedly activate the window.
-
-Loading an existing thread and resuming its goal are distinct actions. Native
-goal state, pending questions and interrupted turns still determine whether
-work continues. An ambiguous Desktop or Telegram send is never replayed.
+Telegram sends are repeated when Telegram certainly got nothing (offline, rate
+limit). Session answers are also repeated after an unclear result: seeing one
+twice is harmless, losing it is not. All other unclear sends are never replayed.
+A chat Telegram refuses for good is held and does not stop the other groups; a
+group that became a supergroup is followed after a complete verification.
 
 ### Telegram cleanup: answered or overtaken messages leave the group
 
@@ -99,17 +89,15 @@ evidence; a failed Paperclip or Telegram read changes nothing.
 | Owner question (`waiting`) in a brokered group | a later reply of the same request, or of a newer request by the same person, reached the group; Cuntrol delivered a card answer to the issue afterwards (its `replies.receipt` is that comment; other `local-board` comments such as coordination notes or handed-over group messages do not count, a direct Paperclip answer is covered by the owner's follow-up reply); or the conversation issue is done or cancelled |
 | Owner interim reply (`running`) | a later reply of the same request, or of a newer request by the same person, reached the group |
 | "Your message reached the project owner" | the first reply of that request reached the group |
-| `progress:` status of a Codex/Claude bridge job | the job is finished and no first result still replaces it |
+| `progress:` status of a session job | the job is finished and no first result still replaces it |
 | `action:` status line, rate-limit notice | a later status reached the group; after one hour |
-| Backlog/decision panel | no Codex thread bridge maintains it any more (with a bridge the backlog service replaces it itself) |
 
-Removal: unpin if pinned, then `deleteMessage`. Plain messages older than the
-48-hour delete window stay as history, without a Telegram call. When Telegram
-refuses for good, a panel becomes one line without buttons. Final answers, files, hand-offs and
-completion reports are never touched, nor rows with an unknown send state or in
-a chat the group is no longer bound to. The outbox `state` stays `sent`
-(settlement and the guard read it); the result is in `cleared` (`deleted`,
-`stubbed`, `kept`, `gone`). Dry run on a copy of the database:
+Removal is `deleteMessage`. Messages older than the 48-hour delete window, or
+that Telegram refuses to delete, stay as history. Final answers, files,
+hand-offs and completion reports are never touched, nor rows with an unknown
+send state or in a chat the group is no longer bound to. The outbox `state`
+stays `sent` (settlement and the guard read it); the result is in `cleared`
+(`deleted`, `kept`). Dry run on a copy of the database:
 `python -m cuntrol.telegram_cleanup --config ~/.config/cuntrol/config.json --state ~/.local/state/cuntrol`.
 
 ### Primary goals after Desktop restart

@@ -1,9 +1,12 @@
 """Dedicated, fail-closed receiver for the Cuntrol Telegram bot.
 
-The receiver owns one bot token and update offset. Exact read-only, local-code
-and brokered Enchant profiles are supported; desired rights alone grant nothing.
+The receiver owns one bot token and update offset. A verified group talks to its
+configured Claude Code session (telegram_claude); without one, the read-only,
+local-code and brokered profiles apply. Desired rights alone grant nothing.
 """
+import errno
 import fcntl
+import hashlib
 import http.client
 import json
 import os
@@ -26,17 +29,11 @@ BOT_USERNAME = re.compile(r'^[A-Za-z0-9_]{5,32}$')
 START = re.compile(r'^/start(?:@([A-Za-z0-9_]{5,32}))?\s+c_([0-9a-f]{32})$', re.I)
 MAX_TEXT = 4096
 MAX_REPLY = 3500
+EDIT_WINDOW = 60             # seconds in which the answer replaces the status message
+SEND_RETRY_SECONDS = 86400   # how long an undelivered message is tried again
+WORKING = ' is working on your message. The reply will appear here.'
 # Group profiles whose addressed messages become Paperclip owner conversations.
 BROKERED_PROFILES = ('enchant_saas_brokered', 'fanclave_owner_brokered')
-
-
-def configured_codex_bridge(settings):
-    bridge = settings.get('codex_thread_bridge') if isinstance(settings, dict) else None
-    if not isinstance(bridge, dict):
-        return None
-    from .telegram_codex import CodexThreadBridge
-    return CodexThreadBridge(bridge['socket'], bridge['thread_id'], bridge['group_id'],
-                             bridge['rollout_path'])
 
 
 def configured_claude_bridges(settings, state):
@@ -51,11 +48,18 @@ def configured_claude_bridges(settings, state):
     for entry in entries:
         bridges.append(ClaudeSessionBridge(
             entry['group_id'], entry['repo'], Path(state) / 'claude-sessions' / entry['group_id'],
-            binary=entry.get('binary', 'claude'), base_session_id=entry.get('base_session_id'),
-            permission_mode=entry.get('permission_mode', 'bypassPermissions'),
-            instructions=entry.get('instructions', '')))
+            **{key: entry[key] for key in ('binary', 'permission_mode', 'instructions', 'project',
+                                           'language', 'model') if key in entry}))
     return tuple(bridges)
 
+
+def bridge_help(project):
+    return ('You can work on ' + project + ' here in plain language with Claude: ask, debug, change and test '
+            'code, and request the project\'s releases. Reply to a bot message or use /ask@cuntrol_bot. A plain '
+            'mention may not reach the bot while Telegram group privacy is enabled. Attach photos, screenshots, '
+            'PDFs, text, video, or audio up to 20 MB in a reply.\n\n'
+            'All messages of this group form one ongoing conversation; Claude answers them one after the other, '
+            'and answers and files appear here. Your message is kept if Claude is busy or briefly unavailable.')
 
 
 def addressed_request(text, bot_username):
@@ -107,7 +111,6 @@ def connect_configured_group(store, state, settings, payload):
     from .telegram_broker import EnchantBroker
     runtime = GroupRuntime(store, state, settings['bot_username'], settings['bot_id'], settings['owner_id'],
                            known_identity_db=settings.get('known_identity_db'), broker=EnchantBroker(),
-                           codex_bridge=configured_codex_bridge(settings),
                            agent_bridges=configured_claude_bridges(settings, state))
     try:
         return runtime.bind_group(BotAPI(settings['token_file']), payload.get('id'),
@@ -179,12 +182,43 @@ WRITE_METHODS = frozenset({'sendMessage', 'answerGuestQuery', 'answerInlineQuery
 READ_RETRY_DELAYS = (.5, 1.)
 
 
+UNSENT_ERRNO = (errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN)
+
+
 class BotError(Exception):
+    # Facts about a refused or failed call, never its text.
+    unsent = False         # no connection was made, so Telegram got nothing
+    not_modified = False   # the message already shows exactly this text
+    retry_after = 0
+
     def __init__(self, code, method='unknown', category='api'):
         self.code = code if type(code) is int and 0 <= code <= 599 else 0
         self.method = method if method in READ_METHODS | WRITE_METHODS else 'unknown'
         self.category = category if category in ('api', 'http', 'network', 'timeout', 'response') else 'api'
         super().__init__(f'Telegram API error {self.code}')
+
+    @classmethod
+    def from_http(cls, exc, method):
+        error = cls(exc.code, method, 'http')
+        try:
+            body = json.loads(exc.read(4096))
+            error.not_modified = 'message is not modified' in str(body.get('description', ''))
+            error.retry_after = min(3600, max(0, int((body.get('parameters') or {}).get('retry_after', 0))))
+        except Exception:
+            pass  # The status code alone is enough.
+        return error
+
+    @classmethod
+    def from_network(cls, exc, method):
+        error = cls(0, method, 'network')
+        reason = getattr(exc, 'reason', exc)
+        error.unsent = isinstance(reason, socket.gaierror) or getattr(reason, 'errno', None) in UNSENT_ERRNO
+        return error
+
+    @property
+    def not_delivered(self):
+        """Telegram certainly did not accept this call; repeating it cannot double it."""
+        return self.unsent or (self.category in ('http', 'api') and 400 <= self.code < 500)
 
     @property
     def transient_read(self):
@@ -235,11 +269,11 @@ class BotAPI:
                                    method, 'api' if isinstance(body, dict) else 'response')
                 return body.get('result')
             except urllib.error.HTTPError as exc:
-                error = BotError(exc.code, method, 'http')
+                error = BotError.from_http(exc, method)
             except TimeoutError:
                 error = BotError(0, method, 'timeout')
-            except (urllib.error.URLError, OSError, http.client.HTTPException):
-                error = BotError(0, method, 'network')
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
+                error = BotError.from_network(exc, method)
             except BotError as exc:
                 error = exc
             if not error.transient_read or attempt == len(READ_RETRY_DELAYS):
@@ -293,10 +327,14 @@ class BotAPI:
         try:
             with urllib.request.urlopen(req, timeout=45) as response:
                 body = json.load(response)
+        except urllib.error.HTTPError as exc:
+            raise BotError.from_http(exc, 'sendDocument') from None
+        except urllib.error.URLError as exc:
+            raise BotError.from_network(exc, 'sendDocument') from None
         except Exception:
-            raise BotError(0) from None
+            raise BotError(0, 'sendDocument', 'network') from None
         if body.get('ok') is not True:
-            raise BotError(body.get('error_code', 0))
+            raise BotError(body.get('error_code', 0), 'sendDocument')
         return body['result']
 
 
@@ -308,9 +346,19 @@ def _present(value, user_id):
             and value.get('user', {}).get('is_bot') is False)
 
 
+def split_reply(text, size=MAX_REPLY):
+    """Split a long answer at a line or word end instead of inside a word."""
+    parts, text = [], text.strip()
+    while len(text) > size:
+        end = max(text.rfind('\n', size // 2, size), 0) or max(text.rfind(' ', size // 2, size), 0) or size
+        parts.append(text[:end].rstrip())
+        text = text[end:].lstrip()
+    return parts + [text] if text else parts
+
+
 class GroupRuntime:
     def __init__(self, store, state, bot_username, bot_id, owner_id, records=None, runner=None,
-                 known_identity_db=None, capacity_status=None, broker=None, codex_bridge=None,
+                 known_identity_db=None, capacity_status=None, broker=None,
                  agent_bridges=()):
         self.store = store
         self.state = Path(state)
@@ -326,18 +374,15 @@ class GroupRuntime:
         self.capacity_status = Path(capacity_status) if capacity_status else None
         self.runner = runner
         self.broker = broker
-        self.codex_bridge = codex_bridge
-        # Every agent bridge (Codex Desktop task or Claude Code session) is
-        # bound to exactly one verified group; panels and streams stay Codex-only.
+        # Every Claude Code session is bound to exactly one verified group. A
+        # group with a session uses it for every request, whatever its profile.
         self.agent_bridges = {}
-        for bridge in (codex_bridge, *agent_bridges):
-            if bridge is None:
-                continue
+        for bridge in agent_bridges:
             if bridge.group_id in self.agent_bridges:
                 raise ValueError('Jede Gruppe darf nur mit einer Agenten-Sitzung verbunden sein.')
             self.agent_bridges[bridge.group_id] = bridge
-        self._last_codex_poll = 0
-        self._codex_poll_after = -1
+        self._last_bridge_poll = 0
+        self._bridge_poll_after = -1
 
         with closing(self._db()) as db:
             db.executescript('''
@@ -383,6 +428,9 @@ class GroupRuntime:
                 db.execute('ALTER TABLE cuntrol_telegram_outbox ADD COLUMN file_path TEXT')
             if 'progress_stage' not in columns:
                 db.execute('ALTER TABLE cuntrol_telegram_outbox ADD COLUMN progress_stage TEXT')
+            for name in ('retry_at', 'retry_count'):
+                if name not in columns:
+                    db.execute('ALTER TABLE cuntrol_telegram_outbox ADD COLUMN ' + name + ' REAL NOT NULL DEFAULT 0')
             from .telegram_cleanup import ensure_schema
             ensure_schema(db)
             job_columns = {r[1] for r in db.execute('PRAGMA table_info(cuntrol_telegram_jobs)')}
@@ -502,23 +550,18 @@ class GroupRuntime:
             raise ValueError('Die Gruppenidentitäten sind nicht vollständig eindeutig.')
         if self.owner_id not in bound_ids:
             raise ValueError('Die konfigurierte primäre Owner-Person fehlt in der Richtlinie.')
-        if runtime_profile(group) == 'enchant_saas_brokered':
-            if not self.broker:
-                raise ValueError('Der Enchant-SaaS-Broker ist noch nicht geladen.')
-            if check_broker:
-                self.broker.ready()
-        if runtime_profile(group) == 'fanclave_owner_brokered':
-            broker = self.brokers.get('fanclave_owner_brokered')
-            if not broker:
-                raise ValueError('Der FanClave-Broker ist noch nicht geladen.')
-            if check_broker:
-                broker.ready()
-        if runtime_profile(group) == 'fanclave_codex_thread':
-            bridge = self.agent_bridges.get(group['id'])
-            if not bridge:
-                raise ValueError('Die festgelegte FanClave-Agenten-Sitzung ist nicht eingerichtet.')
+        profile, bridge = runtime_profile(group), self.agent_bridges.get(group['id'])
+        if profile == 'fanclave_codex_thread' and not bridge:
+            raise ValueError('Für diese Gruppe ist keine Claude-Sitzung eingerichtet.')
+        if bridge:
             if check_broker:
                 bridge.ready()
+        elif profile in BROKERED_PROFILES:
+            broker = self.brokers.get(profile)
+            if not broker:
+                raise ValueError('Der Projekt-Broker dieser Gruppe ist noch nicht geladen.')
+            if check_broker:
+                broker.ready()
         return facts, 'active' if not runtime_issues(group) else 'pending_profile'
 
     @property
@@ -537,7 +580,7 @@ class GroupRuntime:
         return cached[1]
 
     def _label(self, group_id):
-        return getattr(self.agent_bridges.get(group_id), 'label', 'Codex')
+        return getattr(self.agent_bridges.get(group_id), 'label', 'Claude')
 
     def _member_id(self, member, group):
         if member.get('telegram_user_id'):
@@ -623,6 +666,20 @@ class GroupRuntime:
         facts, binding_state = self.verify_group(api, group, chat_id)
         return self.store.record_verification(group['id'], expected_revision, chat_id, facts, binding_state)
 
+    def _migrated(self, api, old_chat, new_chat):
+        """Telegram turned a bound group into a supergroup with a new ID. Follow
+        it only if the new chat passes the complete verification again."""
+        for group in self.store.snapshot():
+            if group.get('telegram_chat_id') == old_chat and group.get('active_state') == 'active':
+                try:
+                    facts, state = self.verify_group(api, group, new_chat, check_broker=False)
+                except ValueError as exc:
+                    self.store.hold_binding(group['id'], group['revision'], str(exc))
+                    return False
+                self.store.record_verification(group['id'], group['revision'], new_chat, facts, state)
+                return state == 'active'
+        return False
+
     def observe_candidate(self, api, chat, force=False, strict=False):
         """Remember only provider-verified private chat metadata, never text."""
         if (not isinstance(chat, dict) or type(chat.get('id')) is not int or chat['id'] >= 0
@@ -703,7 +760,9 @@ class GroupRuntime:
             if type(chat.get('id')) is int:
                 for group in self.store.snapshot():
                     if group.get('telegram_chat_id') == chat['id'] and group.get('active_state') == 'active':
-                        self.store.hold_binding(group['id'], group['revision'], 'Telegram meldet eine Mitgliederänderung.')
+                        # Holds the group unless its members are still exactly
+                        # the verified ones (e.g. someone only became an admin).
+                        self._revalidate(api, group)
                         return True
             return False
         guest = update.get('guest_message')
@@ -711,6 +770,8 @@ class GroupRuntime:
         if not isinstance(update, dict) or type(update.get('update_id')) is not int or not isinstance(message, dict):
             return False
         sender, chat = message.get('from'), message.get('chat')
+        if guest is None and isinstance(chat, dict) and type(message.get('migrate_to_chat_id')) is int:
+            return self._migrated(api, chat.get('id'), message['migrate_to_chat_id'])
         guest_query = None
         if guest is not None:
             guest_query = message.get('guest_query_id')
@@ -787,7 +848,8 @@ class GroupRuntime:
         if sender['id'] not in (group.get('provider_verification') or {}).get('bound_member_ids', []):
             return False
         request = addressed_request(text, self.bot_username)
-        if not request and via_self and group['active_profile'] == 'fanclave_codex_thread':
+        bridge = self.agent_bridges.get(group['id'])
+        if not request and via_self and bridge:
             request = text.strip()
         if (not request and (media or media_error)
                 and text.strip().casefold() == '@' + self.bot_username.casefold()):
@@ -806,24 +868,34 @@ class GroupRuntime:
             return False
         from .telegram_runner import SECRET
         if SECRET.search(request):
+            # Neither store nor forward it, but never swallow a message silently.
+            with closing(self._db()) as db:
+                self._queue(db, 'secret:' + str(update['update_id']), {
+                    'group_id': group['id'], 'revision': group['revision'], 'chat_id': chat['id'],
+                    'sender_id': sender['id'], 'message_id': message['message_id'], 'guest_query_id': guest_query},
+                    'This message was not submitted: it looks like it contains a credential. '
+                    'Please delete it here and send your request without the secret value.')
+                db.commit()
             return True
         with closing(self._db()) as db:
             db.execute('BEGIN IMMEDIATE')
             recent = db.execute('SELECT count(*) FROM cuntrol_telegram_jobs WHERE group_id=? AND created>?',
                                 (group['id'], time.time() - 600)).fetchone()[0]
-            limit = 60 if group['active_profile'] in ('enchant_saas_brokered', 'fanclave_codex_thread', 'fanclave_owner_brokered') else 10
+            limit = 60 if bridge or group['active_profile'] in BROKERED_PROFILES else 10
             if recent < limit:
-                import hashlib
                 inserted = db.execute('''INSERT OR IGNORE INTO cuntrol_telegram_jobs
                   (update_id,group_id,revision,chat_id,message_id,sender_id,request,state,created,guest_query_id,guest_key)
                   VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
                   (update['update_id'], group['id'], group['revision'], chat['id'], message['message_id'],
-                   sender['id'], request[:MAX_TEXT], 'queued', time.time(), guest_query,
+                   sender['id'], request[:MAX_TEXT], 'queued', time.time(),
+                   # A session can take longer than a guest query lives. The bot
+                   # is a member of this bound group, so it answers there as usual.
+                   None if bridge else guest_query,
                    hashlib.sha256(guest_query.encode()).hexdigest() if guest_query else None)).rowcount == 1
                 if media or media_error:
                     db.execute('UPDATE cuntrol_telegram_jobs SET media=? WHERE update_id=?',
                                (json.dumps({'error': media_error} if media_error else media), update['update_id']))
-                if inserted and group['active_profile'] == 'fanclave_codex_thread':
+                if inserted and bridge:
                     # worker_once never holds a bridge message for host capacity (it only
                     # continues an existing session), so the receipt never says "protection mode".
                     row = {'group_id': group['id'], 'revision': group['revision'], 'chat_id': chat['id'],
@@ -842,23 +914,24 @@ class GroupRuntime:
         return True
 
     def answer_inline(self, api, inline):
-        """Make Telegram Desktop's @bot inline mode usable for the pinned group."""
+        """Make Telegram Desktop's @bot inline mode usable in the bridged groups.
+
+        An inline query does not say which group it is typed in; the posted
+        message does, and receive() routes it there."""
         query_id = inline.get('id')
         if not isinstance(query_id, str) or not query_id:
             return False
         sender = inline.get('from') if isinstance(inline.get('from'), dict) else {}
         query = inline.get('query')
         groups = [group for group in self.store.snapshot()
-                  if group.get('active_profile') == 'fanclave_codex_thread'
-                  and group.get('active_state') == 'active'
+                  if group.get('active_state') == 'active'
                   and group.get('id') in self.agent_bridges
                   and sender.get('id') in (group.get('provider_verification') or {}).get('bound_member_ids', [])]
         results = []
-        if (len(groups) == 1 and inline.get('chat_type') in ('group', 'supergroup')
+        if (groups and inline.get('chat_type') in ('group', 'supergroup')
                 and isinstance(query, str) and 0 < len(query.strip()) <= 256):
-            import hashlib
             results = [{'type': 'article', 'id': hashlib.sha256(query_id.encode()).hexdigest()[:32],
-                        'title': 'Send to FanClave ' + self._label(groups[0]['id']), 'description': query.strip()[:100],
+                        'title': 'Send to ' + self._label(groups[0]['id']), 'description': query.strip()[:100],
                         'input_message_content': {'message_text': query.strip()}}]
         api.call('answerInlineQuery', {'inline_query_id': query_id, 'results': results,
                                        'cache_time': 0, 'is_personal': True})
@@ -931,50 +1004,52 @@ class GroupRuntime:
 
     @staticmethod
     def _progress_stage(text):
-        if text.startswith('Delivered to the existing FanClave '):
-            return 'delivered'
-        if text.startswith('Waiting for the existing '):
-            return 'waiting'
-        if text.startswith('Delivering your message'):
-            return 'delivering'
-        return 'failed'
+        for stage, start in (('delivering', 'Delivering your message'), ('waiting', 'Waiting for ')):
+            if text.startswith(start):
+                return stage
+        return 'delivered'
 
     def replace_progress(self, api, group, update_id, text, entities=()):
-        """Replace one confirmed status message with its first Codex reply."""
+        """Turn the status message into the first part of the answer.
+
+        'replaced' with its message id, 'retry' when the outcome is open (an
+        edit can be repeated without doubling anything), or 'none' when the
+        answer has to be sent as a message of its own."""
         key = 'progress:' + str(update_id)
         with closing(self._db()) as db:
             row = db.execute('SELECT * FROM cuntrol_telegram_outbox WHERE id=?', (key,)).fetchone()
-        if not row or row['progress_stage'] == 'replied':
+        if (not row or row['progress_stage'] == 'replied' or not row['message_id'] or row['cleared']
+                or row['state'] not in ('sent', 'edit_queued')
+                # An edit notifies nobody. After a long run send a new message;
+                # the sweep removes the finished status message.
+                or time.time() - row['created'] > EDIT_WINDOW):
             return 'none', None
-        if row['state'] == 'send_unknown':
-            return 'unknown', None
-        if row['state'] != 'sent' or not row['message_id']:
-            return 'busy', None
         if not self._authorized(row) or not self._revalidate(api, group):
-            return 'unknown', None
+            return 'none', None
         with closing(self._db()) as db:
-            claimed = db.execute("UPDATE cuntrol_telegram_outbox SET state='replacing' WHERE id=? AND state='sent' AND progress_stage!='replied' AND cleared IS NULL",
-                                 (key,)).rowcount
+            claimed = db.execute("""UPDATE cuntrol_telegram_outbox SET state='replacing' WHERE id=?
+                AND state IN ('sent','edit_queued') AND cleared IS NULL""", (key,)).rowcount
             db.commit()
         if not claimed:
-            return 'busy', None
+            return 'retry', None
+        params = {'chat_id': row['chat_id'], 'message_id': row['message_id'], 'text': text}
+        if entities:
+            params['entities'] = list(entities)
         try:
-            params = {'chat_id': row['chat_id'], 'message_id': row['message_id'], 'text': text}
-            if entities:
-                params['entities'] = list(entities)
             result = api.call('editMessageText', params)
-            exact = (isinstance(result, dict) and result.get('message_id') == row['message_id']
-                     and result.get('chat', {}).get('id') == row['chat_id']
-                     and result.get('from', {}).get('id') == self.bot_id
-                     and result.get('text') == text)
+            outcome = ('replaced' if isinstance(result, dict) and result.get('message_id') == row['message_id']
+                       and result.get('chat', {}).get('id') == row['chat_id'] else 'retry')
+        except BotError as exc:
+            outcome = ('replaced' if exc.not_modified else
+                       'none' if exc.not_delivered and not exc.unsent and exc.code != 429 else 'retry')
         except Exception:
-            exact = False
+            outcome = 'retry'
         with closing(self._db()) as db:
-            db.execute('''UPDATE cuntrol_telegram_outbox SET state=?,progress_stage=?,text=''
-                WHERE id=? AND state='replacing' ''',
-                ('sent' if exact else 'send_unknown', 'replied' if exact else row['progress_stage'], key))
+            db.execute("""UPDATE cuntrol_telegram_outbox SET state='sent',progress_stage=?,text=''
+                WHERE id=? AND state='replacing'""",
+                ('replied' if outcome == 'replaced' else row['progress_stage'], key))
             db.commit()
-        return ('replaced', row['message_id']) if exact else ('unknown', None)
+        return outcome, row['message_id'] if outcome == 'replaced' else None
 
     def authorize_action(self, api, identifier):
         with closing(self._db()) as db:
@@ -986,7 +1061,6 @@ class GroupRuntime:
 
     def _broker_job(self, api, job, action):
         from .telegram_broker import HELP
-        import hashlib
         kind = action['kind']
         if kind == 'help':
             return 'completed', HELP, 'help'
@@ -1294,98 +1368,143 @@ class GroupRuntime:
                     set((group.get('provider_verification') or {}).get('bound_member_ids', []))):
                 return True
             reason = 'Telegram-Identitäten oder Gruppenprofil sind nicht mehr verifiziert.'
-        except BotError:
-            raise  # Provider unavailable: leave the job queued, never guess.
+        except BotError as exc:
+            if exc.code not in (400, 403):
+                raise  # Provider unavailable: leave the job queued, never guess.
+            # Telegram refuses this one chat for good (bot removed, group gone).
+            # That must hold the group, not stop the service for all the others.
+            reason = 'Telegram verweigert die Prüfung dieser Gruppe (' + str(exc.code) + ').'
         except ValueError as exc:
             reason = str(exc)
         self.store.hold_binding(group['id'], group['revision'], reason)
         return False
 
-    def _codex_job(self, api, job, group):
-        """Dispatch once. An uncertain Desktop receipt is never replayed."""
+    def _bridge_command(self, job, group):
+        """Answer the few fixed commands without a model run; None is for the session."""
+        project = getattr(self.agent_bridges[group['id']], 'project', group['project_allowlist'][0])
+        text = job['request'].strip()
+        if text == '/hilfe':
+            return bridge_help(project)
+        if text == '/dm-status' and group['capabilities']['direct_messages']:
+            with closing(self._db()) as db:
+                queued = self._queue(db, 'dm:' + str(job['update_id']), job,
+                    'Your ' + project + ' group is verified. ' + bridge_help(project), target=job['sender_id'])
+                db.commit()
+            return ('The status update is queued for your direct message.' if queued else
+                    'Open a private chat with @' + self.bot_username + ' and send /start first. '
+                    'Then send /dm_status in the group again.')
+        if text == '/health' and self.broker and group['active_profile'] == 'enchant_saas_brokered':
+            try:
+                result = self.broker.health()
+            except Exception:
+                return 'The public availability check did not respond. Please try again.'
+            return 'Public availability: ' + ', '.join(
+                entry['target'] + ' HTTP ' + str(entry['status']) for entry in result) + \
+                '. This does not verify the release version.'
+        return None
+
+    @staticmethod
+    def _media_id(job):
+        return 'tg-' + hashlib.sha256((job['group_id'] + ':' + str(job['update_id'])).encode()).hexdigest()[:32]
+
+    def _bridge_job(self, api, job, group):
+        """Hand one message to the group's session. Safe to repeat after a
+        restart: submit() returns the same run for the same Telegram update."""
         from .desktop import DeliveryError
-        files = []
+        from .telegram_conversation import save_media
+        bridge, label = self.agent_bridges[group['id']], self._label(group['id'])
+        outcome, message = 'preflight_failed', 'This message could not be delivered to ' + label + '. Please send it again.'
         try:
-            bridge = self.agent_bridges.get(group['id'])
-            if not bridge:
-                raise ValueError('Die FanClave-Agenten-Verbindung fehlt.')
-            if job['guest_query_id']:
-                raise ValueError('FanClave-Codex-Nachrichten benötigen den verbundenen Gruppenchat.')
-            member = next((m for m in group['members']
-                           if m.get('telegram_user_id') == str(job['sender_id'])), None)
+            member = next((m for m in group['members'] if self._member_id(m, group) == job['sender_id']), None)
             if not member:
                 raise ValueError('Die Telegram-Identität ist nicht mehr freigegeben.')
+            files, media_root = [], self.state / 'telegram-media'
             if job['media']:
-                import hashlib
-                from .telegram_conversation import save_media
+                message = ('This attachment could not be used. Supported are photos, PDF, text, video and audio '
+                           'up to 20 MB without credentials.')
                 descriptor = json.loads(job['media'])
                 if descriptor.get('error'):
                     raise ValueError(descriptor['error'])
-                identifier = 'tg-' + hashlib.sha256((group['id'] + ':' + str(job['update_id'])).encode()).hexdigest()[:32]
-                files.append(save_media(api, descriptor, self.state / 'telegram-media', identifier))
-            turn_id, _, offset = bridge.submit(job, member['name'], files)
+                files.append(save_media(api, descriptor, media_root, self._media_id(job)))
+                message = 'This message could not be delivered to ' + label + '. Please send it again.'
+            out_dir = media_root / self._media_id(job) / 'out'
+            out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            run_id, _, attempt = bridge.submit(job, member['name'], files, out_dir)
         except DeliveryError as exc:
-            if exc.retryable and not exc.ambiguous:
-                # No submission occurred. Preserve the pending payload across
-                # Desktop restarts; retry after backoff with fresh authorization.
-                with closing(self._db()) as db:
-                    db.execute('BEGIN IMMEDIATE')
-                    attempts = int(job['retry_count'] or 0) + 1
-                    delay = min(300, 30 * 2 ** min(attempts - 1, 4))
-                    db.execute('''UPDATE cuntrol_telegram_jobs SET state='queued',started=NULL,
-                        finished=NULL,outcome='codex_waiting',retry_at=?,retry_count=?
-                        WHERE update_id=? AND state='running' ''',
-                        (time.time() + delay, attempts, job['update_id']))
-                    self._set_progress(db, job['update_id'],
-                        'Waiting for the existing ' + self._label(group['id']) +
-                        ' task. Your message is saved and will be delivered automatically when it reconnects.',
-                        'waiting')
-                    db.commit()
+            if exc.retryable:
+                self._defer_bridge_job(job, label)
                 return True
-            label = self._label(group['id'])
-            outcome = 'codex_delivery_unknown' if exc.ambiguous else 'codex_unavailable'
-            message = ('It is unclear whether ' + label + ' received this message. Please check the task; '
-                       'Cuntrol will not send it twice.' if exc.ambiguous else
-                       'The ' + label + ' task was unavailable. This message was not delivered.')
-        except (ValueError, OSError, BotError):
-            outcome, message = 'codex_preflight_failed', ('This message could not be safely delivered to '
-                                                          + self._label(group['id']) + '.')
+        except BotError as exc:
+            if exc.transient_read:
+                report_bot_error(exc, 'media_fetch')
+                self._defer_bridge_job(job, label)
+                return True
+        except (ValueError, OSError) as exc:
+            print('Cuntrol Telegram bridge job: ' + type(exc).__name__, file=sys.stderr)
         else:
             with closing(self._db()) as db:
                 db.execute('BEGIN IMMEDIATE')
-                merged = db.execute('''UPDATE cuntrol_telegram_jobs SET state='held',
-                    outcome='codex_followup_merged',finished=? WHERE group_id=? AND state='codex_pending'
-                    AND codex_turn_id=? AND update_id<>?''',
-                    (time.time(), job['group_id'], turn_id, job['update_id'])).rowcount
-                db.execute('''UPDATE cuntrol_telegram_jobs SET state='codex_pending',request='',media=NULL,
-                    codex_turn_id=?,codex_log_offset=?,outcome='codex_delivered' WHERE update_id=?''',
-                           (turn_id, offset, job['update_id']))
-                self._set_progress(db, job['update_id'],
-                    'Delivered to the existing FanClave ' + self._label(group['id']) + ' task. '
-                    + ('The next reply will cover the ongoing conversation.' if merged else 'The reply will appear here.'),
-                    'delivered')
+                db.execute("""UPDATE cuntrol_telegram_jobs SET state='codex_pending',request='',media=NULL,
+                    codex_turn_id=?,codex_log_offset=?,outcome='codex_delivered' WHERE update_id=?""",
+                           (run_id, attempt, job['update_id']))
+                self._set_progress(db, job['update_id'], label + WORKING, 'delivered')
                 db.commit()
             return True
         with closing(self._db()) as db:
             db.execute('BEGIN IMMEDIATE')
-            db.execute('''UPDATE cuntrol_telegram_jobs SET state='held',request='',media=NULL,
-                outcome=?,finished=? WHERE update_id=?''', (outcome, time.time(), job['update_id']))
-            self._set_progress(db, job['update_id'], message, 'failed')
+            db.execute("""UPDATE cuntrol_telegram_jobs SET state='held',request='',media=NULL,
+                outcome=?,finished=? WHERE update_id=?""", (outcome, time.time(), job['update_id']))
+            self._queue_answer(db, job, message)
             db.commit()
         return True
 
-    def poll_codex(self):
-        if not self.agent_bridges or time.monotonic() - self._last_codex_poll < 5:
-            return False
-        self._last_codex_poll = time.monotonic()
+    def _defer_bridge_job(self, job, label):
+        """Nothing was started: keep the message and try again after a backoff."""
         with closing(self._db()) as db:
-            jobs = db.execute("SELECT * FROM cuntrol_telegram_jobs WHERE state='codex_pending' AND update_id>? ORDER BY update_id LIMIT 16",
-                              (self._codex_poll_after,)).fetchall()
-            if len(jobs) < 16:
-                jobs += db.execute("SELECT * FROM cuntrol_telegram_jobs WHERE state='codex_pending' AND update_id<=? ORDER BY update_id LIMIT ?",
-                                   (self._codex_poll_after, 16 - len(jobs))).fetchall()
-        if jobs:
-            self._codex_poll_after = jobs[-1]['update_id']
+            db.execute('BEGIN IMMEDIATE')
+            attempts = int(job['retry_count'] or 0) + 1
+            db.execute("""UPDATE cuntrol_telegram_jobs SET state='queued',started=NULL,
+                finished=NULL,outcome='codex_waiting',retry_at=?,retry_count=?
+                WHERE update_id=? AND state='running' """,
+                (time.time() + min(300, 30 * 2 ** min(attempts - 1, 4)), attempts, job['update_id']))
+            self._set_progress(db, job['update_id'], 'Waiting for ' + label +
+                '. Your message is saved and will be delivered automatically.', 'waiting')
+            db.commit()
+
+    def _queue_answer(self, db, job, text):
+        for n, part in enumerate(split_reply(text)):
+            self._queue(db, 'result:' + str(job['update_id']) + ':' + str(n).zfill(4), job, part)
+
+    def _queue_files(self, db, job):
+        """Queue what the session saved for the group; returns how many files did not qualify."""
+        from .telegram_conversation import output_file
+        identifier, refused = self._media_id(job), 0
+        folder = self.state / 'telegram-media' / identifier / 'out'
+        try:
+            names = sorted(p for p in folder.iterdir() if not p.name.startswith('.'))
+        except OSError:
+            return 0
+        for n, name in enumerate(names):
+            key = 'file:' + identifier + ':' + str(n)
+            try:
+                if n >= 10:
+                    raise ValueError('Zu viele Dateien.')
+                file = output_file(str(name), identifier)
+            except (ValueError, OSError):
+                refused += 1
+                continue
+            if self._queue(db, key, job, 'Attachment'):
+                db.execute("UPDATE cuntrol_telegram_outbox SET file_path=? WHERE id=? AND state='queued'", (str(file), key))
+        return refused
+
+    def poll_bridges(self):
+        if not self.agent_bridges or time.monotonic() - self._last_bridge_poll < 5:
+            return False
+        self._last_bridge_poll = time.monotonic()
+        # One pending run per group, so this is a handful of rows at most.
+        # The state keeps its stored name from the first (Codex) bridge.
+        with closing(self._db()) as db:
+            jobs = db.execute("SELECT * FROM cuntrol_telegram_jobs WHERE state='codex_pending' ORDER BY update_id").fetchall()
         changed = False
         for job in jobs:
             if not self._authorized(job):
@@ -1399,24 +1518,28 @@ class GroupRuntime:
             if not bridge:
                 continue
             try:
-                state, answer, offset = bridge.poll(job, job['codex_turn_id'], job['codex_log_offset'])
-            except (OSError, ValueError, KeyError):
-                continue  # One damaged or temporarily unreadable turn must not stall later replies.
-            if state == 'pending':
-                if offset != job['codex_log_offset']:
-                    with closing(self._db()) as db:
-                        db.execute("UPDATE cuntrol_telegram_jobs SET codex_log_offset=? WHERE update_id=? AND state='codex_pending'",
-                                   (offset, job['update_id']))
-                        db.commit()
+                state, answer, attempt = bridge.poll(job, job['codex_turn_id'], job['codex_log_offset'])
+            except Exception as exc:
+                # One unreadable run must not stall the other groups, but leave a trace.
+                print('Cuntrol Telegram bridge poll: ' + type(exc).__name__, file=sys.stderr)
                 continue
             with closing(self._db()) as db:
                 db.execute('BEGIN IMMEDIATE')
                 current = db.execute('SELECT state FROM cuntrol_telegram_jobs WHERE update_id=?', (job['update_id'],)).fetchone()
                 if not current or current['state'] != 'codex_pending':
                     db.commit(); continue
-                for n, start in enumerate(range(0, len(answer), MAX_REPLY)):
-                    self._queue(db, 'result:' + str(job['update_id']) + ':' + str(n).zfill(4),
-                                job, answer[start:start + MAX_REPLY])
+                if state == 'pending':
+                    if attempt != job['codex_log_offset']:
+                        db.execute('UPDATE cuntrol_telegram_jobs SET codex_log_offset=? WHERE update_id=?',
+                                   (attempt, job['update_id']))
+                    self._set_progress(db, job['update_id'], answer or self._label(job['group_id']) + WORKING,
+                                       'waiting' if answer else 'delivered')
+                    db.commit()
+                    continue
+                refused = self._queue_files(db, job) if state == 'completed' else 0
+                if refused:
+                    answer += '\n\n(' + str(refused) + ' file(s) could not be attached.)'
+                self._queue_answer(db, job, answer)
                 db.execute('UPDATE cuntrol_telegram_jobs SET state=?,outcome=?,finished=? WHERE update_id=?',
                            ('completed' if state == 'completed' else 'held',
                             'codex_answered' if state == 'completed' else 'codex_unmatched', time.time(), job['update_id']))
@@ -1457,23 +1580,11 @@ class GroupRuntime:
                     SELECT 1 FROM cuntrol_telegram_jobs AS pending
                     WHERE pending.group_id=queued.group_id AND pending.state='codex_pending')
                 ORDER BY queued.created,queued.update_id LIMIT 1""", (time.time(),)).fetchone()
-            steering = [group_id for group_id, bridge in self.agent_bridges.items()
-                        if getattr(bridge, 'steers', True)]
-            if not job and steering:
-                # Steering a follow-up into the same active Desktop turn is
-                # lightweight and must not wait for that turn's final answer.
-                # Claude runs cannot be steered and wait for their reply.
-                job = db.execute("""SELECT * FROM cuntrol_telegram_jobs AS queued WHERE state='queued' AND retry_at<=?
-                    AND NOT EXISTS (SELECT 1 FROM cuntrol_telegram_jobs AS earlier
-                        WHERE earlier.group_id=queued.group_id AND earlier.state='queued'
-                        AND earlier.update_id<queued.update_id)
-                    AND group_id IN (""" + ','.join('?' * len(steering)) + """) ORDER BY created,update_id LIMIT 1""",
-                    [time.time(), *steering]).fetchone()
             if not job:
                 db.commit(); return False
             group = self._authorized(job)
-            if (capacity != 'green' and group and group['active_profile']
-                    not in ('fanclave_codex_thread', *BROKERED_PROFILES)):
+            if (capacity != 'green' and group and group['id'] not in self.agent_bridges
+                    and group['active_profile'] not in BROKERED_PROFILES):
                 # Host memory pressure only postpones model runs started by
                 # this worker. A brokered Enchant request is a small hand-off
                 # to its owner agent and a bridge message continues one
@@ -1503,8 +1614,16 @@ class GroupRuntime:
                 db.execute("UPDATE cuntrol_telegram_jobs SET request='',guest_query_id=NULL WHERE update_id=?", (job['update_id'],))
                 db.commit()
             return True
-        if group['active_profile'] == 'fanclave_codex_thread':
-            return self._codex_job(api, job, group)
+        if group['id'] in self.agent_bridges:
+            reply = self._bridge_command(job, group)
+            if reply is None:
+                return self._bridge_job(api, job, group)
+            with closing(self._db()) as db:
+                db.execute("""UPDATE cuntrol_telegram_jobs SET state='completed',request='',media=NULL,
+                    outcome='command',finished=? WHERE update_id=?""", (time.time(), job['update_id']))
+                self._queue_answer(db, job, reply)
+                db.commit()
+            return True
         if group['active_profile'] == 'fanclave_owner_brokered':
             prompt = None  # Conversation hand-off to FanClave_Owner only; no local model run.
         elif group['active_profile'] in ('enchant_local_code', 'enchant_saas_brokered'):
@@ -1540,7 +1659,6 @@ class GroupRuntime:
             from .telegram_broker import parse_action
             action = parse_action(job['request']) if group['active_profile'] == 'enchant_saas_brokered' else None
             if group['active_profile'] in BROKERED_PROFILES and action is None:
-                import hashlib
                 from .telegram_conversation import session_key, save_media
                 files = []
                 if job['media']:
@@ -1596,31 +1714,36 @@ class GroupRuntime:
     def deliver_once(self, api):
         with closing(self._db()) as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute("SELECT * FROM cuntrol_telegram_outbox WHERE state IN ('queued','edit_queued') ORDER BY created,id LIMIT 1").fetchone()
+            # A message waiting for its retry holds back later ones of its chat, not of others.
+            row = db.execute("""SELECT * FROM cuntrol_telegram_outbox AS o
+                WHERE state IN ('queued','edit_queued') AND retry_at<=? AND NOT EXISTS (
+                    SELECT 1 FROM cuntrol_telegram_outbox AS e WHERE e.chat_id=o.chat_id
+                    AND e.state='queued' AND e.retry_at>? AND (e.created<o.created OR (e.created=o.created AND e.id<o.id)))
+                ORDER BY created,id LIMIT 1""", (time.time(), time.time())).fetchone()
             if not row:
                 db.commit(); return False
             allowed = self._authorized(row)
             db.commit()
-        fanclave_result = bool(allowed and allowed['active_profile'] == 'fanclave_codex_thread'
-                              and row['id'].startswith('result:'))
+        bridge_result = bool(allowed and allowed['id'] in self.agent_bridges and row['id'].startswith('result:'))
         formatted_text, formatted_entities = row['text'], []
-        if fanclave_result:
+        if bridge_result:
             from .telegram_format import formatted_chunks
             formatted_text, formatted_entities = formatted_chunks(row['text'], final=True, size=MAX_REPLY)[0]
+            if row['retry_count'] and row['state'] == 'queued':
+                formatted_entities = []  # in case Telegram refused the formatting
             pieces = row['id'].split(':')
             if row['state'] == 'queued' and len(pieces) >= 3 and pieces[2] == '0000':
                 status, progress_id = self.replace_progress(api, allowed, pieces[1],
                                                             formatted_text, formatted_entities)
-                if status == 'busy':
+                if status == 'retry' and row['retry_count'] < 5:
+                    self._retry_send(row)
                     return False
-                if status in ('replaced', 'unknown'):
+                if status == 'replaced':
                     with closing(self._db()) as db:
-                        db.execute('''UPDATE cuntrol_telegram_outbox SET state=?,text='',message_id=?,sent_at=?
-                            WHERE id=? AND state='queued' ''',
-                            ('replaced' if status == 'replaced' else 'send_unknown', progress_id,
-                             time.time() if status == 'replaced' else None, row['id']))
+                        db.execute("""UPDATE cuntrol_telegram_outbox SET state='replaced',text='',message_id=?,sent_at=?
+                            WHERE id=? AND state='queued' """, (progress_id, time.time(), row['id']))
                         db.commit()
-                    return status == 'replaced'
+                    return True
         try:
             if allowed and not self._revalidate(api, allowed):
                 allowed = None
@@ -1652,6 +1775,7 @@ class GroupRuntime:
                 db.execute("UPDATE cuntrol_telegram_outbox SET text='',guest_query_id=NULL WHERE id=?", (row['id'],))
                 db.commit()
             return True
+        refused = False
         try:
             if row['file_path']:
                 from .telegram_conversation import output_file
@@ -1659,7 +1783,7 @@ class GroupRuntime:
                 file = output_file(row['file_path'], request_id)
                 params = {'chat_id': target}
                 if row['reply_to']:
-                    params['reply_parameters'] = {'message_id': row['reply_to']}
+                    params['reply_parameters'] = {'message_id': row['reply_to'], 'allow_sending_without_reply': True}
                 result = api.send_file(params, file)
                 exact = (isinstance(result, dict) and type(result.get('message_id')) is int
                          and result.get('chat', {}).get('id') == target
@@ -1675,7 +1799,8 @@ class GroupRuntime:
                 if formatted_entities:
                     params['entities'] = formatted_entities
                 if row['reply_to'] and row['target_id'] is None:
-                    params['reply_parameters'] = {'message_id': row['reply_to']}
+                    # A deleted question must not swallow its answer.
+                    params['reply_parameters'] = {'message_id': row['reply_to'], 'allow_sending_without_reply': True}
                 if row['state'] == 'edit_queued':
                     params.pop('reply_parameters', None)
                     params['message_id'] = row['message_id']
@@ -1684,9 +1809,27 @@ class GroupRuntime:
                     result = api.call('sendMessage', params)
                 exact = (isinstance(result, dict) and type(result.get('message_id')) is int
                          and result['message_id'] > 0 and result.get('chat', {}).get('id') == target
-                         and result.get('from', {}).get('id') == self.bot_id and result.get('text') == formatted_text)
-        except Exception:
+                         and result.get('from', {}).get('id') == self.bot_id
+                         # Telegram trims surrounding whitespace.
+                         and str(result.get('text', '')).strip() == formatted_text.strip())
+        except Exception as exc:
             result, exact = {}, False
+            if isinstance(exc, BotError):
+                refused = exc.not_delivered
+                report_bot_error(exc, 'api_call')
+                if exc.not_delivered and not row['guest_query_id']:
+                    again = exc.unsent or exc.code == 429
+                    if again and time.time() - row['created'] < SEND_RETRY_SECONDS:
+                        self._retry_send(row, exc.retry_after)
+                        return False
+                    if exc.code == 400 and formatted_entities and not row['retry_count']:
+                        self._retry_send(row)  # once more as plain text
+                        return False
+                elif bridge_result and row['retry_count'] < 3:
+                    # Unclear whether the answer arrived. Losing it is worse than
+                    # showing it twice: it is a chat message, not an action.
+                    self._retry_send(row)
+                    return False
         with closing(self._db()) as db:
             if row['id'].startswith('progress:') and exact:
                 current = db.execute('SELECT text FROM cuntrol_telegram_outbox WHERE id=?', (row['id'],)).fetchone()
@@ -1696,20 +1839,41 @@ class GroupRuntime:
                     SET state=?,text=?,message_id=?,sent_at=?,progress_stage=?,guest_query_id=NULL
                     WHERE id=?''', ('edit_queued' if needs_edit else 'sent', desired if needs_edit else '',
                     result['message_id'], time.time(), self._progress_stage(row['text']), row['id']))
+            elif row['state'] == 'edit_queued':
+                # The edit failed, but the message itself is still there: the
+                # answer replaces it or the sweep removes it.
+                db.execute("UPDATE cuntrol_telegram_outbox SET state='sent',text='',progress_stage=? WHERE id=?",
+                           (self._progress_stage(row['text']), row['id']))
             else:
                 db.execute('UPDATE cuntrol_telegram_outbox SET state=?,text=?,message_id=?,sent_at=?,guest_query_id=NULL,inline_message_id=? WHERE id=?',
-                           ('sent' if exact else 'send_unknown', '', result.get('message_id') if exact else None,
+                           ('sent' if exact else 'failed' if refused else 'send_unknown', '', result.get('message_id') if exact else None,
                             time.time() if exact else None, result.get('inline_message_id') if exact else None, row['id']))
             db.commit()
         return exact
 
+    def _retry_send(self, row, delay=0):
+        count = int(row['retry_count']) + 1
+        with closing(self._db()) as db:
+            db.execute("UPDATE cuntrol_telegram_outbox SET state=?,retry_at=?,retry_count=? WHERE id=? AND state IN (?,'sending','editing')",
+                       (row['state'], time.time() + max(delay, min(300, 5 * 2 ** min(count - 1, 6))), count, row['id'], row['state']))
+            db.commit()
+
     def recover(self):
         with closing(self._db()) as db:
-            db.execute("UPDATE cuntrol_telegram_outbox SET state='send_unknown',text='',guest_query_id=NULL WHERE state IN ('sending','editing','replacing')")
+            # Repeating an edit or showing a session's answer twice is harmless; losing it is not.
+            db.execute("UPDATE cuntrol_telegram_outbox SET state='sent' WHERE state='replacing'")
+            for group_id in self.agent_bridges:
+                db.execute("UPDATE cuntrol_telegram_outbox SET state='queued' WHERE state='sending' AND group_id=? AND id LIKE 'result:%'",
+                           (group_id,))
+            db.execute("UPDATE cuntrol_telegram_outbox SET state='send_unknown',text='',guest_query_id=NULL WHERE state IN ('sending','editing')")
             db.commit()
 
     def recover_worker(self):
         with closing(self._db()) as db:
+            # A session job is safe to hand over again; submit() finds a run it already started.
+            for group_id in self.agent_bridges:
+                db.execute("UPDATE cuntrol_telegram_jobs SET state='queued',started=NULL WHERE state='running' AND group_id=?",
+                           (group_id,))
             db.execute("UPDATE cuntrol_telegram_jobs SET state='held',request='',reply='',guest_query_id=NULL,outcome='interrupted' WHERE state='running'")
             db.execute("UPDATE cuntrol_telegram_actions SET state='unknown',checked=0 WHERE state IN ('dispatching','requested')")
             db.commit()
@@ -1719,15 +1883,36 @@ class GroupRuntime:
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
 
+    def _diagnose(self, update, result):
+        """Remember for a day why a group message was or was not accepted; IDs only."""
+        message = update.get('message') or update.get('guest_message')
+        chat = message.get('chat') if isinstance(message, dict) and isinstance(message.get('chat'), dict) else {}
+        group = next((g for g in self.store.snapshot() if g.get('telegram_chat_id') == chat.get('id')), None) \
+            if type(chat.get('id')) is int and chat['id'] < 0 else None
+        if not group:
+            return
+        sender = message.get('from') if isinstance(message.get('from'), dict) else {}
+        reply = message.get('reply_to_message') if isinstance(message.get('reply_to_message'), dict) else {}
+        bot_reply = (reply.get('from') or {}).get('id') == self.bot_id
+        body = message.get('text') or message.get('caption') or ''
+        addressed = bool(addressed_request(body, self.bot_username)) if isinstance(body, str) else False
+        reason = ('accepted' if result else 'sender_chat' if message.get('sender_chat') else
+                  'group_held' if group.get('active_state') != 'active' else
+                  'unverified_sender' if sender.get('id') not in
+                  (group.get('provider_verification') or {}).get('bound_member_ids', []) else
+                  'not_addressed' if not addressed and not bot_reply else 'rejected')
+        with closing(self._db()) as db:
+            db.execute('INSERT OR REPLACE INTO cuntrol_telegram_codex_diagnostics VALUES(?,?,?,?,?,?,?,?,?)',
+                       (update['update_id'], time.time(), chat['id'], sender.get('id'), message.get('message_id'),
+                        int(bot_reply), int(addressed), int(bool(result)), reason))
+            db.execute('DELETE FROM cuntrol_telegram_codex_diagnostics WHERE at<?', (time.time() - 86400,))
+            db.commit()
+
     def process_update(self, api, update):
         if not isinstance(update, dict) or type(update.get('update_id')) is not int:
             return False
         try:
-            if self.codex_bridge and isinstance(update.get('callback_query'), dict):
-                from .telegram_panel import answer_decision
-                result = answer_decision(self, api, update)
-            else:
-                result = self.receive(api, update)
+            result = self.receive(api, update)
         except BotError:
             raise  # A transport outage is retryable; malformed update data is not.
         except Exception as exc:
@@ -1740,49 +1925,7 @@ class GroupRuntime:
             location = (Path(frame.filename).name + ':' + str(frame.lineno)) if frame else 'unknown'
             self.reject(update['update_id'], 'Telegram-Update konnte nicht sicher verarbeitet werden (' +
                         type(exc).__name__ + ', ' + location + ').')
-        if self.codex_bridge:
-            message = update.get('message') or update.get('guest_message')
-            if isinstance(message, dict):
-                chat = message.get('chat') if isinstance(message.get('chat'), dict) else {}
-                group = self.store.get(self.codex_bridge.group_id)
-                if group and chat.get('id') == group.get('telegram_chat_id'):
-                    from .telegram_panel import init as init_panel, note_human
-                    note_human(self, group, message)
-                    pinned = message.get('pinned_message') if isinstance(message.get('pinned_message'), dict) else {}
-                    if (type(message.get('message_id')) is int and type(pinned.get('message_id')) is int
-                            and (pinned.get('from') or {}).get('id') == self.bot_id):
-                        # A Telegram pin creates a visible service notice even
-                        # with disable_notification. Remove only the notice for
-                        # our currently tracked navigation message.
-                        with closing(self._db()) as db:
-                            init_panel(db)
-                            own_pin = db.execute('''SELECT 1 FROM cuntrol_telegram_panel
-                                WHERE group_id=? AND chat_id=? AND message_id=? AND pinned=1''',
-                                (group['id'], chat['id'], pinned['message_id'])).fetchone()
-                        if own_pin:
-                            try:
-                                api.call('deleteMessage', {'chat_id': chat['id'],
-                                                           'message_id': message['message_id']})
-                            except BotError:
-                                pass
-                    sender = message.get('from') if isinstance(message.get('from'), dict) else {}
-                    reply = message.get('reply_to_message') if isinstance(message.get('reply_to_message'), dict) else {}
-                    reply_sender = reply.get('from') if isinstance(reply.get('from'), dict) else {}
-                    bot_reply = reply_sender.get('id') == self.bot_id
-                    body = message.get('text') or message.get('caption') or ''
-                    addressed = bool(addressed_request(body, self.bot_username)) if isinstance(body, str) else False
-                    reason = ('accepted' if result else 'sender_chat' if message.get('sender_chat') else
-                              'unverified_sender' if sender.get('id') not in
-                              (group.get('provider_verification') or {}).get('bound_member_ids', []) else
-                              'not_addressed' if not addressed and not bot_reply else 'rejected')
-                    with closing(self._db()) as db:
-                        db.execute('''INSERT OR REPLACE INTO cuntrol_telegram_codex_diagnostics
-                          VALUES(?,?,?,?,?,?,?,?,?)''',
-                          (update['update_id'], time.time(), chat.get('id'), sender.get('id'),
-                           message.get('message_id'), int(bot_reply), int(addressed), int(bool(result)), reason))
-                        db.execute('DELETE FROM cuntrol_telegram_codex_diagnostics WHERE at<?',
-                                   (time.time() - 86400,))
-                        db.commit()
+        self._diagnose(update, result)
         with closing(self._db()) as db:
             self._offset(db, update['update_id']); db.commit()
         return result
@@ -1819,7 +1962,6 @@ def run(config, state, mode):
     runtime = GroupRuntime(store, state, config['bot_username'], config['bot_id'], config['owner_id'],
                            config.get('records'), runner, config.get('known_identity_db'),
                            config.get('capacity_status'), broker=EnchantBroker(),
-                           codex_bridge=configured_codex_bridge(config),
                            agent_bridges=configured_claude_bridges(config, state))
     lock_path = Path(state) / ('telegram-' + mode + '.lock')
     with lock_path.open('a') as lock:
@@ -1837,7 +1979,7 @@ def run(config, state, mode):
                     next_candidate_check = time.monotonic() + 600
                 runtime.deliver_once(token)
                 updates = token.call('getUpdates', {'offset': runtime.offset(), 'timeout': 1, 'limit': 50,
-                                                 'allowed_updates': ['message', 'guest_message', 'chat_member', 'my_chat_member', 'inline_query', 'callback_query']}, timeout=8)
+                                                 'allowed_updates': ['message', 'guest_message', 'chat_member', 'my_chat_member', 'inline_query']}, timeout=8)
                 for update in updates:
                     runtime.process_update(token, update)
                 runtime.heartbeat('last_poll_at')
@@ -1847,7 +1989,7 @@ def run(config, state, mode):
                 while True:
                     runtime.poll_actions(token)
                     runtime.poll_reports(token)
-                    runtime.poll_codex()
+                    runtime.poll_bridges()
                     runtime.sweep_obsolete(token)
                     if not runtime.worker_once(token):
                         time.sleep(.5)

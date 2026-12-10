@@ -295,18 +295,6 @@ class HTTPTests(unittest.TestCase):
         self.assertTrue(self.app.reply_delivery(current)['available'])
         self.assertFalse(self.app.reply_delivery(dict(id='paperclip-issue-existing'))['available'])
 
-    def test_telegram_bound_thread_can_receive_card_replies(self):
-        with tempfile.TemporaryDirectory() as directory:
-            thread = str(uuid.uuid4())
-            app = App({'demo': True, 'sources': [], 'desktop': {'socket': '/tmp/test-desktop.sock',
-                       'allowed_threads': []}, 'telegram': {'enabled': True,
-                       'codex_thread_bridge': {'thread_id': thread}}}, Path(directory) / 'state')
-            try:
-                self.assertIn(thread, app.desktop.allowed)
-            finally:
-                app.closed.set()
-                app.instance_lock.close()
-
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.root=Path(self.tmp.name)
         self.source=self.root/'records';self.source.mkdir()

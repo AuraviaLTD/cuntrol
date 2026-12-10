@@ -1,7 +1,9 @@
-"""Cheap, independent health check for the private Enchant Telegram route.
+"""Cheap, independent health check for every connected Telegram group.
 
 No model calls and no Telegram sends. A timer runs this outside both long-lived
-processes, so a stuck receiver cannot report itself healthy.
+processes, so a stuck receiver cannot report itself healthy. A group counts as
+healthy only if its messages are answered: an accepted message without an
+answer is a fault, whatever the services say.
 """
 import json
 from contextlib import closing
@@ -10,15 +12,20 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from datetime import datetime
 from pathlib import Path
 
-from .telegram_runtime import BotAPI, BotError
+from .telegram_runtime import BROKERED_PROFILES, BotAPI, BotError, configured_claude_bridges
 
 RECEIVER = 'cuntrol-telegram-receiver.service'
 WORKER = 'cuntrol-telegram-worker.service'
+# Card and file keep their first names, so the existing card is updated.
 CARD_ID = 'assistant:enchant-telegram-health'
-GROUP_ID = '182296d9-522a-4443-8f78-b3116a00e70f'
+RECORD = 'enchant-telegram-health.json'
+QUEUE_LIMIT = 180           # a queued message or answer should leave within this time
+RUN_LIMIT = 1500            # a claimed job without a session run
+SESSION_LIMIT = 4 * 3600    # longer than a session run may take (telegram_claude)
+WAIT_LIMIT = 1800           # waiting for Claude (limit, sign-in) before anyone is told
+RECENT = 86400
 
 
 def service_state(unit, *, user=True):
@@ -50,152 +57,101 @@ def worker_recovery_command():
     return None
 
 
-def snapshot(db_path, now):
-    with closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=3)) as db:
-        row = db.execute('SELECT body FROM telegram_groups WHERE id=?', (GROUP_ID,)).fetchone()
-        group = json.loads(row[0]) if row else {}
-        binding_ok = (group.get('active_state') == 'active'
-                      and group.get('active_profile') == 'enchant_saas_brokered'
-                      and group.get('telegram_chat_id') == -1004324917222
-                      and group.get('binding_state') == 'verified')
-        meta = dict(db.execute("SELECT key,value FROM cuntrol_telegram_meta WHERE key IN ('last_poll_at','last_worker_at')"))
-        stale = []
-        for key in ('last_poll_at', 'last_worker_at'):
-            try:
-                age = now - float(meta[key])
-            except (KeyError, ValueError, TypeError):
-                age = float('inf')
-            if age > 120:
-                stale.append(key)
-        pending_jobs = db.execute("SELECT count(*) FROM cuntrol_telegram_jobs WHERE group_id=? "
-                                  "AND state='queued' AND created<?", (GROUP_ID, now-180)).fetchone()[0]
-        stuck_jobs = db.execute("SELECT count(*) FROM cuntrol_telegram_jobs WHERE group_id=? "
-                                "AND state='running' AND started<?", (GROUP_ID, now-1500)).fetchone()[0]
-        pending_sends = db.execute("SELECT count(*) FROM cuntrol_telegram_outbox WHERE group_id=? "
-                                   "AND state='queued' AND created<?", (GROUP_ID, now-180)).fetchone()[0]
-        uncertain_sends = db.execute("SELECT count(*) FROM cuntrol_telegram_outbox WHERE group_id=? "
-                                     "AND state='send_unknown'", (GROUP_ID,)).fetchone()[0]
-    return binding_ok, stale, pending_jobs, stuck_jobs, pending_sends, uncertain_sends
-
-
-def conversation_health(db_path, now, broker=None):
-    """Check actual answers, not successful enqueue/acknowledgment receipts.
-
-    Reads only the existing exact Enchant route and broker. Never dispatches a
-    job, sends a message, changes an issue, or retries an ambiguous operation.
-    """
-    with closing(sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=3)) as db:
-        db.row_factory = sqlite3.Row
-        group_row = db.execute('SELECT revision,body FROM telegram_groups WHERE id=?', (GROUP_ID,)).fetchone()
-        group = json.loads(group_row['body']) if group_row else {}
-        rows = db.execute("SELECT * FROM cuntrol_telegram_actions WHERE group_id=? "
-                          "AND revision=? AND state IN ('accepted','running') AND created<? "
-                          "ORDER BY created LIMIT 20", (GROUP_ID, group_row['revision'] if group_row else None, now-180)).fetchall()
-        if not rows:
-            return []
-        if (group.get('active_state') != 'active' or group.get('binding_state') != 'verified'
-                or group.get('active_profile') != 'enchant_saas_brokered'
-                or group.get('telegram_chat_id') != -1004324917222
-                or group.get('project_allowlist') != ['enchant.art']):
-            return ['Der Enchant-Antwortstatus kann ohne gültige Projektbindung nicht geprüft werden.']
-        pending = [dict(row) for row in rows if json.loads(row['action']).get('kind') == 'conversation']
-        if not pending:
-            return []
-        from .telegram_broker import EnchantBroker, OWNER, UUID
-        from .telegram_conversation import inspect
-        from .telegram_runtime import MAX_REPLY
-        issue_ids = {row['issue_id'] for row in pending if row['issue_id']}
-        if len(issue_ids) > 1 or any(not UUID.fullmatch(issue_id) for issue_id in issue_ids):
-            return ['Der Enchant-Antwortauftrag ist nicht eindeutig gebunden; keine automatische Wiederholung.']
-        delegate = EnchantBroker() if broker is None else broker
-        allowed = {'/agents/' + OWNER}
-        for issue_id in issue_ids:
-            allowed.update(('/issues/' + issue_id, '/issues/' + issue_id + '/comments'))
-        cache = {}
-
-        enchant_owner = OWNER
-
-        class ReadOnlyBroker:
-            # At most three local API reads for the single persistent group
-            # conversation, regardless of how many requests await its answer.
-            # Route identity of the Enchant broker (telegram_conversation reads it).
-            OWNER = getattr(delegate, 'OWNER', enchant_owner)
-            PROJECT = getattr(delegate, 'PROJECT', None)
-            LABEL = getattr(delegate, 'LABEL', 'Enchant')
-            OWNER_NAME = getattr(delegate, 'OWNER_NAME', 'Enchant_Owner')
-
-            def transport(self, method, path):
-                if method != 'GET' or path not in allowed:
-                    raise ValueError('Outside bounded response inspection')
-                if path not in cache:
-                    cache[path] = delegate.transport(method, path)
-                return cache[path]
-
-            def _scope(self, issue):
-                return delegate._scope(issue)
-
-        broker = ReadOnlyBroker()
+def heartbeats(db, now):
+    meta = dict(db.execute("SELECT key,value FROM cuntrol_telegram_meta WHERE key IN ('last_poll_at','last_worker_at')"))
+    stale = []
+    for key in ('last_poll_at', 'last_worker_at'):
         try:
-            owner = broker.transport('GET', '/agents/' + OWNER)
-            if owner.get('id') != OWNER:
-                raise ValueError('Unexpected response owner')
-            unanswered = 0
-            delivery_missing = 0
-            for row in pending:
-                action = json.loads(row['action'])
-                if not row['issue_id']:
-                    unanswered += 1
-                    continue
-                state, replies = inspect(broker, row['issue_id'], row['id'], action)
-                if replies:
-                    reply = replies[-1]
-                    prefix = 'conversation:' + row['id'] + ':' + reply['id'] + ':'
-                    deliveries = db.execute('SELECT id,state FROM cuntrol_telegram_outbox WHERE group_id=? '
-                                            'AND substr(id,1,?)=?', (GROUP_ID,len(prefix),prefix)).fetchall()
-                    expected = (len(reply['text']) + MAX_REPLY - 1) // MAX_REPLY
-                    if len(deliveries) == expected and all(r['state'] == 'sent' for r in deliveries):
-                        if state in ('verified', 'waiting', 'failed'):
-                            continue
-                        try:
-                            reply_age = now - datetime.fromisoformat(reply['at'].replace('Z', '+00:00')).timestamp()
-                        except (KeyError, ValueError, TypeError):
-                            reply_age = float('inf')
-                        if owner.get('status') != 'error' and 0 <= reply_age <= 1500:
-                            continue
-                    elif state in ('verified', 'waiting', 'failed'):
-                        delivery_missing += 1
-                        continue
-                issue = broker.transport('GET', '/issues/' + row['issue_id'])
-                # A real active run gets its normal response window. A status
-                # label alone does not prove that any execution is alive.
-                active = issue.get('executionRunId') or issue.get('checkoutRunId')
-                if owner.get('status') != 'error' and active and row['created'] >= now-1500:
-                    continue
-                unanswered += 1
-        except Exception:
-            return ['Der Antwortstatus offener Enchant-Anfragen ist nicht prüfbar; keine automatische Wiederholung.']
-        issues = []
-        if unanswered:
-            reason = (' Der zuständige Antwortdienst meldet einen Fehler.' if owner.get('status') == 'error'
-                      else ' Es gibt keinen aktuellen, bestätigten Antwortlauf.')
-            issues.append(f'{unanswered} Enchant-Anfrage(n) ohne bestätigte Antwort.' + reason)
-        if delivery_missing:
-            issues.append(f'{delivery_missing} Enchant-Antwort(en) ohne bestätigte Telegram-Zustellung; kein automatischer Wiederholversand.')
-        return issues
+            age = now - float(meta[key])
+        except (KeyError, ValueError, TypeError):
+            age = float('inf')
+        if age > 120:
+            stale.append(key)
+    return stale
 
 
-def provider_check(config):
+def connected_groups(db):
+    """Every group that has a Telegram chat; drafts without one are not connected."""
+    groups = [dict(json.loads(body), id=group_id) for group_id, body in db.execute('SELECT id,body FROM telegram_groups')]
+    return [group for group in groups if group.get('telegram_chat_id')]
+
+
+def group_health(db, group, now):
+    """What keeps this group from getting its answers, from the local queue alone."""
+    if group.get('active_state') != 'active' or group.get('binding_state') != 'verified':
+        return ['ist nicht mehr verbunden: ' + str(group.get('hold_reason') or 'Prüfung fehlt')]
+
+    def count(query, *values):
+        return db.execute('SELECT count(*) FROM ' + query, (group['id'], *values)).fetchone()[0]
+
+    issues = []
+    pending = db.execute("SELECT min(started) FROM cuntrol_telegram_jobs WHERE group_id=? AND state='codex_pending'",
+                         (group['id'],)).fetchone()[0]
+    if pending:
+        waiting = db.execute("""SELECT 1 FROM cuntrol_telegram_outbox o JOIN cuntrol_telegram_jobs j
+            ON o.id='progress:'||j.update_id WHERE j.group_id=? AND j.state='codex_pending'
+            AND o.progress_stage='waiting' LIMIT 1""", (group['id'],)).fetchone()
+        if waiting and pending < now - WAIT_LIMIT:
+            issues.append('wartet seit über 30 Minuten auf Claude (Nutzungslimit oder Anmeldung)')
+        elif pending < now - SESSION_LIMIT:
+            issues.append('hat seit über vier Stunden einen Claude-Lauf ohne Antwort')
+    else:
+        # Behind a running session later messages wait their turn; that is normal.
+        queued = count("cuntrol_telegram_jobs WHERE group_id=? AND state='queued' AND created<?", now - QUEUE_LIMIT)
+        if queued:
+            issues.append(f'{queued} Nachricht(en) seit über drei Minuten unbearbeitet')
+    stuck = count("cuntrol_telegram_jobs WHERE group_id=? AND state='running' AND started<?", now - RUN_LIMIT)
+    if stuck:
+        issues.append(f'{stuck} Auftrag/Aufträge seit über 25 Minuten ohne Abschluss')
+    last = db.execute("SELECT state,outcome,finished FROM cuntrol_telegram_jobs WHERE group_id=? "
+                      "AND state IN ('completed','held','failed') ORDER BY update_id DESC LIMIT 1", (group['id'],)).fetchone()
+    if last and last[0] != 'completed' and (last[2] or 0) > now - RECENT:
+        issues.append('letzte Nachricht blieb ohne Antwort (' + str(last[1]) + ')')
+    unsent = count("cuntrol_telegram_outbox WHERE group_id=? AND state IN ('queued','edit_queued') AND created<?",
+                   now - QUEUE_LIMIT)
+    if unsent:
+        issues.append(f'{unsent} Antwort(en) seit über drei Minuten nicht versandt')
+    lost = count("cuntrol_telegram_outbox WHERE group_id=? AND state IN ('send_unknown','failed') AND created>?",
+                 now - RECENT)
+    if lost:
+        issues.append(f'{lost} Nachricht(en) ohne bestätigte Zustellung')
+    return issues
+
+
+def route_health(group, bridges, brokers):
+    """Whether somebody is there to answer: a Claude session or the project owner."""
+    bridge = bridges.get(group['id'])
+    try:
+        if bridge:
+            bridge.installed()
+        elif group.get('active_profile') == 'fanclave_codex_thread':
+            return ['hat keine Claude-Sitzung']
+        elif group.get('active_profile') in BROKERED_PROFILES:
+            brokers[group['active_profile']].ready()
+    except Exception as exc:
+        return ['hat niemanden, der antwortet' + (': ' + str(exc) if isinstance(exc, ValueError) else '')]
+    return []
+
+
+def provider_check(config, groups=()):
+    """Returns (fault of the bot itself or None, names of groups without the bot)."""
     api = BotAPI(config['token_file'])
     bot = api.call('getMe')
     if bot.get('id') != config['bot_id'] or bot.get('username', '').casefold() != config['bot_username'].casefold():
-        return 'Telegram-Bot-Identität stimmt nicht.'
-    member = api.call('getChatMember', {'chat_id': -1004324917222, 'user_id': config['bot_id']})
-    if member.get('status') not in ('member', 'administrator', 'creator'):
-        return 'Bot ist nicht mehr Mitglied der Enchant-Gruppe.'
+        return 'Telegram-Bot-Identität stimmt nicht.', []
+    missing = []
+    for group in groups:
+        try:
+            member = api.call('getChatMember', {'chat_id': group['telegram_chat_id'], 'user_id': config['bot_id']})
+            present = member.get('status') in ('member', 'administrator', 'creator')
+        except BotError as exc:
+            if exc.code not in (400, 403):
+                raise
+            present = False
+        if not present:
+            missing.append(group['name'])
     webhook = api.call('getWebhookInfo')
-    if webhook.get('url'):
-        return 'Ein fremder Webhook blockiert den Telegram-Empfänger.'
-    return None
+    return ('Ein fremder Webhook blockiert den Telegram-Empfänger.' if webhook.get('url') else None), missing
 
 
 def atomic_json(path, value):
@@ -225,33 +181,34 @@ def run(config_path, state, records, capacity_path, now=None):
     if not receiver_ok:
         issues.append('Telegram-Empfänger läuft nicht unter systemd.')
     if not worker_ok:
-        issues.append('Enchant-Gruppen-Worker läuft nicht unter systemd.')
+        issues.append('Telegram-Gruppen-Worker läuft nicht unter systemd.')
+    groups, unbound, missing = [], [], []
     try:
-        binding_ok, stale, jobs, stuck, sends, uncertain = snapshot(state/'telegram-groups.sqlite3', now)
-        if not binding_ok:
-            issues.append('Enchant-Gruppe ist nicht mehr verifiziert und aktiv gebunden.')
-        if 'last_poll_at' in stale:
-            issues.append('Telegram-Eingang seit über zwei Minuten ohne bestätigten Abruf.')
-        if 'last_worker_at' in stale:
-            issues.append('Enchant-Worker seit über zwei Minuten ohne Lebenszeichen.')
-        if jobs:
-            issues.append(f'{jobs} Enchant-Nachricht(en) seit über drei Minuten unbearbeitet.')
-        if stuck:
-            issues.append(f'{stuck} Enchant-Auftrag/Aufträge seit über 25 Minuten ohne Abschluss; kein automatischer Doppelstart.')
-        if sends:
-            issues.append(f'{sends} Antwort(en) seit über drei Minuten nicht versandt.')
-        if uncertain:
-            issues.append(f'{uncertain} Telegram-Versand/Vorgang mit unklarem Ergebnis; kein automatischer Wiederholversand.')
-    except (OSError, sqlite3.Error, ValueError):
-        issues.append('Telegram-Zustandsdaten sind nicht lesbar.')
+        from .telegram_broker import EnchantBroker, FanClaveBroker
+        bridges = {bridge.group_id: bridge for bridge in configured_claude_bridges(config, state)}
+        enchant = EnchantBroker()
+        brokers = {'enchant_saas_brokered': enchant, 'fanclave_owner_brokered': FanClaveBroker(enchant.transport)}
+        with closing(sqlite3.connect(f"file:{state/'telegram-groups.sqlite3'}?mode=ro", uri=True, timeout=3)) as db:
+            stale = heartbeats(db, now)
+            if 'last_poll_at' in stale:
+                issues.append('Telegram-Eingang seit über zwei Minuten ohne bestätigten Abruf.')
+            if 'last_worker_at' in stale:
+                issues.append('Telegram-Worker seit über zwei Minuten ohne Lebenszeichen.')
+            groups = connected_groups(db)
+            for group in groups:
+                found = group_health(db, group, now)
+                if group.get('active_state') != 'active':
+                    unbound.append(group['name'])
+                else:
+                    found += route_health(group, bridges, brokers)
+                issues += ['Gruppe „' + group['name'] + '“ ' + text + '.' for text in found]
+    except (OSError, sqlite3.Error, ValueError, KeyError):
+        issues.append('Telegram-Zustandsdaten oder Einstellungen sind nicht lesbar.')
     try:
-        issues.extend(conversation_health(state/'telegram-groups.sqlite3', now))
-    except (OSError, sqlite3.Error, ValueError):
-        issues.append('Der Enchant-Antwortstatus ist nicht lesbar; offene Anfragen bleiben ungeklärt.')
-    try:
-        provider_issue = provider_check(config)
-        if provider_issue:
-            issues.append(provider_issue)
+        fault, missing = provider_check(config, groups)
+        if fault:
+            issues.append(fault)
+        issues += ['Der Bot ist nicht mehr Mitglied der Gruppe „' + name + '“.' for name in missing]
     except (BotError, OSError, ValueError):
         issues.append('Telegram-API oder Bot-Mitgliedschaft nicht erreichbar.')
     try:
@@ -266,33 +223,35 @@ def run(config_path, state, records, capacity_path, now=None):
             subprocess.run(command, timeout=10, check=False)
     if capacity == 'green' and not receiver_ok:
         subprocess.run(['systemctl', '--user', 'start', RECEIVER], timeout=10, check=False)
-    path = records/'enchant-telegram-health.json'
+    path = records/RECORD
     previous = {}
     try:
         previous = json.loads(path.read_text())
     except (OSError, ValueError):
         pass
-    owner_action = 'Bot ist nicht mehr Mitglied der Enchant-Gruppe.' in issues
+    owner_action = bool(unbound or missing)
     if issues:
-        outcome = 'Enchant-Telegram ist gestört: ' + ' '.join(issues)
+        outcome = 'Telegram ist gestört: ' + ' '.join(issues)
         if owner_action:
             status = 'BLOCKER'
-            waiting_on = 'Du musst den Bot wieder zur Enchant-Gruppe hinzufügen.'
-            next_step = 'Danach prüft der Guard die Mitgliedschaft und die Zustellung erneut.'
+            waiting_on = ('Du musst den Bot wieder in die Gruppe „' + missing[0] + '“ aufnehmen.' if missing else
+                          'Du musst die Gruppe „' + unbound[0] + '“ im Cockpit unter Telegram neu verbinden.')
+            next_step = 'Danach prüft der Wächter die Gruppe erneut.'
         else:
             status = 'In Progress'
             waiting_on = ''
-            next_step = 'Der Guard prüft Wiederanlauf und offene Nachrichten anhand ihrer IDs; unklare Sendungen werden nicht doppelt verschickt.'
+            next_step = 'Der Wächter prüft alle zwei Minuten erneut. Wartende Nachrichten bleiben gespeichert.'
     else:
-        outcome = 'Telegram-Empfänger, betreuter Worker, Bot-Mitgliedschaft und offene Anfragen und Zustellungen sind aktuell gesund. Ein nicht bei Telegram eingegangenes Nutzersignal kann diese Prüfung nicht erkennen.'
+        outcome = ('Empfänger und Worker laufen, alle verbundenen Gruppen haben jemanden, der antwortet, und keine '
+                   'Nachricht ist offen. Eine Nachricht, die nie beim Bot ankam, erkennt diese Prüfung nicht.')
         status, waiting_on, next_step = 'Done', '', ''
     # Do not wake Cuntrol on every healthy tick.
     if issues or previous:
-        card = dict(id=CARD_ID, title='Enchant-Telegram-Verbindung überwachen', project='Enchant',
+        card = dict(id=CARD_ID, title='Telegram-Gruppen überwachen', project='Cuntrol',
                     kind='Execution', visibility='private', team_safe=False, status=status,
                     outcome=outcome, waiting_on=waiting_on, next=next_step,
                     needs_owner=owner_action, choices=[], verified_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)),
-                    evidence='Lokaler systemd-/SQLite- und projektgebundener Owner-Antwortcheck; Telegram getMe/getChatMember/getWebhookInfo. Keine Nachrichten versandt.')
+                    evidence='systemd, lokale Warteschlange, Claude-Sitzungen; Telegram getMe/getChatMember/getWebhookInfo. Keine Nachrichten versandt.')
         if {k:v for k,v in card.items() if k!='verified_at'} != {k:v for k,v in previous.items() if k!='verified_at'}:
             atomic_json(path, card)
     return issues
