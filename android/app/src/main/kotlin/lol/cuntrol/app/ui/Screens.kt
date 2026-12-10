@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import lol.cuntrol.app.Status
+import lol.cuntrol.core.locallyAnswered
 import lol.cuntrol.core.Attention
 import lol.cuntrol.core.CardSort
 import lol.cuntrol.core.CockpitCard
@@ -152,7 +153,7 @@ fun StatusLine(status: Status, data: SyncData, ops: List<Op>, onRefresh: () -> U
 
 /** "Für mich" (Attention.forMe) without the decisions answered from this phone: new ones on top, seen and archived ones below. */
 fun forMe(data: SyncData, ops: List<Op>): ForMe {
-    val local = ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
+    val local = locallyAnswered(ops, data.fetchedAt)
     val cards = withPending(data, ops)
     return Attention(cards, data.demo).forMe(cards, local)
 }

@@ -170,9 +170,8 @@ class Outbox(
 
     fun forCard(cardId: String): List<Op> = all().filter { it.cardId == cardId }
 
-    /** Cards with an answer that waits or was sent from this phone. */
-    fun locallyAnswered(): Set<String> =
-        all().filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR) }.map { it.cardId }.toSet()
+    /** Cards with an answer that waits or was sent from this phone (see [locallyAnswered]). */
+    fun locallyAnswered(fetchedAt: Long): Set<String> = locallyAnswered(all(), fetchedAt)
 
     /**
      * After a restart, an op left in SENDING may or may not have reached Cuntrol.
@@ -349,3 +348,13 @@ class Outbox(
         }
     }
 }
+
+/**
+ * Cards that leave "Für mich" because this phone answered them: the answer waits, is
+ * unclear, or was delivered after the data on screen was fetched ([fetchedAt]). Without
+ * the last case the card came back for the length of a sync: the outbox already said
+ * "delivered" while the list still showed the state from before the answer.
+ */
+fun locallyAnswered(ops: List<Op>, fetchedAt: Long): Set<String> =
+    ops.filter { it.kind.isAnswer && (it.state.active || it.state == OpState.UNCLEAR || (it.state == OpState.DONE && it.updatedAt >= fetchedAt)) }
+        .map { it.cardId }.toSet()

@@ -136,9 +136,15 @@ class PaperclipOutboxTest {
         server.revisions[card.id] = card.revision
         outbox.paperclipAnswer(card, PaperclipForm.confirm(card, accept = true))
         assertFailsWith<OutboxRejected> { outbox.paperclipAnswer(card, PaperclipForm.confirm(card, accept = false)) }
-        assertEquals(setOf(card.id), outbox.locallyAnswered())
-        assertTrue(Attention(listOf(card)).attentionCards(listOf(card), outbox.locallyAnswered()).isEmpty(), "leaves Für mich")
+        val fetchedBefore = 0L
+        assertEquals(setOf(card.id), outbox.locallyAnswered(fetchedBefore))
+        assertTrue(Attention(listOf(card)).attentionCards(listOf(card), outbox.locallyAnswered(fetchedBefore)).isEmpty(), "leaves Für mich")
         outbox.drain(server)
+        assertEquals(OpState.DONE, outbox.all().single().state)
+        // Delivered, but the data on screen is from before: the card must not come back until the next sync.
+        assertEquals(setOf(card.id), outbox.locallyAnswered(fetchedBefore), "stays away while the sync runs")
+        // Once data fetched after the delivery is on screen, the server's own reply state decides.
+        assertEquals(emptySet(), outbox.locallyAnswered(outbox.all().single().updatedAt + 1))
         // Delivered, but the sync does not show it yet: still no second answer to the same revision.
         assertFailsWith<OutboxRejected> { outbox.paperclipAnswer(card, PaperclipForm.confirm(card, accept = false)) }
     }

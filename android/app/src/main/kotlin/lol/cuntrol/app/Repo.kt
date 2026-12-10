@@ -1,7 +1,10 @@
 package lol.cuntrol.app
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -37,6 +40,7 @@ data class Status(
 
 /** The app's single source of truth: cached sync data, the outbox and the connection state. */
 object Repo {
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var context: Context
     lateinit var db: Db; private set
     lateinit var settings: Settings; private set
@@ -195,7 +199,12 @@ object Repo {
     private fun queued(block: () -> Op?): Op? {
         val op = block()
         refreshOps()
-        if (op != null) Work.sendSoon(context)
+        if (op != null) {
+            // Send now while the app runs: WorkManager may start the job seconds later.
+            // It stays scheduled as the fallback (app closed, no network); a second sync finds nothing to send.
+            if (this::settings.isInitialized) background.launch { sync() }
+            Work.sendSoon(context)
+        }
         updateNotifications()
         return op
     }
