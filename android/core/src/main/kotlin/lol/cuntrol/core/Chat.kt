@@ -27,7 +27,7 @@ private fun iso(value: String?): Long = value?.let { runCatching { Instant.parse
 fun chatTimeline(card: CockpitCard, ops: List<Op>): List<ChatMessage> {
     val out = ArrayList<ChatMessage>()
     val sent = card.replies.map { it.id }.toSet()
-    val agent = if (card.isPaperclip) "Paperclip" else "Projektstand"
+    val agent = if (card.isPaperclip) "Agent" else "Projektstand"
     if (card.changes.isEmpty()) {
         if (card.outcome.isNotBlank()) out += ChatMessage("agent", card.outcome, iso(card.verifiedAt), agent)
     } else {

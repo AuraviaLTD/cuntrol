@@ -10,7 +10,7 @@ def projection_health(config, now=None):
     settings = config.get('paperclip_projection')
     if not isinstance(settings, dict) or not settings.get('health_path'):
         return None
-    warning = dict(state='warning', message='Paperclip-Übernahme nicht aktuell bestätigt. Letzter Stand bleibt sichtbar; Antworten auf diese Karten sind vorübergehend gesperrt.')
+    warning = dict(state='warning', message='Agent-Karten nicht aktuell bestätigt. Letzter Stand bleibt sichtbar; Antworten auf diese Karten sind vorübergehend gesperrt.')
     try:
         fd = os.open(settings['health_path'], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, 'rb') as file:

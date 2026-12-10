@@ -87,7 +87,7 @@ def prepare_response(card, current, text, response):
         _invalid()
     # Rich tool/credential approvals require their native preview and controls.
     if payload.get('toolAction') or payload.get('secretProposal'):
-        raise ReplyError("Diese Freigabe benötigt den Originaldialog in Paperclip.")
+        raise ReplyError("Diese Freigabe lässt sich hier nicht beantworten.")
     if 'decision' in response:
         if current['kind'] != 'request_confirmation':
             _invalid()

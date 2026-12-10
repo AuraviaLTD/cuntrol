@@ -80,9 +80,9 @@ def _request(method, path, body=None):
             return json.loads(raw)
     except HTTPError as exc:
         # A 4xx is a definite rejection. Server/network errors have unknown effect.
-        raise ReplyError(f"Paperclip HTTP {exc.code}; aktuellen Stand prüfen.", exc.code >= 500) from None
+        raise ReplyError(f"Agent-System HTTP {exc.code}; der nächste Abgleich zeigt den Stand.", exc.code >= 500) from None
     except (URLError, TimeoutError, OSError, ValueError):
-        raise ReplyError("Paperclip-Zustellung unklar; aktuellen Stand prüfen.", True) from None
+        raise ReplyError("Zustellung unklar. Die Karte zeigt den Stand nach dem nächsten Abgleich.", True) from None
 
 
 def _target(card):

@@ -59,7 +59,7 @@ object PaperclipForm {
 
     /** Accept or reject a confirmation. The reason counts only for a rejection, as in the cockpit. */
     fun confirm(card: CockpitCard, accept: Boolean, reason: String = ""): PaperclipAnswer {
-        val c = card.paperclipConfirmation ?: throw PaperclipIncomplete("Diese Karte hat keine Paperclip-Bestätigung.")
+        val c = card.paperclipConfirmation ?: throw PaperclipIncomplete("Diese Karte hat keine Bestätigung.")
         val why = reason.trim()
         val text = if (accept) "${c.prompt}\nAntwort: ${c.accept}" else {
             if (c.rejectRequiresReason && why.isEmpty()) throw PaperclipIncomplete("Bitte beschreibe die andere Entscheidung.")
@@ -73,7 +73,7 @@ object PaperclipForm {
     /** Answer a decision's questions. [inputs] follows the card's question order; missing ones count as empty. */
     fun answer(card: CockpitCard, inputs: List<QuestionInput>): PaperclipAnswer {
         val questions = card.paperclipQuestions
-        if (questions.isEmpty()) throw PaperclipIncomplete("Diese Karte hat keine Paperclip-Fragen.")
+        if (questions.isEmpty()) throw PaperclipIncomplete("Diese Karte hat keine Fragen.")
         val lines = ArrayList<String>()
         val answers = JSONArray()
         questions.forEachIndexed { index, q ->

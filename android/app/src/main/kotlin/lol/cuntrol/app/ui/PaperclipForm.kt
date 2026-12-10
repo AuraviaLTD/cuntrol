@@ -94,7 +94,7 @@ fun PaperclipQuickAnswer(c: CockpitCard, onOpen: () -> Unit, onSend: (PaperclipA
         }
     }
     pending?.let { answer ->
-        ConfirmSend("Antwort an Paperclip senden?", answer.text.take(1500) + "\n\nan: ${c.title}",
+        ConfirmSend("Antwort senden?", answer.text.take(1500) + "\n\nan: ${c.title}",
             onConfirm = { onSend(answer) }, onDismiss = { pending = null })
     }
 }
@@ -135,7 +135,7 @@ fun PaperclipFormSection(c: CockpitCard, onSend: (PaperclipAnswer) -> Unit) {
                 }
             }
         } else {
-            Text("Deine Antwort an Paperclip", style = MaterialTheme.typography.titleMedium, color = p.ink)
+            Text("Deine Antwort", style = MaterialTheme.typography.titleMedium, color = p.ink)
             c.paperclipQuestions.forEachIndexed { qi, q ->
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Md(q.prompt + if (q.required) " *" else "", style = LocalTextStyle.current.copy(fontWeight = FontWeight.SemiBold), source = c.sourceUrl)
@@ -169,7 +169,7 @@ fun PaperclipFormSection(c: CockpitCard, onSend: (PaperclipAnswer) -> Unit) {
             }
             error?.let { Text(it, color = p.err, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
             Row(Modifier.padding(top = 10.dp)) {
-                Outline("Antwort an Paperclip senden") {
+                Outline("Antwort senden") {
                     build {
                         PaperclipForm.answer(c, c.paperclipQuestions.indices.map { qi ->
                             val q = c.paperclipQuestions[qi]
@@ -183,10 +183,10 @@ fun PaperclipFormSection(c: CockpitCard, onSend: (PaperclipAnswer) -> Unit) {
                 }
             }
         }
-        Muted("Die Antwort geht an Paperclip und gilt nur für diesen Stand der Entscheidung.", Modifier.padding(top = 6.dp))
+        Muted("Die Antwort gilt nur für diesen Stand der Entscheidung.", Modifier.padding(top = 6.dp))
     }
     pending?.let { answer ->
-        ConfirmSend("Antwort an Paperclip senden?", answer.text.take(1500) + "\n\nan: ${c.title}",
+        ConfirmSend("Antwort senden?", answer.text.take(1500) + "\n\nan: ${c.title}",
             onConfirm = { onSend(answer) }, onDismiss = { pending = null })
     }
 }

@@ -48,13 +48,13 @@ fun ChatsTab(data: SyncData, ops: List<Op>, onOpen: (String) -> Unit, reveal: St
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
     RevealCard(state, reveal) { id -> list.take(150).indexOfFirst { it.id == id }.let { if (it < 0) -1 else it + 1 } }
     LazyColumn(state = state, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-        item(key = "intro") { Muted("Gespräche mit den Agents hinter deinen Karten: Codex-Aufgaben und Paperclip. Ohne Netz wartet deine Nachricht im Ausgang.") }
+        item(key = "intro") { Muted("Gespräche mit den Agents hinter deinen Karten: Codex-Aufgaben und Projekt-Agenten. Ohne Netz wartet deine Nachricht im Ausgang.") }
         if (list.isEmpty()) item { Empty("Noch keine Gespräche.", "Karten, die Antworten annehmen, erscheinen hier.") }
         items(list.take(150), key = { it.id }) { c ->
             val last = chatTimeline(c, ops).lastOrNull { it.at != Long.MAX_VALUE }
             Surface(onClick = { onOpen(c.id) }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(c.project + if (c.isPaperclip) " · Paperclip" else "", color = p.muted, style = MaterialTheme.typography.bodySmall,
+                    Text(c.project + if (c.isPaperclip) " · Agent" else "", color = p.muted, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.weight(1f), maxLines = 1)
                     if (c.needsOwner) Badge("Braucht dich", "warn")
                 }
@@ -80,7 +80,7 @@ fun ChatScreen(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolean, 
             TextButton(onClick = onBack) { Text("‹", color = p.muted, style = MaterialTheme.typography.titleLarge) }
             Column(Modifier.weight(1f)) {
                 Text(c?.title ?: "Gespräch", color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Muted((c?.project ?: "") + if (c?.isPaperclip == true) " · Paperclip" else " · Codex")
+                Muted((c?.project ?: "") + if (c?.isPaperclip == true) " · Agent" else " · Codex")
             }
             if (c != null) TextButton(onClick = onDetails) { Text("Karte", color = p.accent) }
         }

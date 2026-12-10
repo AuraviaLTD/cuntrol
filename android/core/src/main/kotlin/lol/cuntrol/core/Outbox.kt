@@ -149,7 +149,7 @@ interface OpTransport {
 
 class OutboxRejected(message: String) : Exception(message)
 
-const val PAPERCLIP_FORM = "Diese Paperclip-Entscheidung beantwortest du mit dem Formular auf der Karte."
+const val PAPERCLIP_FORM = "Diese Entscheidung beantwortest du mit dem Formular auf der Karte."
 
 data class DrainReport(
     val attempted: Int = 0,
@@ -215,7 +215,7 @@ class Outbox(
      * decision takes one answer: nothing new while an earlier one may still arrive.
      */
     fun paperclipAnswer(card: CockpitCard, answer: PaperclipAnswer): Op {
-        if (!card.paperclipForm) throw OutboxRejected("Diese Karte hat kein Paperclip-Formular.")
+        if (!card.paperclipForm) throw OutboxRejected("Diese Karte hat kein Antwortformular.")
         val mine = forCard(card.id).filter { it.kind == OpKind.REPLY }
         if (answeredFromHere(card, mine)) throw OutboxRejected("Für diese Entscheidung wartet schon eine Antwort im Ausgang.")
         val known = (card.replies.map { it.id } + mine.map { it.opId }).distinct()

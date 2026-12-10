@@ -385,34 +385,34 @@ def offer(card, codex_available, demo=False, chat_options=None):
         delivered = 'Von Codex angenommen'
     elif where == 'paperclip':
         choices = _paperclip_choices(card) if needs else []
-        target, placeholder = 'Paperclip', 'Kommentar an die Paperclip-Aufgabe …'
-        note = ('Eine Auswahl beantwortet die Rückfrage direkt in Paperclip. '
+        target, placeholder = 'die Aufgabe des Agenten', 'Kommentar an die Aufgabe …'
+        note = ('Eine Auswahl beantwortet die Rückfrage direkt. '
                 'Freitext geht als Kommentar an die Aufgabe.') if choices or card.get('paperclip_questions') or card.get('paperclip_confirmation') \
-            else 'Geht als Kommentar an die Paperclip-Aufgabe.'
-        delivered = 'An Paperclip zugestellt'
+            else 'Geht als Kommentar an die Aufgabe des Agenten.'
+        delivered = 'Beim Agenten zugestellt'
     elif where == 'paperclip_issue':
         choices = [_choice(cid, label, confirm=True, tone='positive' if status == 'done' else 'negative')
                    for cid, label, status, _ in OWNER_ISSUE_CHOICES] if needs else []
-        target, placeholder = 'Paperclip', 'Kommentar an das Ticket …'
+        target, placeholder = 'das Ticket', 'Kommentar an das Ticket …'
         note = ('Freitext geht als Kommentar an das Ticket; es bleibt bei dir. '
-                '„Erledigt“ und „Abbrechen“ schließen das Ticket in Paperclip.')
-        delivered = 'An Paperclip zugestellt'
+                '„Erledigt“ und „Abbrechen“ schließen das Ticket.')
+        delivered = 'Beim Agenten zugestellt'
     elif where == 'paperclip_approval':
         choices = [_choice(cid, label, confirm=True, tone='positive' if decision == 'approve' else 'negative')
                    for cid, label, decision in APPROVAL_CHOICES] if needs else []
-        target, placeholder = 'Paperclip', 'Kommentar zur Freigabe …'
-        note = ('„Freigeben“ und „Ablehnen“ entscheiden die Freigabe in Paperclip, ein Text dazu wird die Begründung. '
+        target, placeholder = 'die Freigabe', 'Kommentar zur Freigabe …'
+        note = ('„Freigeben“ und „Ablehnen“ entscheiden die Freigabe, ein Text dazu wird die Begründung. '
                 'Nur Text geht als Kommentar an die Freigabe.')
-        delivered = 'In Paperclip entschieden'
+        delivered = 'Entschieden'
     elif where == 'paperclip_decision':
         choices = [_choice(f'decision:{i}', _short(o['label']), confirm=True, tone=DECISION_TONES.get(o.get('style')))
                    for i, o in decision_options(card)] if needs else []
         field = decision_input(card)
-        target = 'Paperclip'
+        target = 'die Entscheidung'
         placeholder = (field.get('label') or 'Angabe zur Entscheidung …') if field else ''
-        note = ('Eine Option entscheidet in Paperclip und setzt die Aufgabe fort. '
+        note = ('Eine Option entscheidet und setzt die Aufgabe fort. '
                 + (f'Ein Text dazu geht als „{field.get("label") or "Angabe"}“ mit.' if field else 'Diese Entscheidung nimmt keinen Text an.'))
-        delivered = 'In Paperclip entschieden'
+        delivered = 'Entschieden'
         return {'route': where, 'target': target, 'choices': choices, 'free_text': bool(field),
                 'placeholder': placeholder, 'note': note, 'delivered_label': delivered}
     else:  # notify
@@ -470,7 +470,7 @@ def resolve(card, current_offer, choice_id, text):
               'archive': False, 'status': None, 'decision': None, 'choice': None, 'input': ''}
     if choice_id is None:
         if where == 'paperclip_decision':
-            raise AnswerError('Bitte eine Option wählen. Ein Text geht nur zusammen mit einer Option an Paperclip.')
+            raise AnswerError('Bitte eine Option wählen. Ein Text geht nur zusammen mit einer Option mit.')
         if not text:
             raise AnswerError('Bitte eine Antwort eingeben.')
         if current_offer.get('free_text') is False:

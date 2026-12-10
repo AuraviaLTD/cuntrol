@@ -182,7 +182,7 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
                 s.str("url")?.let { url -> LinkButton(s.text("label").ifEmpty { url }) { runCatching { uri.openUri(url) } } }
             }
         }
-        c.sourceUrl?.let { url -> LinkButton("Quelle öffnen") { runCatching { uri.openUri(url) } } }
+        c.sourceUrl?.takeUnless { c.isPaperclip }?.let { url -> LinkButton("Quelle öffnen") { runCatching { uri.openUri(url) } } }
         if (a.hasRuntimeRequest(c)) Text("Codex wartet auf eine Rückfrage oder Freigabe. Diese beantwortest du im Cockpit.", color = p.warn,
             modifier = Modifier.padding(top = 10.dp))
         Field("Beleg", c.evidence, maxLines = 12)
@@ -200,14 +200,14 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
             val hold = a.unresolvedNativeReply(c)
             when {
                 formOpen -> PaperclipFormSection(c) { answer ->
-                    queue(toast, online, "Antwort wird an Paperclip gesendet.") { Repo.paperclipAnswer(c, answer) }
+                    queue(toast, online, "Antwort wird gesendet.") { Repo.paperclipAnswer(c, answer) }
                 }
-                c.sourceError != null -> Muted("Antworten warten auf aktuelle Daten aus Paperclip.", Modifier.padding(top = 4.dp))
+                c.sourceError != null -> Muted("Antworten warten auf aktuelle Daten.", Modifier.padding(top = 4.dp))
                 hold != null -> Muted((if (hold.state == "unknown") "Die Zustellung deiner früheren Antwort ist noch ungeklärt. " +
-                    "Bitte zuerst den aktuellen Stand in Paperclip prüfen." else "Deine frühere Antwort wartet noch auf bestätigte Zustellung.") +
+                    "Eine zweite Antwort geht erst, wenn sie geklärt ist." else "Deine frühere Antwort wartet noch auf bestätigte Zustellung.") +
                     " Eine Aktualisierung der Karte ist keine neue Rückfrage.", Modifier.padding(top = 4.dp))
-                sentHere -> Muted("Deine Antwort ist im Ausgang. Paperclip bestätigt sie beim nächsten Abgleich.", Modifier.padding(top = 4.dp))
-                a.answerWasSubmitted(c) -> Muted("Diese Entscheidung ist beantwortet. Der neue Stand folgt aus Paperclip.", Modifier.padding(top = 4.dp))
+                sentHere -> Muted("Deine Antwort ist im Ausgang. Der nächste Abgleich bestätigt sie.", Modifier.padding(top = 4.dp))
+                a.answerWasSubmitted(c) -> Muted("Diese Entscheidung ist beantwortet. Der neue Stand folgt beim nächsten Abgleich.", Modifier.padding(top = 4.dp))
                 else -> Muted(c.replyUnavailableMessage.ifBlank { "Diese Entscheidung ist gerade nicht offen." }, Modifier.padding(top = 4.dp))
             }
             if (!online && formOpen) Muted("Ohne Netz wartet die Antwort im Ausgang und geht nur an diesen Stand der Entscheidung.")

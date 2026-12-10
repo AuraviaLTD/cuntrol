@@ -322,7 +322,7 @@ class Store:
                 unresolved = db.execute("""SELECT id FROM replies WHERE card=?
                     AND state IN ('sending','queued','unknown') LIMIT 1""", (card_id,)).fetchone()
                 if unresolved:
-                    raise ValueError('Für diese Paperclip-Rückfrage ist eine frühere Zustellung noch ungeklärt. Bitte zuerst den aktuellen Stand in Paperclip prüfen.')
+                    raise ValueError('Für diese Rückfrage ist eine frühere Zustellung noch ungeklärt. Eine zweite Antwort geht erst, wenn sie geklärt ist.')
             duplicate = db.execute("""SELECT id FROM replies WHERE card=? AND revision=?
                 AND (? OR body=?) AND state IN ('sending','queued','unknown','delivered')""",
                 (card_id, expected, exclusive, text)).fetchone()
@@ -361,7 +361,7 @@ class Store:
             if answered and time.time() - answered['at'] > REPLY_QUEUE_GIVE_UP:
                 db.execute("UPDATE replies SET state='blocked',receipt=? WHERE id=?",
                            (message + ' Seit über einem Tag nicht zustellbar, deshalb nicht angekommen. '
-                            'Bitte die Antwort direkt in der Aufgabe geben oder als Paperclip-Aufgabe.', reply_id))
+                            'Bitte die Antwort direkt in der Aufgabe geben.', reply_id))
                 db.execute('DELETE FROM reply_queue WHERE id=?', (reply_id,))
                 return
             attempts = row['attempts'] + 1 if row else 1

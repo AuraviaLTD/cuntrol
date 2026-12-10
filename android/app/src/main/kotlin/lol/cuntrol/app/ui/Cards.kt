@@ -141,7 +141,7 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         // Paperclip decisions with a form answer through the form's quick answer (app 1.5), like the cockpit's choices.
         val formCard = a.paperclipFormOpen(c)
         if (formCard && !answeredFromHere(c, ops)) PaperclipQuickAnswer(c, onOpen = onOpen) { answer ->
-            queue(toast, online, "Antwort wird an Paperclip gesendet.") { Repo.paperclipAnswer(c, answer) }
+            queue(toast, online, "Antwort wird gesendet.") { Repo.paperclipAnswer(c, answer) }
         }
         // Every other card that needs Veit: the server's offer (cuntrol/card_answers.py). Never both on one card.
         val offer = c.answerOffer.takeUnless { formCard }

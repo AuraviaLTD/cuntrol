@@ -6,7 +6,8 @@ Records keep what their writer said. The snapshot shows a cleaned copy:
   the first 200 characters cut with "…", and the full text below it;
 * no machine residue: UUIDs, commit hashes, chat and tool ids, ISO timestamps,
   shell commands and "Rückweg: <commit>" lines;
-* no stale pointers to Paperclip, which no longer takes the owner's work (Dec 2026).
+* no stale pointers to Paperclip, which no longer takes the owner's work (Dec 2026)
+  and whose UI only opens its setup screen; a task without a project shows as "Agenten".
 
 Ids, revisions, choices and stored answers are never touched: answers resolve
 against the record, not against this text.
@@ -38,6 +39,16 @@ PAPERCLIP_HINTS = (
     (re.compile(r'Option wählen oder Angaben eintragen und direkt an Paperclip senden\.?', re.I),
      'Option wählen oder Antwort schreiben.'),
     (re.compile(r'Oder einfach auf der Aufgabe kommentieren – ein Kommentar beantwortet diese Karte\.?', re.I), ''),
+    # The reader (~/.local/share/cuntrol-paperclip) still writes these; the Paperclip UI only opens its setup screen.
+    (re.compile(r'Aufgabe und aktuellen Stand in Paperclip öffnen\.?', re.I), ''),
+    (re.compile(r'Entscheidung in Paperclip öffnen und dort eine Option wählen\.?', re.I), 'Hier eine Option wählen.'),
+    (re.compile(r'ein Text dazu geht als Angabe an Paperclip\.', re.I), 'ein Text dazu geht als Angabe mit.'),
+    (re.compile(r'^Deine Entscheidung (?:im nativen Paperclip-Dialog|in Paperclip)\.?$', re.I), 'Deine Entscheidung.'),
+    (re.compile(r'^Paperclip-Aufgabenstand$'), 'Aufgabenstand'),
+    (re.compile(r'^Paperclip$'), 'Agent'),
+    (re.compile(r'\bPaperclip-Aufgabe (?=[A-Z]+-\d+)'), 'Aufgabe '),
+    (re.compile(r'Nächste automatische Prüfung laut Paperclip:'), 'Nächste automatische Prüfung:'),
+    (re.compile(r"\bPaperclips Prüftermin\b"), 'Der Prüftermin'),
 )
 
 
@@ -146,6 +157,8 @@ def present(card):
             card[field] = clean(card[field])
     if isinstance(card.get('evidence'), str):
         card['evidence'] = clean(card['evidence'])
+    if card.get('project') == 'Paperclip' and str(card.get('id', '')).startswith('paperclip-'):
+        card['project'] = 'Agenten'  # the reader's fallback when a task has no project
     return card
 
 

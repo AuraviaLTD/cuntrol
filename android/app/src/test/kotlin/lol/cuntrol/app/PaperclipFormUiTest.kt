@@ -54,7 +54,7 @@ class PaperclipFormUiTest {
         assertNull(sent)
         compose.onNodeWithTag("paperclip-reason").performTextInput("Erst nach dem Test mit drei Kunden")
         tap("Nein, anders", tag = false)
-        compose.onNodeWithText("Antwort an Paperclip senden?").assertExists()
+        compose.onNodeWithText("Antwort senden?").assertExists()
         confirmSend()
         val answer = sent!!
         assertEquals("Demo-Newsletter an alle Testkunden senden?\nAntwort: Nein, anders\nBegründung / Alternative: Erst nach dem Test mit drei Kunden", answer.text)
@@ -77,7 +77,7 @@ class PaperclipFormUiTest {
 
     @Test fun `questions are answered with options, details and other`() {
         show(data.cards.first { it.paperclipQuestions.isNotEmpty() })
-        tap("Antwort an Paperclip senden", tag = false)
+        tap("Antwort senden", tag = false)
         compose.onNodeWithText("Bitte beantworte alle Pflichtfragen.").assertExists()
         assertNull(sent)
 
@@ -87,7 +87,7 @@ class PaperclipFormUiTest {
         tap("paperclip-option-1-1")
         tap("paperclip-option-1-0")
         compose.onNodeWithTag("paperclip-other-1").performScrollTo().performTextInput("Kunden informieren")
-        tap("Antwort an Paperclip senden", tag = false)
+        tap("Antwort senden", tag = false)
         confirmSend()
         val answer = sent!!
         assertEquals("Welche Domain soll der Demo-Shop bekommen?\nAntwort: Andere Domain: kunde.example\n\n" +

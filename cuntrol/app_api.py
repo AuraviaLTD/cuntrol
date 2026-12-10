@@ -359,10 +359,10 @@ class AppApi:
             text, archive_after = resolved['text'], resolved['archive']
         if not card_id.startswith('paperclip-') and (card.get('paperclip_questions') or card.get('paperclip_confirmation')):
             # Form fields on a card that is not a Paperclip one: nothing here would resolve them.
-            raise ValueError('Diese Paperclip-Entscheidung beantwortest du im Cockpit mit dem Formular.')
+            raise ValueError('Diese Entscheidung beantwortest du mit dem Formular auf der Karte.')
         if card_id.startswith('paperclip-'):
             if app.config.get('demo'):
-                raise ValueError('Demo: keine Paperclip-Zustellung.')
+                raise ValueError('Demo: keine Zustellung.')
             try:
                 validate_local_card(card)
             except PaperclipReplyError as exc:
@@ -382,7 +382,7 @@ class AppApi:
                 return ('unknown', 'unknown', str(exc)) if exc.ambiguous else ('failed', 'blocked', str(exc))
             app.store.finish_reply(op_id, 'delivered', receipt)
             app.changed()
-            return 'done', 'delivered', 'An Paperclip zugestellt.'
+            return 'done', 'delivered', 'Beim Agenten zugestellt.'
         if not app.desktop and not app.config.get('demo'):
             raise ValueError('Für diesen Arbeitsraum ist noch keine Zustellung eingerichtet.')
         if not app.reply_delivery(card)['available']:
@@ -416,11 +416,11 @@ class AppApi:
         """
         app = self.app
         if not (card.get('paperclip_questions') or card.get('paperclip_confirmation')):
-            raise ValueError('Diese Karte hat kein Paperclip-Formular.')
+            raise ValueError('Diese Karte hat kein Antwortformular.')
         if card.get('needs_owner') is not True or card.get('status') == 'Done':
-            raise Conflict('answered', 'Diese Paperclip-Entscheidung ist nicht mehr offen. Nichts gesendet.')
+            raise Conflict('answered', 'Diese Entscheidung ist nicht mehr offen. Nichts gesendet.')
         if app.config.get('demo'):
-            raise ValueError('Demo: keine Paperclip-Zustellung.')
+            raise ValueError('Demo: keine Zustellung.')
         try:
             validate_local_card(card)
             response = validate_paperclip_response(card, response, text)
@@ -437,8 +437,8 @@ class AppApi:
             # The native POST carries no request id: never send it twice.
             state = (existing or {}).get('state')
             if state == 'delivered':
-                return 'done', 'delivered', 'Paperclip hat deine Entscheidung übernommen.'
-            return 'unknown', 'unknown', (existing or {}).get('receipt') or 'Zustellung unklar. Bitte den Stand in Paperclip prüfen.'
+                return 'done', 'delivered', 'Deine Entscheidung ist übernommen.'
+            return 'unknown', 'unknown', (existing or {}).get('receipt') or 'Zustellung unklar. Die Karte zeigt den Stand nach dem nächsten Abgleich.'
         try:
             receipt = deliver_paperclip_reply(card, op_id, text, response=response)
         except PaperclipReplyError as exc:
@@ -446,13 +446,13 @@ class AppApi:
             app.changed()
             return ('unknown', 'unknown', str(exc)) if exc.ambiguous else ('failed', 'blocked', str(exc))
         except Exception:
-            message = 'Paperclip-Zustellung unklar; aktuellen Stand prüfen.'
+            message = 'Zustellung unklar. Die Karte zeigt den Stand nach dem nächsten Abgleich.'
             app.store.finish_reply(op_id, 'unknown', message)
             app.changed()
             return 'unknown', 'unknown', message
         app.store.finish_reply(op_id, 'delivered', receipt)
         app.changed()
-        return 'done', 'delivered', 'Paperclip hat deine Entscheidung übernommen.'
+        return 'done', 'delivered', 'Deine Entscheidung ist übernommen.'
 
     def answered_elsewhere(self, card_id, known, op_id):
         """A reply the owner had not seen when answering: newer than every reply the phone knew.
