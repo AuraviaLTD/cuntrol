@@ -49,6 +49,7 @@ PAPERCLIP_HINTS = (
     (re.compile(r'\bPaperclip-Aufgabe (?=[A-Z]+-\d+)'), 'Aufgabe '),
     (re.compile(r'Nächste automatische Prüfung laut Paperclip:'), 'Nächste automatische Prüfung:'),
     (re.compile(r"\bPaperclips Prüftermin\b"), 'Der Prüftermin'),
+    (re.compile(r'\bPaperclip meldet\b'), 'Der Agent meldet'),
 )
 
 

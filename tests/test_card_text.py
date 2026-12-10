@@ -29,6 +29,21 @@ class CardTextTests(unittest.TestCase):
                                          'Gmail nur, wenn du selbst eingreifen willst.'),
                          'Nichts zu tun: Sellbird antwortet selbst (mit Reviewer). Gmail nur, wenn du selbst eingreifen willst.')
 
+    def test_reader_hints_no_longer_send_the_owner_to_paperclip(self):
+        clean = card_text.clean
+        self.assertEqual(clean('Aufgabe und aktuellen Stand in Paperclip öffnen.'), '')
+        self.assertEqual(clean('Entscheidung in Paperclip öffnen und dort eine Option wählen.'), 'Hier eine Option wählen.')
+        self.assertEqual(clean('Option wählen; ein Text dazu geht als Angabe an Paperclip.'),
+                         'Option wählen; ein Text dazu geht als Angabe mit.')
+        self.assertEqual(clean('Deine Entscheidung im nativen Paperclip-Dialog.'), 'Deine Entscheidung.')
+        self.assertEqual(clean('Paperclip'), 'Agent')
+        self.assertEqual(clean('Paperclip-Aufgabe AUR-12: blockiert.'), 'Aufgabe AUR-12: blockiert.')
+        self.assertEqual(clean('AUR-863: Paperclip meldet laufende Bearbeitung.'), 'AUR-863: Der Agent meldet laufende Bearbeitung.')
+        self.assertEqual(clean('Nächste automatische Prüfung laut Paperclip: 12.12.2026.'), 'Nächste automatische Prüfung: 12.12.2026.')
+        card = card_text.present({'id': 'paperclip-issue-x', 'project': 'Paperclip', 'title': 'T', 'outcome': 'O'})
+        self.assertEqual(card['project'], 'Agenten')
+        self.assertEqual(card_text.present({'id': 'notify-x', 'project': 'Paperclip', 'title': 'T', 'outcome': 'O'})['project'], 'Paperclip')
+
     def test_the_chat_of_a_notify_card(self):
         card = {'id': 'notify-a', 'evidence': 'Quelle: cuntrol notify; chat=local_3680b0d4-70c7-4baa-8c9d-97533307e982'}
         self.assertEqual(card_text.notify_chat(card), 'local_3680b0d4-70c7-4baa-8c9d-97533307e982')
