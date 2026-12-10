@@ -124,7 +124,7 @@ class SessionGroupTests(bridge_tests.BridgeFixture):
         self.assertTrue(self.poll())
         self.deliver()
         self.assertEqual('Answer for Luka', self.api.edited[-1]['text'])
-        self.assertEqual([{'type': 'bold', 'offset': 0, 'length': 15}], self.api.edited[-1]['entities'])
+        self.assertEqual([{'type': 'bold', 'offset': 0, 'length': 6}], self.api.edited[-1]['entities'])
         self.assertEqual(1, len(self.api.sent))
         self.assertEqual([('completed', 'codex_answered')], self.jobs())
 
@@ -228,6 +228,16 @@ class SessionGroupTests(bridge_tests.BridgeFixture):
         self.assertTrue(self.runtime.worker_once(self.api))
         self.assertEqual(1, len(self.runner.started))
         self.assertEqual([('codex_pending', 'codex_delivered')], self.jobs())
+
+    def test_message_that_keeps_stopping_the_worker_is_given_up(self):
+        self.runtime.receive(self.api, self.message(200, 3))
+        for _ in range(4):
+            with patch.object(self.bridge, 'submit', side_effect=RuntimeError('bug')), self.assertRaises(RuntimeError):
+                self.runtime.worker_once(self.api)
+            self.runtime.recover_worker()
+        self.assertEqual([('held', 'interrupted')], self.jobs())
+        self.deliver()
+        self.assertIn('could not be processed', self.api.edited[-1]['text'])
 
     def test_refused_start_keeps_the_message_and_retries(self):
         self.runner.refuse = True

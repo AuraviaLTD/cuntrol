@@ -104,7 +104,7 @@ def group_health(db, group, now):
     if stuck:
         issues.append(f'{stuck} Auftrag/Aufträge seit über 25 Minuten ohne Abschluss')
     last = db.execute("SELECT state,outcome,finished FROM cuntrol_telegram_jobs WHERE group_id=? "
-                      "AND state IN ('completed','held','failed') ORDER BY update_id DESC LIMIT 1", (group['id'],)).fetchone()
+                      "AND state IN ('completed','held','failed') ORDER BY finished DESC LIMIT 1", (group['id'],)).fetchone()
     if last and last[0] != 'completed' and (last[2] or 0) > now - RECENT:
         issues.append('letzte Nachricht blieb ohne Antwort (' + str(last[1]) + ')')
     unsent = count("cuntrol_telegram_outbox WHERE group_id=? AND state IN ('queued','edit_queued') AND created<?",

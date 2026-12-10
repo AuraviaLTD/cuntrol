@@ -18,7 +18,7 @@ def _utf16(value):
     return len(value.encode('utf-16-le')) // 2
 
 
-def formatted_chunks(raw, *, final=False, size=3200):
+def formatted_chunks(raw, *, size=3200):
     """Return plain text plus Telegram UTF-16 bold entities, bounded by size."""
     raw = clean_text(raw)
     output, spans, pos, length = [], [], 0, 0
@@ -33,8 +33,6 @@ def formatted_chunks(raw, *, final=False, size=3200):
         pos = match.end()
     output.append(raw[pos:])
     plain = ''.join(output)
-    if final:
-        spans = [(0, len(plain))] if plain else []
     result = []
     for start in range(0, len(plain), size):
         end = min(len(plain), start + size)

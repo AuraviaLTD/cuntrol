@@ -8,12 +8,9 @@ class TelegramFormatTests(unittest.TestCase):
         self.assertEqual([('🚀 go now', [{'type': 'bold', 'offset': 6, 'length': 3}])],
                          formatted_chunks('🚀 go **now**'))
 
-    def test_final_answer_is_bold_across_chunks(self):
-        parts = formatted_chunks('**Done** and checked', final=True, size=8)
-        self.assertEqual('Done and checked', ''.join(text for text, _ in parts))
-        self.assertTrue(all(entities == [{'type': 'bold', 'offset': 0,
-                                          'length': len(text.encode('utf-16-le')) // 2}]
-                            for text, entities in parts))
+    def test_bold_span_continues_in_the_next_chunk(self):
+        self.assertEqual([('ab cd', [{'type': 'bold', 'offset': 3, 'length': 2}]), ('ef', [{'type': 'bold', 'offset': 0, 'length': 2}])],
+                         formatted_chunks('ab **cdef**', size=5))
 
     def test_internal_citations_and_local_markdown_paths_are_removed(self):
         text = 'Done.\n![Screenshot](/home/veit/private/image.jpg)\n<oai-mem-citation>MEMORY.md:1</oai-mem-citation>'

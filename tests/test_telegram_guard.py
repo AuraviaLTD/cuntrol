@@ -178,7 +178,9 @@ class TelegramGuardTests(unittest.TestCase):
         # 10 December 2026: two messages failed and the guard still said healthy.
         self.job('held', 600, 'codex_unmatched')
         self.assertIn('Gruppe „Enchant“ letzte Nachricht blieb ohne Antwort', self.check())
-        self.job('completed', 60, 'codex_answered')
+        answered = self.job('completed', 60, 'codex_answered')
+        with sqlite3.connect(self.state/'telegram-groups.sqlite3') as db:  # the time counts, not the id
+            db.execute('UPDATE cuntrol_telegram_jobs SET update_id=-5 WHERE update_id=?', (answered,))
         self.assertEqual('', self.check())
 
     def test_long_wait_for_claude_is_told_a_short_one_is_not(self):

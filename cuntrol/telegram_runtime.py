@@ -1728,7 +1728,7 @@ class GroupRuntime:
         formatted_text, formatted_entities = row['text'], []
         if bridge_result:
             from .telegram_format import formatted_chunks
-            formatted_text, formatted_entities = formatted_chunks(row['text'], final=True, size=MAX_REPLY)[0]
+            formatted_text, formatted_entities = (formatted_chunks(row['text'], size=MAX_REPLY) or [(row['text'], [])])[0]
             if row['retry_count'] and row['state'] == 'queued':
                 formatted_entities = []  # in case Telegram refused the formatting
             pieces = row['id'].split(':')
@@ -1871,9 +1871,16 @@ class GroupRuntime:
     def recover_worker(self):
         with closing(self._db()) as db:
             # A session job is safe to hand over again; submit() finds a run it already started.
-            for group_id in self.agent_bridges:
-                db.execute("UPDATE cuntrol_telegram_jobs SET state='queued',started=NULL WHERE state='running' AND group_id=?",
-                           (group_id,))
+            # Bounded: a message that takes the worker down with it must not do so forever.
+            for job in db.execute("SELECT * FROM cuntrol_telegram_jobs WHERE state='running'").fetchall():
+                if job['group_id'] not in self.agent_bridges:
+                    continue
+                if job['retry_count'] < 3:
+                    db.execute("UPDATE cuntrol_telegram_jobs SET state='queued',started=NULL,retry_count=retry_count+1 WHERE update_id=?",
+                               (job['update_id'],))
+                else:
+                    self._queue_answer(db, job, 'This message could not be processed. Please send it again in other words.')
+                    db.execute("UPDATE cuntrol_telegram_jobs SET finished=? WHERE update_id=?", (time.time(), job['update_id']))
             db.execute("UPDATE cuntrol_telegram_jobs SET state='held',request='',reply='',guest_query_id=NULL,outcome='interrupted' WHERE state='running'")
             db.execute("UPDATE cuntrol_telegram_actions SET state='unknown',checked=0 WHERE state IN ('dispatching','requested')")
             db.commit()
