@@ -210,6 +210,11 @@ object Repo {
     }
 
     fun reply(card: CockpitCard, text: String) = queued { outbox.reply(card, text) }
+    fun claudeMessage(chat: lol.cuntrol.core.DesktopChat, text: String) = queued { outbox.claudeMessage(chat, text) }
+
+    /** Claude Desktop chats, read live (never cached on the phone). */
+    suspend fun desktopChats() = withContext(Dispatchers.IO) { client.desktopChats() }
+    suspend fun desktopChat(id: String, limit: Int) = withContext(Dispatchers.IO) { client.desktopChat(id, limit) }
     fun paperclipAnswer(card: CockpitCard, answer: PaperclipAnswer) = queued { outbox.paperclipAnswer(card, answer) }
     fun archive(card: CockpitCard, archived: Boolean) = queued { outbox.archive(card, archived) }
     fun seen(card: CockpitCard) = queued { outbox.seen(card) }

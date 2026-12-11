@@ -298,7 +298,7 @@ class Inbox:
         sent = {'at': int(time.time()), 'answer': answer[:300], 'route': 'claude', 'instance': self.instance(record)}
         if isinstance(op, str) and 0 < len(op) <= 128:
             sent['op'] = op
-        if claude_answers.session_running(cli):
+        if claude_answers.session_running(cli, chat=found[0]):
             claude_answers.put_answer(self.claude_root, found[0], found[1], card_id, record.get('title', ''), answer)
             sent.update(result='sending', message=CLAUDE_QUEUED)
         else:

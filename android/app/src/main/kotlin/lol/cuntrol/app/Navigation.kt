@@ -35,6 +35,8 @@ sealed interface Screen {
     data class Cockpit(val id: String, val ids: List<String> = emptyList(), val opened: Long = 0L) : Screen
     data class Inbox(val id: String) : Screen
     data class Chat(val id: String) : Screen
+    /** A Claude Desktop chat on srv0 (local_…). */
+    data class Desktop(val id: String) : Screen
     data object Settings : Screen
     data object Login : Screen
 }
@@ -53,6 +55,7 @@ class Nav {
         when (val s = screen) {
             is Screen.Cockpit -> reveal = s.id
             is Screen.Chat -> reveal = s.id
+            is Screen.Desktop -> reveal = s.id
             else -> {}
         }
         screen = Screen.Main
@@ -86,13 +89,14 @@ fun Browse(
         }
         is Screen.Chat -> ChatScreen(data.card(current.id), data, ops, online, toast,
             onDetails = { nav.openCockpit(current.id) }, onBack = nav::back)
+        is Screen.Desktop -> lol.cuntrol.app.ui.DesktopChatScreen(current.id, ops, online, toast, onBack = nav::back)
         is Screen.Inbox -> InboxDetail(data.inboxCard(current.id), data, ops, online, toast, onBack = nav::back)
         else -> saved.SaveableStateProvider("main") {
             MainScreen(data, ops, status, nav.tab, nav::selectTab, nav.focus,
                 onRefresh = onRefresh, onSettings = onSettings, onLogin = onLogin,
                 onCockpit = { id, ids -> nav.openCockpit(id, ids) },
                 onInbox = { nav.screen = Screen.Inbox(it) },
-                onChat = { nav.screen = Screen.Chat(it) },
+                onChat = { nav.screen = if (it.startsWith("local_")) Screen.Desktop(it) else Screen.Chat(it) },
                 snackbar = snackbar, reveal = nav.reveal, toast = toast)
         }
     }

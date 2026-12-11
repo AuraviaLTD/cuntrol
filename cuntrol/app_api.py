@@ -49,14 +49,14 @@ try:
 except ImportError:  # pragma: no cover - depends on the host
     CRYPTO = False
 
-from . import card_text, priority
+from . import card_text, claude_answers, claude_chats, priority
 from .desktop import DeliveryError
 from .inbox import InstanceChanged
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
 from .paperclip_response import validate_response
 validate_paperclip_response = validate_response
 
-KINDS = ('reply', 'archive', 'seen', 'priority', 'inbox_answer', 'inbox_open', 'inbox_dismiss')
+KINDS = ('reply', 'archive', 'seen', 'priority', 'inbox_answer', 'inbox_open', 'inbox_dismiss', 'claude_message')
 # Push goes only to these fixed Google endpoints, whatever the stored files say.
 GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 FCM_SEND_URL = 'https://fcm.googleapis.com/v1/projects/{}/messages:send'
@@ -148,6 +148,24 @@ class AppApi:
             handler.security_headers()
             handler.end_headers()
             handler.wfile.write(data)
+            return True
+        if route in ('/app/api/claude/chats', '/app/api/claude/chat'):
+            query = parse_qs(urlsplit(handler.path).query)
+            base = claude_answers.root()
+            try:
+                claude_chats.drain(base)
+            except Exception as exc:  # a stuck drain must not hide the chats
+                print(f'claude_chats.drain: {type(exc).__name__}: {exc}', file=sys.stderr)
+            try:
+                limit = int((query.get('limit') or ['40' if route.endswith('chats') else '10'])[0])
+                if route.endswith('chats'):
+                    handler.json(200, claude_chats.list_chats(base, limit=limit))
+                else:
+                    handler.json(200, claude_chats.chat_view(base, (query.get('id') or [''])[0], limit=limit))
+            except LookupError as exc:
+                handler.json(404, {'error': str(exc)})
+            except ValueError:
+                handler.json(400, {'error': 'Ungültige Anfrage.'})
             return True
         if route == '/app/api/sync':
             body = self.sync_payload()
@@ -303,6 +321,12 @@ class AppApi:
     def execute(self, op_id, kind, card_id, expected, known, body):
         if kind.startswith('inbox_'):
             return self.execute_inbox(op_id, kind, card_id, expected, body)
+        if kind == 'claude_message':
+            # card = the Desktop chat (local_…); the op id keys the message, so a retry never sends twice.
+            if not claude_answers.CHAT.match(card_id):
+                raise ValueError('Das ist kein Claude-Desktop-Chat.')
+            state, message = claude_chats.send(claude_answers.root(), card_id, body.get('text'), op_id)
+            return ('done' if state in ('queued', 'running', 'delivered') else 'failed'), state or 'failed', message
         app = self.app
         app.refresh()  # a changed source file must invalidate the old revision first
         try:

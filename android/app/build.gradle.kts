@@ -21,8 +21,8 @@ android {
         applicationId = "lol.cuntrol.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.14"
+        versionCode = 18
+        versionName = "1.15"
     }
 
     signingConfigs {

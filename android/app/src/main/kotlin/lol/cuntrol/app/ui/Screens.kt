@@ -215,7 +215,7 @@ fun MainScreen(
                 when (tab) {
                     Tab.ForMe -> ForMeTab(split, a, ops, online, toast, onCockpit, data.fetchedAt == 0L, reveal)
                     Tab.Inbox -> InboxTab(data, ops, online, focus, toast)
-                    Tab.Chats -> ChatsTab(data, ops, onChat, reveal)
+                    Tab.Chats -> ChatsTab(data, ops, onChat, reveal, online)
                     Tab.All -> AllTab(cards, a, ops, online, toast, onCockpit, reveal)
                     Tab.Outbox -> OutboxTab(ops, data, { onCockpit(it, listOf(it)) }, onInbox, toast)
                 }

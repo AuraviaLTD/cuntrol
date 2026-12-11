@@ -19,6 +19,19 @@ def op(kind, card, expected, **extra):
 class AppApiTests(unittest.TestCase):
     """The app's op ledger: each op id acts at most once, and only on the card the owner saw."""
 
+    def test_a_claude_message_goes_through_the_ledger_once(self):
+        chat = 'local_11111111-2222-3333-4444-555555555555'
+        body = op('claude_message', chat, '-', text='Bitte deployen')
+        with unittest.mock.patch('cuntrol.claude_chats.send', return_value=('running', 'Claude arbeitet.')) as send:
+            first = self.api.submit(body)
+            again = self.api.submit(body)
+        self.assertEqual((first['state'], first['result']), ('done', 'running'))
+        self.assertEqual(again['state'], 'done')
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args.args[1:], (chat, 'Bitte deployen', body['op_id']))
+        bad = self.api.submit(op('claude_message', 'task:app', '-', text='x'))
+        self.assertEqual(bad['state'], 'failed')
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -635,6 +648,18 @@ class AppApiHttpTests(unittest.TestCase):
         self.assertEqual(body['csrf'], self.app.csrf)
         self.assertEqual([c['id'] for c in body['cockpit']['cards']], ['task:http'])
         self.assertEqual(self.request('GET', '/app/api/sync', headers={'If-None-Match': headers['ETag']})[0], 304)
+
+    def test_claude_desktop_chats_need_login_and_answer(self):
+        self.assertEqual(self.request('GET', '/app/api/claude/chats', cookie=False)[0], 401)
+        listing = {'chats': [{'id': 'local_x'}], 'accounts': []}
+        with unittest.mock.patch('cuntrol.claude_chats.list_chats', return_value=listing) as chats, \
+                unittest.mock.patch('cuntrol.claude_chats.drain', return_value=0):
+            status, _, data = self.request('GET', '/app/api/claude/chats?limit=5')
+        self.assertEqual((status, json.loads(data)), (200, listing))
+        self.assertEqual(chats.call_args.kwargs['limit'], 5)
+        with unittest.mock.patch('cuntrol.claude_chats.chat_view', side_effect=LookupError('weg')), \
+                unittest.mock.patch('cuntrol.claude_chats.drain', return_value=0):
+            self.assertEqual(self.request('GET', '/app/api/claude/chat?id=local_x')[0], 404)
 
     def test_op_needs_csrf_and_runs_once(self):
         _, revision = self.app.store.get('task:http')

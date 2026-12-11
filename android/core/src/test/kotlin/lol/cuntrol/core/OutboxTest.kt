@@ -16,6 +16,24 @@ class OutboxTest {
     private val outbox = Outbox(store, clock::tick) { "op-${++ids}" }
     private val server = FakeLedger()
 
+    @Test fun `a message into a Claude Desktop chat waits offline and goes out once`() {
+        val chat = DesktopChat("local_11111111-2222-3333-4444-555555555555", "Shop", "shop", "Konto 1", 0, "idle", "Ruht", true, false)
+        server.online = false
+        val op = outbox.claudeMessage(chat, "  Bitte deployen ")
+        assertEquals("Bitte deployen", op.text)
+        assertEquals(OpKind.CLAUDE_MESSAGE, op.kind)
+        assertFailsWith<OutboxRejected> { outbox.claudeMessage(chat, "Bitte deployen") }
+        outbox.drain(server)
+        assertEquals(OpState.QUEUED, store.get(op.opId)!!.state)
+        server.online = true
+        outbox.drain(server)
+        outbox.drain(server)
+        assertEquals(OpState.DONE, store.get(op.opId)!!.state)
+        assertEquals(1, server.executed.get())
+        assertFailsWith<OutboxRejected> { outbox.claudeMessage(chat.copy(canSend = false), "Hallo") }
+        assertFailsWith<OutboxRejected> { outbox.claudeMessage(chat, "x".repeat(4001)) }
+    }
+
     @Test fun `answer given offline is sent exactly once when the phone is back online`() {
         val card = supportCard()
         server.instances[card.id] = card.instanceKey

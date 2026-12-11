@@ -236,6 +236,25 @@ auto-retried. Observing runtime alone never opens or activates a task.
 `localhost` redirects to `127.0.0.1` for browser login so these aliases reuse one
 local session. Tailscale remains a separate first login per browser.
 
+## Claude Desktop chats from the app
+
+The app's **Chats → Claude Desktop** lists the Claude Desktop chats of both Claude
+accounts (`cuntrol/claude_chats.py`, `GET /app/api/claude/chats` and
+`/app/api/claude/chat?id=local_…`). It shows a chat's last ten messages (more on
+request) and lets you write into it. A message travels as an op
+(`claude_message`), so it is sent at most once, and reaches the chat in one of three ways:
+
+* The chat is open in Claude Desktop and idle. Its Stop hook (`cuntrol.claude_wait`, now
+  waiting after every turn) wakes it. The chat reads the text with
+  `cuntrol notify --answer chatmsg-…`.
+* Claude is working in the chat. The message waits and is delivered when the turn ends.
+* No Claude process runs the chat. `claude -p --resume` continues it headlessly in its
+  folder, with the chat's permission mode and model family, as a transient user unit.
+  The turn lands in the same transcript.
+
+A chat never gets a second writer. Transcript lines that look like credentials are masked
+before they leave srv0.
+
 ## Android / Nova Launcher
 
 Cuntrol includes a standalone web-app manifest, launcher icons and a service

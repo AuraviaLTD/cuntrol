@@ -130,6 +130,29 @@ class CuntrolClient(
         null
     }
 
+    /** Claude Desktop chats of both accounts, newest first. */
+    fun desktopChats(limit: Int = 40): DesktopRead<DesktopChatList> =
+        readJson("/app/api/claude/chats?limit=$limit") { DesktopChatList.of(it) }
+
+    /** The last [limit] messages of one Claude Desktop chat. */
+    fun desktopChat(id: String, limit: Int = 10): DesktopRead<DesktopChatView> {
+        if (!Regex("local_[0-9a-f-]{36}").matches(id)) return DesktopRead.Failed("Unbekannter Chat.")
+        return readJson("/app/api/claude/chat?id=$id&limit=$limit") { DesktopChatView.of(it) }
+    }
+
+    private fun <T> readJson(path: String, parse: (JSONObject) -> T): DesktopRead<T> = try {
+        val r = get(path, timeoutMs = 30_000)
+        when {
+            blockedByAccess(r) -> DesktopRead.Failed("Cloudflare Access lässt die App nicht durch.")
+            r.code == 401 -> DesktopRead.Failed("Bitte neu anmelden.")
+            r.code == 404 && json(r)?.str("error") == null -> DesktopRead.Failed("Cuntrol auf srv0 ist noch nicht aktualisiert.")
+            r.code == 200 -> json(r)?.let { DesktopRead.Ok(parse(it)) } ?: DesktopRead.Failed("Cuntrol hat ungültige Daten geschickt.")
+            else -> DesktopRead.Failed(json(r)?.str("error") ?: "HTTP ${r.code}")
+        }
+    } catch (e: IOException) {
+        DesktopRead.Failed(e.message ?: "Keine Verbindung.")
+    }
+
     /** The published APK (`/app/api/update.apk`) when it is exactly [info], else null. */
     fun updateApk(info: AppUpdateInfo): ByteArray? = try {
         val r = http.execute(HttpRequest("GET", url("/app/api/update.apk"),

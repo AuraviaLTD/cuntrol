@@ -256,8 +256,13 @@ def chat_session(chat, index=None):
     return None
 
 
-def session_running(cli, proc='/proc'):
-    """True while a claude process runs this CLI session (Desktop starts each with --resume=<id>)."""
+def session_running(cli, proc='/proc', chat=None):
+    """True while a claude process runs this CLI session or this Desktop chat.
+
+    Desktop resumes a chat with --resume=<id>, but starts a new one without it; every claude
+    process it starts carries CLAUDE_CODE_HOST_SESSION_ID=<chat>. A claude started from the
+    chat's own shell inherits that variable too, which errs on the safe side (no second writer)."""
+    host = f'CLAUDE_CODE_HOST_SESSION_ID={chat}'.encode() if chat else None
     for entry in os.scandir(proc):
         if not entry.name.isdigit():
             continue
@@ -266,6 +271,13 @@ def session_running(cli, proc='/proc'):
                 args = handle.read().decode(errors='replace').split('\0')
         except OSError:
             continue
+        if host and args and os.path.basename(args[0]) == 'claude':
+            try:
+                with open(os.path.join(entry.path, 'environ'), 'rb') as handle:
+                    if host in handle.read().split(b'\0'):
+                        return True
+            except OSError:
+                pass
         for i, arg in enumerate(args):
             if arg in (f'--resume={cli}', f'--session-id={cli}') or (
                     arg in ('--resume', '-r', '--session-id') and i + 1 < len(args) and args[i + 1] == cli):

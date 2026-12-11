@@ -57,7 +57,7 @@ except ImportError:  # installed as a single file next to the live tree
     sys.path.insert(0, str(TREE))
     from cuntrol.sources import read_records
 from cuntrol.attachments import FILE_TYPES, MAX_FILE_BYTES, normalize_attachments
-from cuntrol import claude_answers
+from cuntrol import claude_answers, claude_chats
 
 
 def now_iso(ts=None):
@@ -313,6 +313,10 @@ def answer(key, state=None):
         if not given or not isinstance(given.get('text'), str):
             return None
         return {'id': key, 'answer': given['text'], 'at': now_iso(given.get('delivered_at') or given.get('at'))}
+    if claude_chats.KEY.match(key):
+        # A message Veit wrote into this chat from Cuntrol; the Stop hook woke the chat for it.
+        given = claude_chats.answer_for(claude_answers.ROOT, key)
+        return {'id': key, 'answer': given['text'], 'at': now_iso(given['at'])} if given else None
     rid = resolve(key)
     state = Path(state or STATE)
     with sqlite3.connect(f'file:{state / "cuntrol.sqlite3"}?mode=ro', uri=True, timeout=5) as db:

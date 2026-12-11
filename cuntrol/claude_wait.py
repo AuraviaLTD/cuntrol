@@ -1,17 +1,18 @@
 """Stop hook for Claude Desktop chats: wake the chat with an answer given on a Cuntrol card.
 
 Runs as a Claude Code `Stop` hook with `asyncRewake` (see docs/inbox.md for the
-settings entry), started by `bin/cuntrol-claude-wait`. When a turn ends with an
-open `wrap_up` question, or the chat has open `cuntrol notify` cards, it
-registers as the chat's waiter (`cuntrol.claude_answers`) and waits in the
-background. An answer on the card is claimed once, recorded as delivered and
-printed to stderr, and the process exits with WAKE; the wrapper turns exactly
-that code into 2, which wakes the chat with the text as hook feedback. Every
+settings entry), started by `bin/cuntrol-claude-wait`. After every turn it registers as the
+chat's waiter (`cuntrol.claude_answers`) and waits in the background for an
+answer to an open `wrap_up` question, an answer on one of the chat's open
+`cuntrol notify` cards, or a message Veit writes into the chat from Cuntrol
+(`cuntrol.claude_chats`). What arrives is claimed once, recorded as delivered and
+announced on stderr, and the process exits with WAKE; the wrapper turns exactly
+that code into 2, which wakes the chat with the notice as hook feedback. Every
 other outcome, errors included, ends with 0 and wakes nobody.
 
 It stops waiting without a word as soon as the chat moves on by itself (a new
 message, another wake), when its Claude process is gone, or after `--max-hours`.
-The next turn end starts a new waiter if a question is still open.
+The next turn end starts a new waiter.
 """
 import argparse
 import glob
@@ -26,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import claude_answers as ca
+from . import claude_chats as cc
 from .inbox_feeder import chat_questions
 
 WAKE = 42
@@ -205,14 +207,20 @@ def wait(hook, chat, base, max_hours=96.0, interval=2.0, records=NOTIFY_RECORDS,
                  and not ca.delivered(base, q['tool_id'])]
     reads = notify_reads(lines)
     cards = [dict(c, since=max(c['asked'], reads.get(c['id'], 0))) for c in notify_cards(chat, records)]
-    if not questions and not cards:
-        return 0
+    # Always wait, also without an open question: Veit may write into this chat from Cuntrol
+    # (cuntrol.claude_chats), and only a waiting hook can wake an idle chat in Claude Desktop.
     ca.register(base, chat, [{'tool_id': q['tool_id'], 'question': q['question']} for q in questions],
                 [{'id': c['id'], 'question': c['question']} for c in cards], cli=hook.get('session_id'), now=start)
-    log(chat, f'wartet auf {len(questions)} Frage(n), {len(cards)} Karte(n)')
+    log(chat, f'wartet auf {len(questions)} Frage(n), {len(cards)} Karte(n) und Nachrichten')
     offset, db_seen, reason = size, None, 'Zeit abgelaufen'
     try:
         while now() - start < max_hours * 3600:
+            message = cc.claim_queued(base, chat)
+            if message:
+                log(chat, f'zugestellt: Nachricht {message[0]}')
+                reason = None
+                print(cc.wake_text(message[0]), file=out)
+                return WAKE
             for q in questions:
                 entry = ca.claim_answer(base, q['tool_id'], chat)
                 if entry:

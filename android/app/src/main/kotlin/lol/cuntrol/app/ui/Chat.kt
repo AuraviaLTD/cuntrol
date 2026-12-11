@@ -40,9 +40,27 @@ import lol.cuntrol.core.SyncData
 import lol.cuntrol.core.chatTimeline
 import lol.cuntrol.core.chats
 
+/** Two lists: conversations behind cards, and the Claude Desktop chats on srv0 (both accounts). */
+@Composable
+fun ChatsTab(data: SyncData, ops: List<Op>, onOpen: (String) -> Unit, reveal: String? = null, online: Boolean = true) {
+    val p = palette
+    var desktop by rememberSaveable { mutableStateOf(reveal?.startsWith("local_") == true) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            listOf(false to "Aufgaben", true to "Claude Desktop").forEach { (value, label) ->
+                TextButton(onClick = { desktop = value }) {
+                    Text(label, color = if (desktop == value) p.accent else p.muted,
+                        fontWeight = if (desktop == value) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+        if (desktop) DesktopChatsList(online, onOpen) else TaskChats(data, ops, onOpen, reveal)
+    }
+}
+
 /** Every task that takes replies, as a list of conversations. */
 @Composable
-fun ChatsTab(data: SyncData, ops: List<Op>, onOpen: (String) -> Unit, reveal: String? = null) {
+private fun TaskChats(data: SyncData, ops: List<Op>, onOpen: (String) -> Unit, reveal: String?) {
     val p = palette
     val list = chats(data, ops)
     val state = androidx.compose.foundation.lazy.rememberLazyListState()

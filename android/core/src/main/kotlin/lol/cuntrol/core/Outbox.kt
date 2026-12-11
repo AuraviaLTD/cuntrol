@@ -5,9 +5,11 @@ import java.util.UUID
 
 enum class OpKind(val wire: String) {
     REPLY("reply"), ARCHIVE("archive"), SEEN("seen"), PRIORITY("priority"),
-    INBOX_ANSWER("inbox_answer"), INBOX_OPEN("inbox_open"), INBOX_DISMISS("inbox_dismiss");
+    INBOX_ANSWER("inbox_answer"), INBOX_OPEN("inbox_open"), INBOX_DISMISS("inbox_dismiss"),
+    /** A message into a Claude Desktop chat on srv0; the card is the chat id (local_…). */
+    CLAUDE_MESSAGE("claude_message");
 
-    val isAnswer: Boolean get() = this == REPLY || this == INBOX_ANSWER
+    val isAnswer: Boolean get() = this == REPLY || this == INBOX_ANSWER || this == CLAUDE_MESSAGE
 
     companion object {
         fun of(wire: String): OpKind = entries.first { it.wire == wire }
@@ -263,6 +265,21 @@ class Outbox(
         }
         return add(Op(newId(), OpKind.INBOX_ANSWER, card.id, card.instanceKey, option = option,
             text = if (option == null) text!!.trim() else null, label = label, cardTitle = card.title, createdAt = clock()))
+    }
+
+    /**
+     * A message into a Claude Desktop chat. The op id keys the message on srv0, so a retry
+     * never sends it twice. No revision: a chat takes any number of messages.
+     */
+    fun claudeMessage(chat: DesktopChat, text: String): Op {
+        val body = text.trim()
+        if (body.isEmpty() || body.length > 4000) throw OutboxRejected("Bitte eine Nachricht mit höchstens 4.000 Zeichen eingeben.")
+        if (!chat.canSend) throw OutboxRejected("In diesen Chat kann Cuntrol nicht schreiben.")
+        if (forCard(chat.id).any { it.kind == OpKind.CLAUDE_MESSAGE && it.text == body && it.state.active }) {
+            throw OutboxRejected("Diese Nachricht wartet schon im Ausgang.")
+        }
+        return add(Op(newId(), OpKind.CLAUDE_MESSAGE, chat.id, "-", text = body, label = body,
+            cardTitle = chat.title, createdAt = clock()))
     }
 
     fun inboxOpen(card: InboxCard): Op {

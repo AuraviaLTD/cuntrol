@@ -10,6 +10,7 @@ import secrets
 import signal
 import sqlite3
 import threading
+import sys
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1270,6 +1271,17 @@ def handler_for(app):
     return Handler
 
 
+def claude_chats_loop(interval=30):
+    """Hand queued Desktop-chat messages to a resume once their chat's Claude process is gone."""
+    from . import claude_answers, claude_chats
+    while True:
+        try:
+            claude_chats.drain(claude_answers.root())
+        except Exception as exc:
+            print(f'claude_chats.drain: {type(exc).__name__}: {exc}', file=sys.stderr, flush=True)
+        time.sleep(interval)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True, type=Path)
@@ -1291,6 +1303,7 @@ def main():
     if app.inbox:
         threading.Thread(target=app.inbox.push_loop, daemon=True).start()
     threading.Thread(target=app.app_api.push.loop, daemon=True).start()
+    threading.Thread(target=claude_chats_loop, daemon=True).start()
     # A lane server is a child process of this cockpit. Shut down on the usual
     # service signals so a stop or restart does not leave orphaned lane servers
     # holding a profile database.

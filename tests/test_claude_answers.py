@@ -99,6 +99,13 @@ class Case(unittest.TestCase):
         self.procs.append(proc)
         return proc
 
+    def assert_waits_without_waking(self, proc):
+        """A later turn end waits (for messages from Cuntrol) but has nothing to deliver."""
+        self.assertTrue(self.until(lambda: ca.waiter(self.root, CHAT)))
+        time.sleep(0.5)
+        self.assertIsNone(proc.poll(), 'a delivered answer is not delivered again')
+        proc.kill()
+
     def until(self, check, seconds=30):
         deadline = time.time() + seconds
         while time.time() < deadline:
@@ -149,7 +156,7 @@ class WaiterTests(Case):
             inbox.answer(card, text='nochmal', instance=public['instance_key'])
         # The next turn end: the delivered question is no longer waited for.
         again = self.start()
-        self.assertEqual(again.wait(30), 0)
+        self.assert_waits_without_waking(again)
         # The feeder closes the card with the delivered answer, also once the wake turn is in the transcript.
         questions, _ = feeder.chat_questions(self.transcript.read_text().splitlines())
         closed = feeder.close_delivered(questions, self.root)
@@ -224,10 +231,16 @@ class WaiterTests(Case):
         self.assertEqual(self.start(session='child-session').wait(30), 0)
         self.assertIsNone(ca.waiter(self.root, CHAT))
 
-    def test_no_open_question_or_no_desktop_chat_exits_at_once(self):
+    def test_without_an_open_question_it_still_waits_for_messages(self):
+        # Veit may write into any chat from Cuntrol (claude_chats), so every turn end waits.
         self.write_transcript(event('assistant', [{'type': 'tool_use', 'id': TOOL, 'name': 'mcp__ccd_turn__wrap_up',
                                                    'input': {'recap': 'Fertig.'}}], iso(time.time())))
-        self.assertEqual(self.start().wait(30), 0)
+        proc = self.start()
+        self.assertTrue(self.until(lambda: ca.waiter(self.root, CHAT)))
+        self.append(human('weiter', iso(time.time() + 1)))
+        self.assertEqual(proc.wait(30), 0)
+
+    def test_no_desktop_chat_exits_at_once(self):
         self.write_transcript(wrap(TOOL, iso(time.time()), 'Mergen?', [{'label': 'Ja'}]))
         self.assertEqual(self.start(chat=None).wait(30), 0)
         self.assertEqual(self.start(event_name="SubagentStop").wait(30), 0)

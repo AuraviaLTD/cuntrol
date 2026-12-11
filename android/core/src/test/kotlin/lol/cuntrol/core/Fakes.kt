@@ -79,6 +79,7 @@ class FakeLedger : OpTransport {
         when (op.kind) {
             OpKind.INBOX_ANSWER, OpKind.INBOX_DISMISS, OpKind.INBOX_OPEN ->
                 if (instances[op.cardId] != op.expected) return Outcome.Server("conflict", "changed", "Inzwischen neue Frage.")
+            OpKind.CLAUDE_MESSAGE -> {}
             else -> {
                 if (revisions[op.cardId] != op.expected) return Outcome.Server("conflict", "changed", "Karte geändert.")
                 if (op.kind == OpKind.REPLY && (replies[op.cardId] ?: emptyList<String>()).any { it !in op.knownReplies })
