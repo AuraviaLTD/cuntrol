@@ -404,7 +404,10 @@ class SaasRuntimeTests(RuntimeTests):
                 return float(db.execute("SELECT value FROM cuntrol_telegram_meta WHERE key='last_worker_at'").fetchone()[0])
         with self.runtime.worker_heartbeat(interval=.01):
             first = stamp()
-            time.sleep(.04)
+            # Under load the beat thread may be late; wait for it instead of a fixed sleep.
+            deadline = time.time() + 5
+            while stamp() <= first and time.time() < deadline:
+                time.sleep(.01)
             self.assertGreater(stamp(), first)
         last = stamp()
         time.sleep(.03)

@@ -149,6 +149,20 @@ class SendTests(Fixture):
         self.assertEqual([(m['role'], m['text'], m.get('state')) for m in view['messages']],
                          [('me', 'Hallo', 'running'), ('claude', 'Hi', None)])
 
+    def test_each_resumed_turn_shows_in_order_with_its_own_answer(self):
+        self.running.return_value = True  # both wait, then one resume takes them in turn
+        now = time.time()
+        self.send('Eins', str(uuid.uuid4()))
+        self.send('Zwei', str(uuid.uuid4()))
+        self.transcript(event('user', cc.PREFIX + 'Eins', iso(now + 10), turnOrigin='sdk'),
+                        event('assistant', [{'type': 'text', 'text': 'A1'}], iso(now + 11)),
+                        event('user', cc.PREFIX + 'Zwei', iso(now + 20), turnOrigin='sdk'),
+                        event('assistant', [{'type': 'text', 'text': 'A2'}], iso(now + 21)),
+                        event('user', '<task-notification>x</task-notification>', iso(now + 30), turnOrigin='task_notification'),
+                        event('assistant', [{'type': 'text', 'text': 'A3'}], iso(now + 31)))
+        view = cc.chat_view(self.base, CHAT, pattern=self.pattern, projects=self.projects)
+        self.assertEqual([m['text'] for m in view['messages']], ['Eins', 'A1', 'Zwei', 'A2', 'A3'])
+
     def test_refuses_bad_input(self):
         for text, chat, msg in (('', CHAT, str(uuid.uuid4())), ('x' * 5000, CHAT, str(uuid.uuid4())),
                                 ('x', CHAT, 'nope'), ('x', 'local_00000000-0000-0000-0000-000000000000', str(uuid.uuid4()))):

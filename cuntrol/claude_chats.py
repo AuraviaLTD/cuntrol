@@ -222,9 +222,22 @@ def tail_lines(path, limit=TAIL_BYTES):
     return lines
 
 
+def turn_break(event):
+    """A user event that starts a new turn (anything but a tool result) ends Claude's message."""
+    if event.get('type') != 'user' or event.get('isSidechain'):
+        return False
+    content = (event.get('message') or {}).get('content')
+    return not (isinstance(content, list) and content
+                and all(isinstance(x, dict) and x.get('type') == 'tool_result' for x in content))
+
+
 def transcript_messages(path):
-    """[{id, role, text, at, via}] from a transcript; Claude's texts of one turn become one message."""
+    """[{id, role, text, at, via}] from a transcript; Claude's texts of one turn become one message.
+
+    A turn Cuntrol started (headless resume) comes back as role 'cuntrol' with the sent text, so
+    the caller can show Cuntrol's own record, with its delivery state, at that place."""
     out = []
+    joinable = False
     for line in tail_lines(path):
         try:
             event = json.loads(line)
@@ -234,20 +247,25 @@ def transcript_messages(path):
             continue
         text = user_text(event)
         if text is not None:
+            role, via = 'me', 'desktop' if event.get('turnOrigin') == 'human' else 'cli'
             if text.startswith(PREFIX):
-                continue  # shown from Cuntrol's own record, with its delivery state
-            out.append({'id': event.get('uuid') or '', 'role': 'me', 'text': text, 'at': event_time(event),
-                        'via': 'desktop' if event.get('turnOrigin') == 'human' else 'cli'})
+                role, via, text = 'cuntrol', 'cuntrol', text[len(PREFIX):]
+            out.append({'id': event.get('uuid') or '', 'role': role, 'text': text, 'at': event_time(event), 'via': via})
+            joinable = False
+            continue
+        if turn_break(event):
+            joinable = False
             continue
         text = assistant_text(event)
         if text is not None:
-            if out and out[-1]['role'] == 'claude':
+            if joinable and out and out[-1]['role'] == 'claude':
                 out[-1]['text'] += '\n\n' + text
                 out[-1]['at'] = event_time(event) or out[-1]['at']
                 out[-1]['id'] = event.get('uuid') or out[-1]['id']
             else:
                 out.append({'id': event.get('uuid') or '', 'role': 'claude', 'text': text,
                             'at': event_time(event), 'via': 'claude'})
+            joinable = True
     return out
 
 
@@ -314,12 +332,25 @@ def chat_view(base, chat, limit=10, pattern=None, projects=None):
     cli = cli_of(meta)
     path = transcript_path(cli, projects) if cli else None
     messages = transcript_messages(path) if path else []
+    started = [m for m in messages if m['role'] == 'cuntrol']
+    messages = [m for m in messages if m['role'] != 'cuntrol']
     for entry in records(base, chat):
-        messages.append({'id': entry['id'], 'role': 'me', 'text': entry['text'], 'at': entry.get('at') or 0,
+        # Placed where the chat received it: the resumed turn, the wake, else when it was sent.
+        at = entry.get('at') or 0
+        turn = next((m for m in started if entry['text'] in m['text']), None)
+        if turn:
+            at = turn['at']
+            turn['matched'] = True
+        elif entry.get('via') == 'wake' and entry.get('delivered_at'):
+            at = entry['delivered_at']
+        messages.append({'id': entry['id'], 'role': 'me', 'text': entry['text'], 'at': at,
                          'via': 'cuntrol', 'state': entry.get('state'),
                          'state_text': STATE_LABELS.get(entry.get('state'), ''),
                          'error': entry.get('error') or ''})
+    messages += [dict(m, role='me') for m in started if not m.get('matched')]
     messages.sort(key=lambda m: m['at'])
+    for m in messages:
+        m.pop('matched', None)
     limit = max(1, min(int(limit), 100))
     shown = messages[-limit:]
     for m in shown:
