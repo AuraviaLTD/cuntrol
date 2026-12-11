@@ -348,7 +348,8 @@ function cardTextParts(c){
  const waiting=ownerOnlyWait(c)?'':String(c.waiting_on||'').trim();
  const next=copyKey(c.next)===copyKey(waiting)?'':String(c.next||'').trim();
  const repeated=new Set([waiting,next].filter(Boolean).flatMap(t=>[t,...t.split(/(?<=[.!?])\s+/)]).map(copyKey));
- const outcome=repeatsTitle(c)?'':String(c.outcome||'').split(/(?<=[.!?])\s+/).filter(t=>!repeated.has(copyKey(t))).join(' ').trim();
+ // Sentences repeated by the next step or wait are left out per line, so the writer's line breaks and paragraphs stay.
+ const outcome=repeatsTitle(c)?'':String(c.outcome||'').replace(/\r\n?/g,'\n').split('\n').map(line=>line.split(/(?<=[.!?])[ \t]+/).filter(t=>!repeated.has(copyKey(t))).join(' ').trimEnd()).join('\n').replace(/\n{3,}/g,'\n\n').trim();
  return {outcome,waiting,next};
 }
 function sourceLink(c,compact=false){
