@@ -100,6 +100,11 @@ class ListTests(Fixture):
         self.assertEqual([m['text'] for m in view['messages']], [f'n{i}' for i in range(5, 15)])
         self.assertTrue(view['more'])
 
+    def test_reading_leaves_no_trace(self):
+        cc.list_chats(self.base, pattern=self.pattern, projects=self.projects)
+        cc.chat_view(self.base, CHAT, pattern=self.pattern, projects=self.projects)
+        self.assertFalse((self.base / 'chat-messages').exists() and any((self.base / 'chat-messages').iterdir()))
+
     def test_unknown_chat(self):
         with self.assertRaises(LookupError):
             cc.chat_view(self.base, 'local_00000000-0000-0000-0000-000000000000', pattern=self.pattern)

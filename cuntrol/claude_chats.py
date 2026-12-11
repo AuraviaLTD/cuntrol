@@ -184,8 +184,14 @@ def chat_lock(base, chat):
 
 
 def records(base, chat):
+    """The chat's messages from Cuntrol; reading creates no folder."""
     out = []
-    for path in folder(base, chat).glob('*.json'):
+    if not ca.CHAT.match(chat or ''):
+        return out
+    path = Path(base) / 'chat-messages' / chat
+    if not path.is_dir():
+        return out
+    for path in path.glob('*.json'):
         entry = ca.read_json(path)
         if isinstance(entry, dict) and entry.get('chat') == chat:
             out.append(entry)
