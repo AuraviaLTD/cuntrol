@@ -11,6 +11,15 @@ class CardTextTests(unittest.TestCase):
         self.assertEqual(card['title'], 'Soll es bei Amazon direkt an sie bestellt werden, rund 4 €, höchstens 12 €, mit der Firmenkarte?')
         self.assertTrue(card['outcome'].startswith('Die Kundin von #6893'))
 
+    def test_a_title_that_flattens_a_multi_line_text_leaves_the_breaks_to_the_text(self):
+        card = card_text.present({'id': 'notify-x', 'title': 'Line 1 Line 2', 'outcome': 'Line 1\n\nLine 2'})
+        self.assertEqual(card['title'], 'Line 1')
+        self.assertEqual(card['outcome'], 'Line 1\n\nLine 2')
+        # One line, or a title of its own: unchanged.
+        self.assertEqual(card_text.present({'id': 'n', 'title': 'Erledigt.', 'outcome': 'Erledigt.'})['title'], 'Erledigt.')
+        own = card_text.present({'id': 'n', 'title': 'Freigabe?', 'outcome': 'A\n\nB'})
+        self.assertEqual((own['title'], own['outcome']), ('Freigabe?', 'A\n\nB'))
+
     def test_machine_residue_goes_and_numbers_that_matter_stay(self):
         text = ('PR 409 gemergt und deployt (45c4b61), live geprüft. Rückweg: main a844164a0. '
                 'Fall C2088, #6508, 295,00 €, angelegt 2026-12-07T15:05:05Z; chat=local_3680b0d4-70c7-4baa-8c9d-97533307e982')

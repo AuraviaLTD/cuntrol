@@ -143,10 +143,17 @@ def _cut_title(title, outcome):
     return bool(t) and (title or '').endswith('…') and ' '.join((outcome or '').split()).startswith(t)
 
 
+def _flattened_title(title, outcome):
+    """True when the title is the outcome's several lines put on one (`cuntrol notify -p $'A\\n\\nB'`):
+    shown as it is, the title would hide the text's line breaks."""
+    return '\n' in outcome.strip() and bool(title.strip()) and ' '.join(title.split()) == ' '.join(outcome.split())
+
+
 def present(card):
     """Clean a snapshot card in place for display."""
     title, outcome = card.get('title') or '', card.get('outcome') or ''
-    if _cut_title(title, outcome) or (len(title) > HEADLINE_MAX and title == outcome):
+    if (_cut_title(title, outcome) or (len(title) > HEADLINE_MAX and title == outcome)
+            or _flattened_title(title, outcome)):
         full = clean(outcome)
         card['title'] = headline(full)
         card['outcome'] = full
