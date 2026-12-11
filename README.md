@@ -244,13 +244,18 @@ accounts (`cuntrol/claude_chats.py`, `GET /app/api/claude/chats` and
 request) and lets you write into it. A message travels as an op
 (`claude_message`), so it is sent at most once, and reaches the chat in one of three ways:
 
-* The chat is open in Claude Desktop and idle. Its Stop hook (`cuntrol.claude_wait`, now
+* The chat is open in Claude Desktop and its Stop hook waits for messages. The hook (`cuntrol.claude_wait`, now
   waiting after every turn) wakes it. The chat reads the text with
   `cuntrol notify --answer chatmsg-…`.
-* Claude is working in the chat. The message waits and is delivered when the turn ends.
+* Claude Desktop runs the chat, but no hook waits for messages: a turn is running, or the
+  last turn ended before this feature existed. The message is delivered when the next turn
+  ends. If that does not happen within six hours, it expires as not delivered.
 * No Claude process runs the chat. `claude -p --resume` continues it headlessly in its
   folder, with the chat's permission mode and model family, as a transient user unit.
-  The turn lands in the same transcript.
+  The turn lands in the same transcript. The message counts as delivered only once the
+  transcript shows Claude's answer. A failed run reports the end of its log. The headless
+  CLI uses the Claude Code sign-in (`claude auth status`), which can differ from the account
+  selected in Claude Desktop.
 
 A chat never gets a second writer. Transcript lines that look like credentials are masked
 before they leave srv0.

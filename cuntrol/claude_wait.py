@@ -210,7 +210,8 @@ def wait(hook, chat, base, max_hours=96.0, interval=2.0, records=NOTIFY_RECORDS,
     # Always wait, also without an open question: Veit may write into this chat from Cuntrol
     # (cuntrol.claude_chats), and only a waiting hook can wake an idle chat in Claude Desktop.
     ca.register(base, chat, [{'tool_id': q['tool_id'], 'question': q['question']} for q in questions],
-                [{'id': c['id'], 'question': c['question']} for c in cards], cli=hook.get('session_id'), now=start)
+                [{'id': c['id'], 'question': c['question']} for c in cards], cli=hook.get('session_id'), now=start,
+                messages=True)
     log(chat, f'wartet auf {len(questions)} Frage(n), {len(cards)} Karte(n) und Nachrichten')
     offset, db_seen, reason = size, None, 'Zeit abgelaufen'
     try:

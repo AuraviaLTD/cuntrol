@@ -14,16 +14,22 @@ per-chat lock so a chat never gets two writers:
   after every turn. It claims the queued message within seconds and wakes the
   chat in Claude Desktop with a notice; the chat fetches the text with
   `cuntrol notify --answer chatmsg-…` (a wake is not read as the owner's words).
-* **queued**: the chat's Claude process runs but nobody waits (a turn is still
-  running). The Stop hook at the end of that turn claims the message at once.
-  If the process ends first, `drain` hands it to a headless resume.
+* **queued**: the chat's Claude process runs but no message-capable hook waits
+  (a turn is running, or its last turn ended under an older hook). The Stop hook
+  at the end of the next turn claims it at once. If the process ends first,
+  `drain` hands it to a headless resume. Unclaimed after QUEUE_HOURS, it is
+  marked not delivered, so it can never act days later.
 * **resume**: no Claude process runs the chat. `claude -p --resume <cli>` runs
   in the chat's folder as its own transient user unit, with the chat's own
   permission mode and model family, the text on stdin (never in argv). The turn
   lands in the same transcript, so Claude Desktop shows it when the chat opens.
+  It counts as delivered only when the transcript shows the turn and an answer;
+  a failed run (sign-in, usage limit) is reported with the end of its log. The
+  headless CLI uses the Claude Code sign-in (`claude auth status`), which may be
+  another account than the one selected in Claude Desktop.
 
-Records live in `<claude answers root>/chat-messages/<op id>.json` (0600), keyed
-by the op id the phone created, so a retried op never sends twice.
+Records live in `<claude answers root>/chat-messages/<chat>/<op id>.json` (0600),
+keyed by the op id the phone created, so a retried op never sends twice.
 """
 import fcntl
 import glob
@@ -43,13 +49,17 @@ INDEX_GLOB = os.environ.get('CUNTROL_CLAUDE_INDEX_ALL',
                             str(HOME / '.config/Claude/claude-code-sessions/*/*/local_*.json'))
 PROJECTS = Path(os.environ.get('CUNTROL_CLAUDE_PROJECTS', HOME / '.claude/projects'))
 MSG_ID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-KEY = re.compile(r'^chatmsg-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+KEY = re.compile(r'^chatmsg-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$')
 TEXT_MAX = ca.ANSWER_MAX
 MESSAGE_MAX = 6000
-TAIL_BYTES = 3_000_000
+TAIL_BYTES = (3_000_000, 15_000_000)
 PREFIX = 'Nachricht von Veit über Cuntrol:\n\n'
 MODES = ('default', 'acceptEdits', 'auto', 'bypassPermissions', 'plan', 'dontAsk')
 FAMILY = re.compile(r'(opus|sonnet|haiku|fable)')
+QUEUE_HOURS = 6
+KEEP_DAYS = 30
+INDEX_FIELDS = ('sessionId', 'cliSessionId', 'lastAssistantCliSessionId', 'cwd', 'title', 'lastActivityAt',
+                'createdAt', 'isArchived', 'isStarred', 'permissionMode', 'model')
 # Kept in step with telegram_runner.SECRET: a transcript line that looks like a credential
 # leaves the machine masked.
 SECRET = re.compile(
@@ -62,34 +72,66 @@ STATE_LABELS = {
     'delivered': 'Zugestellt',
     'failed': 'Nicht zugestellt',
 }
+STATE_TEXT = {'wake': 'Offen in Claude Desktop', 'open': 'Läuft in Claude Desktop', 'busy': 'Claude arbeitet',
+              'idle': 'Ruht'}
 
 
 def mask(text):
     return SECRET.sub('[verborgen]', text)
 
 
-def clip(text, limit=MESSAGE_MAX):
+def clip(text, limit=MESSAGE_MAX, keep_end=False):
+    """Shorten a message; Claude's turns keep their end, where the answer is."""
     text = text.strip()
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + '…'
+    if len(text) <= limit:
+        return text
+    return '…' + text[-(limit - 1):].lstrip() if keep_end else text[:limit - 1].rstrip() + '…'
 
 
 # ---------------------------------------------------------------- index
 
-def load_index(pattern=None):
-    """{chat id: meta} over both accounts; a chat listed twice keeps its newest entry."""
+_INDEX_CACHE = {}
+
+
+def read_meta(path):
+    """The fields Cuntrol uses from one index file; cached until the file changes (the files are large)."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    stamp = (info.st_mtime_ns, info.st_size)
+    cached = _INDEX_CACHE.get(path)
+    if cached and cached[0] == stamp:
+        return cached[1]
+    try:
+        raw = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or not ca.CHAT.match(str(raw.get('sessionId') or '')):
+        return None
+    meta = {k: raw.get(k) for k in INDEX_FIELDS}
+    meta['_account'] = Path(path).parent.parent.name
+    _INDEX_CACHE[path] = (stamp, meta)
+    return meta
+
+
+def load_index(pattern=None, chat=None):
+    """{chat id: meta} over both accounts; a chat listed twice keeps its newest entry.
+    With `chat`, only that chat's own index files are read."""
+    pattern = pattern or INDEX_GLOB
+    if chat:
+        if not ca.CHAT.match(chat):
+            return {}
+        pattern = pattern.replace('local_*.json', f'{chat}.json')
     out = {}
-    for path in glob.glob(pattern or INDEX_GLOB):
-        try:
-            meta = json.loads(Path(path).read_text())
-        except (OSError, ValueError):
+    for path in glob.glob(pattern):
+        meta = read_meta(path)
+        if not meta:
             continue
-        chat = meta.get('sessionId') if isinstance(meta, dict) else None
-        if not ca.CHAT.match(chat or ''):
-            continue
-        meta['_account'] = Path(path).parent.parent.name
-        old = out.get(chat)
+        sid = meta['sessionId']
+        old = out.get(sid)
         if not old or (meta.get('lastActivityAt') or 0) >= (old.get('lastActivityAt') or 0):
-            out[chat] = meta
+            out[sid] = meta
     return out
 
 
@@ -98,29 +140,41 @@ def cli_of(meta):
     return cli if isinstance(cli, str) and ca.CLI_ID.match(cli) else None
 
 
-def accounts(index):
+def accounts(pattern=None):
     """Account folder -> 'Konto 1', 'Konto 2' … in a stable order."""
-    names = sorted({m['_account'] for m in index.values()})
+    root = Path((pattern or INDEX_GLOB).split('*')[0])
+    try:
+        names = sorted(p.name for p in root.iterdir() if p.is_dir())
+    except OSError:
+        names = []
     return {name: f'Konto {i + 1}' for i, name in enumerate(names)}
 
 
 def transcript_path(cli, projects=None):
-    found = [p for p in glob.glob(str(Path(projects or PROJECTS) / '*' / f'{cli}.jsonl'))]
-    return max(found, key=lambda p: os.path.getmtime(p)) if found else None
+    if not cli:
+        return None
+    found = glob.glob(str(Path(projects or PROJECTS) / '*' / f'{cli}.jsonl'))
+    return max(found, key=os.path.getmtime) if found else None
 
 
 # ---------------------------------------------------------------- records
 
-def folder(base):
+def folder(base, chat=None):
     path = ca.ensure(base) / 'chat-messages'
     path.mkdir(mode=0o700, exist_ok=True)
     ca.check_private(path)
+    if chat:
+        if not ca.CHAT.match(chat):
+            raise ValueError('Ungültiger Chat.')
+        path = path / chat
+        path.mkdir(mode=0o700, exist_ok=True)
+        ca.check_private(path)
     return path
 
 
 @contextmanager
 def chat_lock(base, chat):
-    fd = os.open(folder(base) / f'.lock-{chat}', os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(folder(base, chat) / '.lock', os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
@@ -129,31 +183,50 @@ def chat_lock(base, chat):
         os.close(fd)
 
 
-def records(base, chat=None):
+def records(base, chat):
     out = []
-    for path in folder(base).glob('*.json'):
+    for path in folder(base, chat).glob('*.json'):
         entry = ca.read_json(path)
-        if isinstance(entry, dict) and (chat is None or entry.get('chat') == chat):
+        if isinstance(entry, dict) and entry.get('chat') == chat:
             out.append(entry)
     return sorted(out, key=lambda e: e.get('at') or 0)
 
 
+def chats_with_records(base):
+    return [p.name for p in folder(base).iterdir() if p.is_dir() and ca.CHAT.match(p.name)]
+
+
 def save(base, entry):
-    ca.write_json(folder(base) / f'{entry["id"]}.json', entry)
+    ca.write_json(folder(base, entry['chat']) / f'{entry["id"]}.json', entry)
     return entry
+
+
+def expired(entry, now=None):
+    return entry.get('state') == 'queued' and (now or time.time()) - (entry.get('at') or 0) > QUEUE_HOURS * 3600
+
+
+EXPIRED = f'Nicht zugestellt: Der Chat war {QUEUE_HOURS} Stunden lang nicht frei.'
 
 
 def claim_queued(base, chat, now=None):
     """For the Stop hook: take every queued message of this chat at once.
 
     Returns (key, texts) or None. The records become 'delivered' with that key, so
-    `cuntrol notify --answer <key>` returns the text and nothing is taken twice."""
+    `cuntrol notify --answer <key>` returns the text and nothing is taken twice.
+    A message queued longer than QUEUE_HOURS is not delivered any more."""
+    if not os.path.isdir(folder(base) / chat):
+        return None
     with chat_lock(base, chat):
-        queued = [e for e in records(base, chat) if e.get('state') == 'queued']
+        queued = []
+        for entry in records(base, chat):
+            if expired(entry, now):
+                save(base, dict(entry, state='failed', error=EXPIRED))
+            elif entry.get('state') == 'queued':
+                queued.append(entry)
         if not queued:
             return None
         key = 'chatmsg-' + queued[0]['id']
-        at = int(now or time.time())
+        at = now or time.time()
         for entry in queued:
             save(base, dict(entry, state='delivered', via='wake', key=key, delivered_at=at))
         return key, [e['text'] for e in queued]
@@ -161,11 +234,14 @@ def claim_queued(base, chat, now=None):
 
 def answer_for(base, key):
     """{text, at} for `cuntrol notify --answer chatmsg-…`, or None."""
-    if not KEY.match(key or ''):
+    match = KEY.match(key or '')
+    if not match:
         return None
     try:
-        given = [e for e in records(base) if e.get('key') == key and e.get('state') == 'delivered']
-    except (OSError, PermissionError):
+        first = next(iter(glob.glob(str(folder(base) / 'local_*' / f'{match.group(1)}.json'))), None)
+        chat = ca.read_json(first).get('chat') if first else None
+        given = [e for e in records(base, chat) if e.get('key') == key and e.get('state') == 'delivered'] if chat else []
+    except (OSError, ValueError, AttributeError):
         return None
     if not given:
         return None
@@ -210,7 +286,7 @@ def assistant_text(event):
     return text or None
 
 
-def tail_lines(path, limit=TAIL_BYTES):
+def tail_lines(path, limit=TAIL_BYTES[0]):
     with open(path, 'rb') as handle:
         handle.seek(0, 2)
         size = handle.tell()
@@ -231,14 +307,14 @@ def turn_break(event):
                 and all(isinstance(x, dict) and x.get('type') == 'tool_result' for x in content))
 
 
-def transcript_messages(path):
+def transcript_messages(path, limit=TAIL_BYTES[0]):
     """[{id, role, text, at, via}] from a transcript; Claude's texts of one turn become one message.
 
     A turn Cuntrol started (headless resume) comes back as role 'cuntrol' with the sent text, so
     the caller can show Cuntrol's own record, with its delivery state, at that place."""
     out = []
     joinable = False
-    for line in tail_lines(path):
+    for line in tail_lines(path, limit):
         try:
             event = json.loads(line)
         except ValueError:
@@ -271,6 +347,50 @@ def transcript_messages(path):
 
 # ---------------------------------------------------------------- state of a chat
 
+def read_transcript(path, want):
+    """Messages from the end of a transcript; reads further back when the end holds too few."""
+    if not path:
+        return []
+    messages = transcript_messages(path, TAIL_BYTES[0])
+    if len(messages) < want and os.path.getsize(path) > TAIL_BYTES[0]:
+        messages = transcript_messages(path, TAIL_BYTES[1])
+    return messages
+
+
+# ---------------------------------------------------------------- state of a chat
+
+def running_snapshot(proc='/proc'):
+    """(host chat ids, cli ids) of every running claude process, from one pass over /proc.
+
+    Desktop resumes a chat with --resume=<id> but starts a new one without it; every claude
+    it starts carries CLAUDE_CODE_HOST_SESSION_ID=<chat>."""
+    chats, clis = set(), set()
+    for entry in os.scandir(proc):
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(os.path.join(entry.path, 'cmdline'), 'rb') as handle:
+                args = handle.read().decode(errors='replace').split('\0')
+        except OSError:
+            continue
+        if not args or os.path.basename(args[0]) != 'claude':
+            continue
+        for i, arg in enumerate(args):
+            for flag in ('--resume', '--session-id'):
+                if arg.startswith(flag + '='):
+                    clis.add(arg.split('=', 1)[1])
+                elif arg in (flag, '-r') and i + 1 < len(args):
+                    clis.add(args[i + 1])
+        try:
+            with open(os.path.join(entry.path, 'environ'), 'rb') as handle:
+                for var in handle.read().split(b'\0'):
+                    if var.startswith(b'CLAUDE_CODE_HOST_SESSION_ID='):
+                        chats.add(var.split(b'=', 1)[1].decode(errors='replace'))
+        except OSError:
+            pass
+    return chats, clis
+
+
 def resume_alive(entry):
     unit = entry.get('unit')
     if unit:
@@ -286,58 +406,57 @@ def resume_alive(entry):
     return False
 
 
-def chat_state(base, chat, cli):
-    """'wake' (a Stop hook waits), 'busy' (Claude runs, nobody waits) or 'idle' (no Claude process)."""
-    if ca.waiter(base, chat):
+def chat_state(base, chat, cli, snapshot=None, mine=None):
+    """'wake' (a message-capable Stop hook waits), 'busy' (a resume from Cuntrol runs), 'open' (Claude
+    Desktop runs the chat, nobody waits for messages) or 'idle' (no Claude process)."""
+    waiter = ca.waiter(base, chat)
+    if waiter and waiter.get('messages'):
         return 'wake'
-    if any(e.get('state') == 'running' and resume_alive(e) for e in records(base, chat)):
+    if any(e.get('state') == 'running' and resume_alive(e) for e in (mine if mine is not None else records(base, chat))):
         return 'busy'
-    if ca.session_running(cli or '-', chat=chat):
-        return 'busy'
+    chats, clis = snapshot if snapshot is not None else running_snapshot()
+    if waiter or chat in chats or (cli and cli in clis):
+        return 'open'
     return 'idle'
 
 
-STATE_TEXT = {'wake': 'Offen in Claude Desktop', 'busy': 'Claude arbeitet', 'idle': 'Ruht'}
-
-
-def summary(base, chat, meta, names, with_state=True):
+def summary(base, chat, meta, names, snapshot=None, projects=None):
     cli = cli_of(meta)
     cwd = meta.get('cwd') or ''
-    state = chat_state(base, chat, cli) if with_state else None
+    state = chat_state(base, chat, cli, snapshot)
     return {
         'id': chat, 'title': str(meta.get('title') or 'Claude-Chat')[:200],
         'project': os.path.basename(cwd.rstrip('/')) or cwd, 'cwd': cwd,
         'account': names.get(meta['_account'], ''),
         'last_activity': int((meta.get('lastActivityAt') or meta.get('createdAt') or 0) / 1000),
         'starred': bool(meta.get('isStarred')), 'state': state, 'state_text': STATE_TEXT.get(state, ''),
-        'can_send': bool(cli) and os.path.isdir(cwd),
+        'can_send': bool(transcript_path(cli, projects)) and os.path.isdir(cwd),
     }
 
 
-def list_chats(base, limit=40, pattern=None):
+def list_chats(base, limit=40, pattern=None, projects=None):
     index = load_index(pattern)
-    names = accounts(index)
+    names = accounts(pattern)
     live = [(c, m) for c, m in index.items() if not m.get('isArchived')]
     live.sort(key=lambda cm: cm[1].get('lastActivityAt') or 0, reverse=True)
-    return {'chats': [summary(base, c, m, names) for c, m in live[:max(1, min(int(limit), 200))]],
+    snapshot = running_snapshot()
+    return {'chats': [summary(base, c, m, names, snapshot, projects) for c, m in live[:max(1, min(int(limit), 200))]],
             'accounts': sorted(names.values())}
 
 
 def chat_view(base, chat, limit=10, pattern=None, projects=None):
-    index = load_index(pattern)
-    meta = index.get(chat)
+    meta = load_index(pattern, chat=chat).get(chat)
     if not meta:
         raise LookupError('Diesen Claude-Chat gibt es nicht (mehr).')
-    names = accounts(index)
-    cli = cli_of(meta)
-    path = transcript_path(cli, projects) if cli else None
-    messages = transcript_messages(path) if path else []
+    limit = max(1, min(int(limit), 100))
+    path = transcript_path(cli_of(meta), projects)
+    messages = read_transcript(path, limit)
     started = [m for m in messages if m['role'] == 'cuntrol']
     messages = [m for m in messages if m['role'] != 'cuntrol']
     for entry in records(base, chat):
         # Placed where the chat received it: the resumed turn, the wake, else when it was sent.
         at = entry.get('at') or 0
-        turn = next((m for m in started if entry['text'] in m['text']), None)
+        turn = next((m for m in started if not m.get('matched') and entry['text'] in m['text']), None)
         if turn:
             at = turn['at']
             turn['matched'] = True
@@ -349,14 +468,14 @@ def chat_view(base, chat, limit=10, pattern=None, projects=None):
                          'error': entry.get('error') or ''})
     messages += [dict(m, role='me') for m in started if not m.get('matched')]
     messages.sort(key=lambda m: m['at'])
-    for m in messages:
-        m.pop('matched', None)
-    limit = max(1, min(int(limit), 100))
     shown = messages[-limit:]
     for m in shown:
-        m['text'] = mask(clip(m['text']))
+        m.pop('matched', None)
+        m['text'] = mask(clip(m['text'], keep_end=m['role'] == 'claude'))
+        m['error'] = mask(m.get('error') or '')
         m['at'] = int(m['at'])
-    return {'chat': summary(base, chat, meta, names), 'messages': shown, 'more': len(messages) > len(shown)}
+    return {'chat': summary(base, chat, meta, accounts(pattern), projects=projects), 'messages': shown,
+            'more': len(messages) > len(shown)}
 
 
 # ---------------------------------------------------------------- sending
@@ -371,7 +490,7 @@ def start_resume(base, chat, meta, entries, command=None, runner=None, now=None)
     cli, cwd = cli_of(meta), meta.get('cwd')
     if not cli or not isinstance(cwd, str) or not os.path.isdir(cwd):
         raise ValueError('Dieser Chat hat keinen Ordner mehr auf dem Rechner. Nichts gesendet.')
-    out = folder(base)
+    out = folder(base, chat)
     first = entries[0]['id']
     prompt = out / f'{first}.prompt'
     fd = os.open(prompt, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -384,52 +503,81 @@ def start_resume(base, chat, meta, entries, command=None, runner=None, now=None)
     if family(meta):
         args += ['--model', family(meta)]
     log = out / f'{first}.log'
-    unit = f'cuntrol-chat-{first[:8]}-{int(now or time.time())}'
+    at = now or time.time()
+    unit = f'cuntrol-chat-{first[:8]}-{int(at)}'
     if runner:
         runner(args, cwd, prompt, log, unit)
         launched = {'unit': unit}
     elif shutil.which('systemd-run'):
+        env = dict(os.environ)
+        runtime = env.setdefault('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')
+        env.setdefault('DBUS_SESSION_BUS_ADDRESS', f'unix:path={runtime}/bus')
         subprocess.run(['systemd-run', '--user', '--quiet', '--collect', f'--unit={unit}',
                         f'--working-directory={cwd}', '-p', f'StandardInput=file:{prompt}',
                         '-p', f'StandardOutput=append:{log}', '-p', f'StandardError=append:{log}',
-                        '--setenv=CUNTROL_CHAT_RESUME=1', '--'] + args, check=True, timeout=30,
-                       capture_output=True)
+                        '--'] + args, check=True, timeout=30, capture_output=True, env=env)
         launched = {'unit': unit}
     else:  # pragma: no cover - hosts without a systemd user manager
         with open(prompt, 'rb') as stdin, open(log, 'ab') as stdout:
             proc = subprocess.Popen(args, cwd=cwd, stdin=stdin, stdout=stdout, stderr=subprocess.STDOUT,
                                     start_new_session=True)
         launched = {'pid': proc.pid, 'pid_start': ca.start_time(proc.pid)}
-    at = int(now or time.time())
     for entry in entries:
         save(base, dict(entry, state='running', via='resume', started_at=at, **launched))
+
+
+def answered(path, entry):
+    """True when the transcript shows the resumed turn with this text and an answer after it."""
+    if not path:
+        return False
+    since = (entry.get('started_at') or entry.get('at') or 0) - 5
+    seen = False
+    for m in transcript_messages(path):
+        if m['at'] < since:
+            continue
+        if m['role'] == 'cuntrol' and entry['text'] in m['text']:
+            seen = True
+        elif seen and m['role'] == 'claude':
+            return True
+    return False
+
+
+def log_tail(base, entry, limit=300):
+    first = entry.get('first') or entry['id']
+    try:
+        text = (folder(base, entry['chat']) / f'{first}.log').read_text(errors='replace')
+    except OSError:
+        return ''
+    return mask(' '.join(text.split())[-limit:])
 
 
 def send(base, chat, text, msg_id, pattern=None, command=None, runner=None, now=None):
     """Queue Veit's message for a chat and deliver it the way the chat allows. Idempotent per msg_id.
 
-    Returns (state, message) with state in queued/running/delivered."""
+    Returns (state, message) with state in queued/running/delivered/failed."""
     if not MSG_ID.match(msg_id or ''):
         raise ValueError('Die Nachrichten-ID fehlt oder ist ungültig.')
     text = (text or '').strip()
     if not 0 < len(text) <= TEXT_MAX:
         raise ValueError(f'Die Nachricht muss 1 bis {TEXT_MAX} Zeichen haben.')
-    meta = load_index(pattern).get(chat)
+    meta = load_index(pattern, chat=chat).get(chat)
     if not meta:
         raise ValueError('Diesen Claude-Chat gibt es nicht (mehr). Nichts gesendet.')
     if not cli_of(meta):
         raise ValueError('Dieser Chat hat noch keine Claude-Sitzung. Nichts gesendet.')
     with chat_lock(base, chat):
-        existing = ca.read_json(folder(base) / f'{msg_id}.json')
+        existing = ca.read_json(folder(base, chat) / f'{msg_id}.json')
         if isinstance(existing, dict):
             return existing.get('state'), STATE_LABELS.get(existing.get('state'), '')
-        entry = save(base, {'id': msg_id, 'chat': chat, 'text': text, 'at': now or time.time(),
-                            'state': 'queued'})
+        entry = save(base, {'id': msg_id, 'chat': chat, 'text': text, 'at': now or time.time(), 'state': 'queued'})
         state = chat_state(base, chat, cli_of(meta))
         if state == 'wake':
             return 'queued', 'Der Chat ist in Claude Desktop offen und wird gleich geweckt.'
         if state == 'busy':
-            return 'queued', 'Claude arbeitet gerade in diesem Chat. Die Nachricht folgt, sobald er frei ist.'
+            return 'queued', 'Claude arbeitet gerade an einer früheren Nachricht. Diese folgt danach.'
+        if state == 'open':
+            return 'queued', (f'Der Chat läuft in Claude Desktop. Die Nachricht wird am Ende seines nächsten Turns '
+                              f'zugestellt, sonst verfällt sie nach {QUEUE_HOURS} Stunden.')
         try:
             start_resume(base, chat, meta, [entry], command=command, runner=runner, now=now)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -438,28 +586,55 @@ def send(base, chat, text, msg_id, pattern=None, command=None, runner=None, now=
         return 'running', 'Claude arbeitet an deiner Nachricht.'
 
 
-def drain(base, pattern=None, command=None, runner=None, now=None):
-    """Finish what moved on by itself: resumes that ended, and queued messages of chats nobody runs."""
-    index = None
+def drain(base, pattern=None, command=None, runner=None, now=None, projects=None):
+    """Finish what moved on by itself: resumes that ended (delivered only with an answer in the
+    transcript), queued messages that expired, and queued messages of chats nobody runs."""
     changed = 0
-    chats = {e['chat'] for e in records(base) if e.get('state') in ('queued', 'running')}
-    for chat in chats:
+    now = now or time.time()
+    snapshot = None
+    for chat in chats_with_records(base):
         with chat_lock(base, chat):
             mine = records(base, chat)
             for entry in mine:
-                if entry.get('state') == 'running' and not resume_alive(entry):
-                    save(base, dict(entry, state='delivered', delivered_at=int(now or time.time())))
+                done = entry.get('state') in ('delivered', 'failed')
+                if done and now - (entry.get('delivered_at') or entry.get('at') or 0) > KEEP_DAYS * 86400:
+                    for suffix in ('.json', '.prompt', '.log'):
+                        (folder(base, chat) / f'{entry["id"]}{suffix}').unlink(missing_ok=True)
+            active = [e for e in mine if e.get('state') in ('queued', 'running')]
+            if not active:
+                continue
+            meta = load_index(pattern, chat=chat).get(chat)
+            path = transcript_path(cli_of(meta), projects) if meta else None
+            runs = {}
+            for entry in active:
+                if entry.get('state') == 'running':
+                    runs.setdefault(entry.get('unit') or entry.get('pid'), []).append(entry)
+            for group in runs.values():
+                if resume_alive(group[0]):
+                    continue
+                first = dict(group[0], first=group[0]['id'])
+                for entry in group:
+                    if answered(path, entry):
+                        save(base, dict(entry, state='delivered', delivered_at=now))
+                    else:
+                        reason = log_tail(base, first) or 'Claude hat keine Antwort geschrieben.'
+                        save(base, dict(entry, state='failed', error=f'Nicht zugestellt: {reason}'[:400]))
                     changed += 1
-            queued = [e for e in records(base, chat) if e.get('state') == 'queued']
+            queued = []
+            for entry in records(base, chat):
+                if expired(entry, now):
+                    save(base, dict(entry, state='failed', error=EXPIRED))
+                    changed += 1
+                elif entry.get('state') == 'queued':
+                    queued.append(entry)
             if not queued:
                 continue
-            index = index if index is not None else load_index(pattern)
-            meta = index.get(chat)
             if not meta or not cli_of(meta):
                 for entry in queued:
                     save(base, dict(entry, state='failed', error='Den Chat gibt es nicht mehr.'))
                 continue
-            if chat_state(base, chat, cli_of(meta)) != 'idle':
+            snapshot = snapshot or running_snapshot()
+            if chat_state(base, chat, cli_of(meta), snapshot) != 'idle':
                 continue
             try:
                 start_resume(base, chat, meta, queued, command=command, runner=runner, now=now)

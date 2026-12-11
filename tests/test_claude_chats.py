@@ -36,8 +36,10 @@ class Fixture(unittest.TestCase):
         self.index('local_33333333-2222-3333-4444-555555555555', 'acct-b', CLI, 'Archiv', now, isArchived=True)
         self.pattern = str(self.dir / 'idx/*/*/local_*.json')
         self.started = []
-        self.busy = mock.patch.object(ca, 'session_running', return_value=False)
-        self.running = self.busy.start()
+        self.running = mock.Mock(return_value=False)  # does Claude Desktop run CHAT?
+        self.busy = mock.patch.object(cc, 'running_snapshot',
+                                      side_effect=lambda: ({CHAT} if self.running.return_value else set(), set()))
+        self.busy.start()
 
     def tearDown(self):
         self.busy.stop()
@@ -53,11 +55,19 @@ class Fixture(unittest.TestCase):
     def transcript(self, *lines):
         (self.projects / '-repo' / f'{CLI}.jsonl').write_text(''.join(line + '\n' for line in lines))
 
+    def answer_in_transcript(self, *pairs):
+        at = time.time() + 1
+        lines = []
+        for i, (sent, reply) in enumerate(pairs):
+            lines.append(event('user', cc.PREFIX + sent, iso(at + 2 * i), turnOrigin='sdk'))
+            lines.append(event('assistant', [{'type': 'text', 'text': reply}], iso(at + 2 * i + 1)))
+        self.transcript(*lines)
+
     def runner(self, args, cwd, prompt, log, unit):
         self.started.append({'args': args, 'cwd': cwd, 'prompt': Path(prompt).read_text(), 'unit': unit})
 
-    def send(self, text, msg=None):
-        return cc.send(self.base, CHAT, text, msg or str(uuid.uuid4()), pattern=self.pattern, runner=self.runner)
+    def send(self, text, msg=None, now=None):
+        return cc.send(self.base, CHAT, text, msg or str(uuid.uuid4()), pattern=self.pattern, runner=self.runner, now=now)
 
 
 class ListTests(Fixture):
@@ -127,7 +137,7 @@ class SendTests(Fixture):
         self.send('Später')
         self.assertEqual(cc.drain(self.base, pattern=self.pattern, runner=self.runner), 0)
         self.running.return_value = False
-        self.assertEqual(cc.drain(self.base, pattern=self.pattern, runner=self.runner), 1)
+        self.assertEqual(cc.drain(self.base, pattern=self.pattern, runner=self.runner, projects=self.projects), 1)
         self.assertEqual(self.started[0]['prompt'], cc.PREFIX + 'Später')
 
     def test_a_running_resume_blocks_a_second_writer(self):
@@ -135,8 +145,9 @@ class SendTests(Fixture):
         with mock.patch.object(cc, 'resume_alive', return_value=True):
             self.assertEqual(self.send('Zwei')[0], 'queued')
         self.assertEqual(len(self.started), 1)
+        self.answer_in_transcript(('Eins', 'Antwort'))
         with mock.patch.object(cc, 'resume_alive', return_value=False):
-            cc.drain(self.base, pattern=self.pattern, runner=self.runner)
+            cc.drain(self.base, pattern=self.pattern, runner=self.runner, projects=self.projects)
         self.assertEqual(len(self.started), 2)
         states = {e['text']: e['state'] for e in cc.records(self.base, CHAT)}
         self.assertEqual(states, {'Eins': 'delivered', 'Zwei': 'running'})
@@ -162,6 +173,34 @@ class SendTests(Fixture):
                         event('assistant', [{'type': 'text', 'text': 'A3'}], iso(now + 31)))
         view = cc.chat_view(self.base, CHAT, pattern=self.pattern, projects=self.projects)
         self.assertEqual([m['text'] for m in view['messages']], ['Eins', 'A1', 'Zwei', 'A2', 'A3'])
+
+    def test_a_resume_without_an_answer_is_reported_not_delivered(self):
+        self.send('Eins')
+        log = cc.folder(self.base, CHAT) / f'{cc.records(self.base, CHAT)[0]["id"]}.log'
+        log.write_text('Error: Not logged in. Please run /login\n')
+        with mock.patch.object(cc, 'resume_alive', return_value=False):
+            cc.drain(self.base, pattern=self.pattern, runner=self.runner, projects=self.projects)
+        entry = cc.records(self.base, CHAT)[0]
+        self.assertEqual(entry['state'], 'failed')
+        self.assertIn('Not logged in', entry['error'])
+
+    def test_a_queued_message_expires_instead_of_acting_days_later(self):
+        self.running.return_value = True
+        self.send('Alt', now=time.time() - (cc.QUEUE_HOURS + 1) * 3600)
+        self.assertIsNone(cc.claim_queued(self.base, CHAT))
+        self.assertEqual(cc.records(self.base, CHAT)[0]['state'], 'failed')
+
+    def test_a_waiter_from_before_messages_counts_as_open_not_wake(self):
+        with mock.patch.object(ca, 'waiter', return_value={'messages': False}):
+            self.assertEqual(cc.chat_state(self.base, CHAT, CLI, (set(), set())), 'open')
+            self.assertEqual(self.send('Hallo')[0], 'queued')
+        with mock.patch.object(ca, 'waiter', return_value={'messages': True}):
+            self.assertEqual(cc.chat_state(self.base, CHAT, CLI, (set(), set())), 'wake')
+        self.assertEqual(self.started, [])
+
+    def test_claude_keeps_the_end_of_a_long_turn(self):
+        self.assertTrue(cc.clip('a' * 7000 + 'FAZIT', keep_end=True).endswith('FAZIT'))
+        self.assertTrue(cc.clip('ANFANG' + 'a' * 7000).startswith('ANFANG'))
 
     def test_refuses_bad_input(self):
         for text, chat, msg in (('', CHAT, str(uuid.uuid4())), ('x' * 5000, CHAT, str(uuid.uuid4())),

@@ -1274,6 +1274,10 @@ def handler_for(app):
 def claude_chats_loop(interval=30):
     """Hand queued Desktop-chat messages to a resume once their chat's Claude process is gone."""
     from . import claude_answers, claude_chats
+    try:
+        claude_chats.load_index()  # warm the index cache: the first list after a start is then fast too
+    except Exception:
+        pass
     while True:
         try:
             claude_chats.drain(claude_answers.root())

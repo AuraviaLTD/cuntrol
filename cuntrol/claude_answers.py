@@ -138,11 +138,12 @@ def is_waiter_process(pid, started):
 
 # ---------------------------------------------------------------- waiters
 
-def register(base, chat, questions, notify, pid=None, cli=None, now=None):
-    """Write this process as the chat's waiter. `questions`: [{tool_id, question}], `notify`: [{id, asked, question}]."""
+def register(base, chat, questions, notify, pid=None, cli=None, now=None, messages=False):
+    """Write this process as the chat's waiter. `questions`: [{tool_id, question}], `notify`: [{id, asked, question}].
+    `messages`: it also takes messages written from Cuntrol (cuntrol.claude_chats); older waiters do not."""
     pid = pid or os.getpid()
     entry = {'chat': chat, 'pid': pid, 'started': start_time(pid), 'cli': cli, 'since': int(now or time.time()),
-             'questions': questions, 'notify': notify}
+             'questions': questions, 'notify': notify, 'messages': bool(messages)}
     write_json(Path(base) / 'waiters' / f'{chat}.json', entry)
     return entry
 
