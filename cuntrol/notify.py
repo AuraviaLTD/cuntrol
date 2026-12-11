@@ -1,6 +1,7 @@
 """`cuntrol notify`: put one question for the owner into Cuntrol and ring the phone.
 
     cuntrol notify -t <Projekt> -p <Frage> [--url https://…] [--details TEXT] [--key KEY] [--priority urgent|normal|low]
+                   [--area veit|auravia|projekte]
     cuntrol notify --done KEY
     cuntrol notify --answer KEY
     cuntrol notify --list
@@ -386,6 +387,9 @@ def main(argv=None):
     parser.add_argument('--priority', '--prio', choices=PRIORITIES,
                         help='urgent (Dringend), normal (Standard) oder low (Egal: eingeklappt, kein Push)')
     parser.add_argument('--urgency', choices=URGENCIES, help='älterer Name; critical = dringend mit Frist')
+    parser.add_argument('--area', choices=('veit', 'auravia', 'projekte'),
+                        help='wer die Karte sieht: veit (nur Veit), auravia (Finanzen/Recht, nur Veit), '
+                             'projekte (auch Luka). Ohne Angabe ordnen Regeln zu; privat geht immer vor.')
     parser.add_argument('--source', default='cuntrol notify', help='wer die Karte anlegt (für den Nachweis)')
     parser.add_argument('--done', metavar='KEY', help='Karte mit dieser Kennung (oder ID) als erledigt markieren')
     parser.add_argument('--answer', metavar='KEY', help='Veits Antwort auf diese Karte ausgeben (Exit 2: noch keine); '
@@ -431,6 +435,8 @@ def main(argv=None):
         urgency = args.priority or args.urgency or 'normal'
         details = sys.stdin.read() if args.details == '-' else args.details
         record = build(args.project, args.question, args.url, details, args.key, urgency, args.next_step, args.source)
+        if args.area:
+            record['area'] = args.area
         files = [Path(f).expanduser() for f in args.file]
         for f in files:
             if not usable(f):

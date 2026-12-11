@@ -174,6 +174,33 @@ For a convenient private launch, run `python3 -m cuntrol.launch --state
 /path/to/private/state` and open its two-minute, single-use link. The normal
 localhost URL works in that browser afterward. No long-lived key goes in the URL.
 
+## Areas and members (Luka)
+
+Every card has one area (`cuntrol/areas.py`): **veit** (private life: Berlin flat,
+Strom, Wasser, Mahnungen, health, private money), **auravia** (Auravia finance, tax,
+banking, contracts, law) or **projekte** (NEBULITE, HELIO, enchant.art, FanClave, …).
+The rules fail closed: a card is a project card only when its project is on the
+project list and nothing in it points to money, law or private life; anything
+unknown is **veit**. A record may set `area` (`cuntrol notify --area veit|auravia|projekte`)
+but can only make a card more private. The owner moves single cards with
+`"areas": {"overrides": {"<card id>": "projekte"}}` in the private config.
+The owner's cockpit shows the area on each hidden card and filters by area.
+
+A member is configured as `"users": {"luka": {"name": "Luka", "areas": ["projekte"]}}`.
+Members have their own key and session (`<state>/users/<id>.json`), never the owner's.
+The server, not the UI, enforces:
+
+- snapshot, events and attachments contain only cards in the member's areas;
+- a member may mark seen, set priority, archive (their own state) and answer; every
+  answer reaches the agent as `Antwort von <Name>: …`;
+- everything else is refused with 403: inbox, Android API, machines, usage, Telegram,
+  deployments, lanes, GPU, pairing, direct actions and Codex approvals.
+
+Invite: `python -m cuntrol.users invite luka --origin https://cuntrol.lol` writes a
+single-use sign-in link (valid 7 days) to `<state>/users/luka-invite.txt`.
+`python -m cuntrol.users revoke luka` issues new keys (restart the service; all of the
+member's devices are signed out).
+
 ## Phone or another desktop, privately over Tailscale
 
 Install and connect Tailscale on both devices in the same tailnet. Keep Cuntrol

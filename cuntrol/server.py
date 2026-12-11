@@ -54,10 +54,23 @@ from .orchestrator import Orchestrator
 from .proxy import LaneOrigins
 from .coding_gpu import CodingGPU
 from .coding_ide import CodingIDE
+from . import areas as card_areas
+from .users import Members, OWNER
 
 WEB = Path(__file__).resolve().parent / 'web'
 FRONTEND_ASSETS = ('index.html', 'i18n.js', 'cardfilter.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'deployments.js', 'orchestrator.js', 'style.css', 'manifest.webmanifest', 'sw.js')
 LANE_HEALTH_SECONDS = 30
+
+
+# What a member (cuntrol/users.py) may reach. Everything else is the owner's alone:
+# inbox, Android API, machines, usage, Telegram, deployments, lanes, GPU, pairing,
+# direct actions and Codex approvals (both act on the owner's computer).
+MEMBER_GET = frozenset({'/api/snapshot', '/api/events'})
+MEMBER_GET_PREFIXES = ('/api/attachments/',)
+MEMBER_POST = frozenset({'/api/session', '/api/seen', '/api/priority', '/api/archive', '/api/reply'})
+# Snapshot fields a member gets in place of the owner's (they describe the owner's machine).
+MEMBER_EMPTY = dict(telegram_groups=[], intake_health=None, autonomy_health=None, paperclip_projection_health=None,
+                    telegram_deleted_drafts=[], telegram_runtime={}, local_action={}, thread_error=None, goal_error=None)
 
 
 def reply_progress(reply, runtime):
@@ -121,6 +134,8 @@ class App:
         os.chmod(session_file, 0o600)
         self.session = session_file.read_text().strip()
         self.csrf = secrets.token_urlsafe(32)
+        # Members (Luka): own keys and sessions, limited to their areas.
+        self.members = Members(config, state)
         # The inbox (owner questions from Claude chats and Phantasia) is served by
         # this cockpit under /inbox/ with the cockpit's own login and CSRF token.
         self.inbox = Inbox(config['inbox']) if config.get('inbox') else None
@@ -534,15 +549,15 @@ class App:
             message = 'Direkte Antworten sind für diese Karte noch nicht eingerichtet.'
         return dict(available=available, message='' if available else message)
 
-    def attention_peers(self, card_id, archived=False, configured=True):
+    def attention_peers(self, card_id, archived=False, configured=True, user=OWNER):
         """Other cards that "Für mich" shows as one with this card: the same attention group
         (configured, or identical Paperclip requests) and the same visibility. A priority or
         "seen" set on one of them applies to all, or the list would just show a duplicate
         instead. `archived`: archived twins count too. `configured=False`: only identical
         Paperclip requests (archive: a configured group may join a project and its task)."""
         configured = self.config.get('attention_groups', {}) if configured else {}
-        cards = [dict(c, attention_group=configured.get(c['id'])) for c in self.store.snapshot()
-                 if archived or not c['archived']]
+        cards = [dict(c, attention_group=configured.get(c['id'])) for c in (self.store.snapshot() if user.owner else self.store.snapshot(viewer=user.id))
+                 if (archived or not c['archived']) and self.can_see(user, c)]
         groups = {c['id']: c['attention_group'] for c in cards if c['attention_group']}
         groups.update(tidy.duplicate_groups(cards))
         visibility = {c['id']: c.get('visibility') for c in cards}
@@ -552,12 +567,12 @@ class App:
         return [other for other, group in groups.items()
                 if group == key and other != card_id and visibility.get(other) == visibility.get(card_id)]
 
-    def archive_peers(self, card_id, archived):
+    def archive_peers(self, card_id, archived, user=OWNER):
         """The identical Paperclip requests an archive (or restore) of this card takes along.
         Archiving hides a Paperclip card in Cuntrol only. Configured groups stay card by card:
         one may join a project card and its task, and a project archived by hand would leave
         "Alle" for good."""
-        return self.attention_peers(card_id, archived=not archived, configured=False)
+        return self.attention_peers(card_id, archived=not archived, configured=False, user=user)
 
     def answer_offer(self, card):
         """What can be answered on this card here (cuntrol/card_answers.py)."""
@@ -578,7 +593,7 @@ class App:
         resolved = card_answers.resolve(card, offer, choice, text)
         return resolved, resolved['response']
 
-    def deliver_answer(self, card, expected, rid, resolved):
+    def deliver_answer(self, card, expected, rid, resolved, user=OWNER):
         """Deliver an answer that does not use the Codex or Paperclip reply transport:
         a notify answer (stored), an owner-ticket comment or close, an approval. (state, message)."""
         kind, text = resolved['kind'], resolved['text']
@@ -617,7 +632,7 @@ class App:
                 state, receipt = 'unknown', 'Paperclip-Zustellung unklar; aktuellen Stand prüfen.'
             self.store.finish_reply(rid, state, receipt)
         if state == 'delivered' and resolved['archive']:
-            self.archive_after_answer(card['id'], expected)
+            self.archive_after_answer(card['id'], expected, viewer=user.id)
         self.changed()
         return state, receipt
 
@@ -633,19 +648,27 @@ class App:
             return f'An die Claude-Session NEBULITE übergeben (Karte {identifier}).'
         return f'An NEBULITE_Owner übergeben ({identifier}).'
 
-    def archive_after_answer(self, card_id, expected):
+    def archive_after_answer(self, card_id, expected, viewer='owner'):
         """"Ignorieren & archivieren", "Erledigt": the owner archived with the answer."""
         with contextlib.suppress(ValueError):
-            self.store.set_archived(card_id, expected, True)
+            self.store.set_archived(card_id, expected, True, viewer=viewer)
 
-    def snapshot(self):
+    def area(self, card):
+        return card_areas.area(card, self.config)
+
+    def can_see(self, user, card):
+        return user.owner or self.area(card) in user.areas
+
+    def snapshot(self, user=OWNER):
         # Capture the revision before reading content. If a writer commits while
         # these queries run, its newer SSE revision still forces a follow-up read.
         with self.lock:
             with self.changes:
                 metadata = dict(instance_id=self.instance_id, version=self.version,
                                 frontend_version=self.frontend_version, source_error=self.error)
-        cards = self.store.snapshot()
+        cards = self.store.snapshot() if user.owner else self.store.snapshot(viewer=user.id)
+        if not user.owner:
+            cards = [c for c in cards if self.can_see(user, c)]
         action_results = self.action_events.snapshot()
         native_responses = self.native_responses.snapshot()
         feedback_turns = self.store.feedback_turns()
@@ -655,8 +678,9 @@ class App:
             cards = self.goal_state.project(cards)
             metadata['goal_error'] = self.goal_state.error
         cards = [c for c in cards if c['owner_state'] != 'removed']
-        parked = self.store.parked()
+        parked = self.store.parked() if user.owner else self.store.parked(viewer=user.id)
         for card in cards:
+            card['area'] = self.area(card)
             with self.lock:
                 card['source_error'] = self.source_error_for(card)
             card['reply_delivery'] = self.reply_delivery(card)
@@ -701,6 +725,24 @@ class App:
         for card in cards:
             if card['id'] in same:
                 card['attention_group'] = same[card['id']]
+        if not user.owner:
+            for card in cards:
+                # Nothing that acts on or reveals the owner's computer: no direct actions,
+                # no Codex approvals, no runtime of the owner's task beyond this card.
+                card['actions'] = []
+                card['chat'] = None
+                codex = card.get('codex')
+                if codex:
+                    if codex.get('content_scope') != 'card':
+                        card['codex'] = None
+                    else:
+                        codex['owner_requests'] = []
+                        for request in codex.get('requests', []):
+                            request['can_respond'] = False
+            metadata['source_error'] = 'Eine Quelle ist gerade nicht lesbar.' if metadata.get('source_error') else None
+            return dict(cards=cards, **{**metadata, **MEMBER_EMPTY}, title=self.config.get('title', 'Mein Arbeitsraum'),
+                        demo=self.config.get('demo', False), delivery_enabled=bool(self.desktop), pairing_enabled=False,
+                        orchestrator_enabled=False, csrf=self.members.csrf[user.id], user=user.public())
         return dict(cards=cards, telegram_groups=self.telegram_groups.snapshot(),
                     intake_health=intake_health(self.config),
                     autonomy_health=controller_health(self.config),
@@ -710,7 +752,7 @@ class App:
                     local_action=self.actions.snapshot(), **metadata,
                     title=self.config.get('title', 'Mein Arbeitsraum'), demo=self.config.get('demo', False),
                     delivery_enabled=bool(self.desktop), pairing_enabled=bool(self.remote_origin),
-                    orchestrator_enabled=bool(self.orchestrator), csrf=self.csrf)
+                    orchestrator_enabled=bool(self.orchestrator), csrf=self.csrf, user=user.public())
 
     def orchestrator_snapshot(self):
         lanes = self.lane_capacity()
@@ -761,12 +803,13 @@ def handler_for(app):
                 hosts.add(urlsplit(app.remote_origin).netloc)
             return self.headers.get('Host') in hosts
 
-        def session_cookie(self):
+        def session_cookie(self, user=OWNER):
             secure = '; Secure' if app.remote_origin and self.headers.get('Host') == urlsplit(app.remote_origin).netloc else ''
-            return f'cuntrol={app.session}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/{secure}'
+            value = app.session if user.owner else app.members.session(user.id)
+            return f'cuntrol={value}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/{secure}'
 
-        def session_cookies(self):
-            cookies = [self.session_cookie()]
+        def session_cookies(self, user=OWNER):
+            cookies = [self.session_cookie(user)]
             # The product rename must not revoke already authenticated devices.
             # Consume their old cookie and leave only the current cookie behind.
             if any(c.strip().startswith('worksignal=') for c in self.headers.get('Cookie', '').split(';')):
@@ -775,11 +818,23 @@ def handler_for(app):
             return cookies
 
         def authorized(self):
+            """The signed-in Principal (owner or member), or None."""
             cookies = self.headers.get('Cookie', '').split(';')
             # Both names require the same persisted secret; no new authority is
             # granted by migrating the previous name to the current session.
-            return any(hmac.compare_digest(c.strip(), name + '=' + app.session)
-                       for c in cookies for name in ('cuntrol', 'worksignal'))
+            if any(hmac.compare_digest(c.strip(), name + '=' + app.session)
+                   for c in cookies for name in ('cuntrol', 'worksignal')):
+                return OWNER
+            for c in cookies:
+                name, _, value = c.strip().partition('=')
+                if name == 'cuntrol' and value:
+                    member = app.members.by_session(value)
+                    if member:
+                        return member
+            return None
+
+        def forbidden(self):
+            return self.json(403, {'error': 'Dieser Bereich ist nur für Veit.', 'code': 'owner_only'})
 
         def origin_ok(self):
             host = self.headers.get('Host')
@@ -790,6 +845,20 @@ def handler_for(app):
             if not self.valid_host():
                 return self.json(403, {'error': 'Ungültiger Host.'})
             route = urlsplit(self.path).path
+            if route.startswith('/invite/'):
+                # A member's single-use sign-in link (python -m cuntrol.users invite).
+                with app.lock:
+                    member = app.members.redeem_invite(route[8:])
+                if not member:
+                    return self.json(403, {'error': 'Dieser Einladungslink ist abgelaufen oder wurde bereits verwendet. Bitte Veit um einen neuen.'})
+                self.send_response(303)
+                self.send_header('Location', '/')
+                self.send_header('Content-Length', '0')
+                for cookie in self.session_cookies(member):
+                    self.send_header('Set-Cookie', cookie)
+                self.security_headers()
+                self.end_headers()
+                return
             if route.startswith('/pair/'):
                 with app.lock:
                     try:
@@ -860,8 +929,11 @@ def handler_for(app):
                 return
             if route == '/health':
                 return self.json(200, {'ok': True})
-            if not self.authorized():
+            user = self.authorized()
+            if not user:
                 return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
+            if not user.owner and route not in MEMBER_GET and not route.startswith(MEMBER_GET_PREFIXES):
+                return self.forbidden()
             if route.startswith('/app/api/') and app.app_api.get(self, route):
                 return
             if app.inbox and route == '/inbox/api/state':
@@ -898,6 +970,8 @@ def handler_for(app):
                         card, _ = app.store.get(asset['card_id'])
                         if card.get('visibility') != asset['visibility']:
                             raise ValueError('Image owner changed')
+                        if not app.can_see(user, card):
+                            raise ValueError('Not in this viewer\'s areas')
                         data, mime = attachment_bytes(asset)
                     except (OSError, ValueError):
                         return self.json(404, {'error': 'Dieser Bildanhang ist nicht verfügbar.'})
@@ -945,7 +1019,7 @@ def handler_for(app):
             if route == '/api/snapshot':
                 # Active devices keep their existing HttpOnly session. A service
                 # restart never replaces this key or invalidates another device.
-                return self.json(200, app.snapshot(), self.session_cookies())
+                return self.json(200, app.snapshot(user), self.session_cookies(user))
             if route == '/api/events':
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
@@ -982,12 +1056,20 @@ def handler_for(app):
                     raise ValueError('Ungültige Anfrage.')
                 route = urlsplit(self.path).path
                 if route in ('/api/session', '/inbox/api/session'):
-                    if not isinstance(body.get('token'), str) or not hmac.compare_digest(body['token'], app.token):
-                        return self.json(401, {'error': 'Dieser Zugangsschlüssel ist ungültig.', 'code': 'invalid_access_token'})
-                    return self.json(200, {'ok': True}, self.session_cookies())
-                if not self.authorized():
+                    token = body.get('token')
+                    if isinstance(token, str) and hmac.compare_digest(token, app.token):
+                        return self.json(200, {'ok': True}, self.session_cookies())
+                    member = app.members.by_token(token) if isinstance(token, str) and route == '/api/session' else None
+                    if member:
+                        return self.json(200, {'ok': True}, self.session_cookies(member))
+                    return self.json(401, {'error': 'Dieser Zugangsschlüssel ist ungültig.', 'code': 'invalid_access_token'})
+                user = self.authorized()
+                if not user:
                     return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
-                if not hmac.compare_digest(self.headers.get('X-Cuntrol-CSRF', ''), app.csrf):
+                if not user.owner and route not in MEMBER_POST:
+                    return self.forbidden()
+                csrf = app.csrf if user.owner else app.members.csrf[user.id]
+                if not hmac.compare_digest(self.headers.get('X-Cuntrol-CSRF', ''), csrf):
                     # This rejection happens before any mutation or dispatch. The
                     # client may refresh its snapshot and retry the same request.
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
@@ -1109,13 +1191,24 @@ def handler_for(app):
                 card_id, expected = body.get('card'), body.get('revision')
                 if not isinstance(card_id, str) or not isinstance(expected, str):
                     raise ValueError('Karte oder Stand fehlt.')
+                if not user.owner:
+                    try:
+                        visible = app.can_see(user, app.store.get(card_id)[0])
+                    except (KeyError, ValueError, TypeError):
+                        visible = False
+                    if not visible:
+                        return self.json(404, {'error': 'Nicht gefunden.'})
+                    if route == '/api/reply' and isinstance(body.get('text'), str) and body['text'].strip():
+                        # The agent that reads this answer must know it is not the owner's.
+                        body = dict(body, text=f'Antwort von {user.name}: {body["text"].strip()}')
                 if app.source_error_for(card_id):
                     return self.json(409, {'error': 'Diese Quelle ist nicht aktuell lesbar. Bitte noch keine Antwort senden.'})
                 if route == '/api/priority':
                     # Viewer state like "seen": any card, Paperclip included, no Codex owner check.
                     if 'priority' not in body:
                         raise ValueError('Die Priorität fehlt.')
-                    app.store.set_priority(card_id, expected, body['priority'], also=app.attention_peers(card_id))
+                    app.store.set_priority(card_id, expected, body['priority'], also=app.attention_peers(card_id, user=user),
+                                           viewer=user.id)
                     app.changed()
                     return self.json(200, {'ok': True})
                 if route == '/api/open-chat':
@@ -1132,9 +1225,12 @@ def handler_for(app):
                     resolved, response = app.resolve_answer(card, body.get('choice'), body.get('text', ''),
                                                             body.get('paperclip_response'))
                     if resolved:
+                        prefix = f'Antwort von {user.name}: '
+                        if not user.owner and resolved.get('text') and prefix not in resolved['text']:
+                            resolved['text'] = prefix + resolved['text']
                         if resolved['kind'] != 'reply':
                             rid = str(uuid.UUID(body.get('id', '')))
-                            state, message = app.deliver_answer(card, expected, rid, resolved)
+                            state, message = app.deliver_answer(card, expected, rid, resolved, user=user)
                             return self.json(200 if state == 'delivered' else 409,
                                              {'ok': state == 'delivered', 'id': rid, 'state': state,
                                               **({} if state == 'delivered' else {'error': message})})
@@ -1185,7 +1281,8 @@ def handler_for(app):
                     archived = body.get('archived')
                     if not isinstance(archived, bool):
                         raise ValueError('Der Archivstatus muss wahr oder falsch sein.')
-                    app.store.set_archived(card_id, expected, archived, also=app.archive_peers(card_id, archived))
+                    app.store.set_archived(card_id, expected, archived, also=app.archive_peers(card_id, archived, user=user),
+                                           viewer=user.id)
                     app.changed()
                     return self.json(200, {'ok': True})
                 if route == '/api/action-retry':
@@ -1216,11 +1313,11 @@ def handler_for(app):
                     if not isinstance(seen, bool):
                         raise ValueError('Der Gesehen-Status muss wahr oder falsch sein.')
                     # The whole attention group: "Für mich" shows it as one decision.
-                    peers = app.attention_peers(card_id, archived=True)
+                    peers = app.attention_peers(card_id, archived=True, user=user)
                     if seen:
-                        app.store.mark_seen(card_id, expected, also=peers)
+                        app.store.mark_seen(card_id, expected, also=peers, viewer=user.id)
                     else:
-                        app.store.unmark_seen(card_id, expected, also=peers)
+                        app.store.unmark_seen(card_id, expected, also=peers, viewer=user.id)
                     app.changed()
                     return self.json(200, {'ok': True})
                 if route == '/api/codex-request':
@@ -1258,7 +1355,7 @@ def handler_for(app):
                         else:
                             app.deliver_reply(card, expected, text, rid)
                         if archive_after and app.store.reply_state(rid) == 'delivered':
-                            app.archive_after_answer(card_id, expected)
+                            app.archive_after_answer(card_id, expected, viewer=user.id)
                         app.changed()
                     return self.json(200, {'ok': True, 'id': rid})
                 return self.json(404, {'error': 'Nicht gefunden.'})

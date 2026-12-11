@@ -576,3 +576,10 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 /* "Für mich": seen and archived decisions, collapsed at the bottom */
 .for-later{margin-top:32px;border-top:1px solid var(--line)}.for-later summary{cursor:pointer;list-style:none}.for-later summary::-webkit-details-marker{display:none}.for-later summary::before{content:"▸";color:var(--muted)}.for-later[open]>summary::before,.for-later-archive[open]>summary::before{content:"▾"}.for-later-archive{margin-top:8px}.parked-note{margin:8px 0 0}
 .result-file{display:inline-flex;gap:8px;align-items:baseline;margin-top:8px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;color:var(--ink);text-decoration:none;font-weight:600}.result-file small{color:var(--muted);font-weight:400}.result-file:hover{background:var(--surface)}
+
+#area-filter{min-width:150px}
+.area-tag{font-weight:700}
+/* Members (Luka) see their areas only; the owner's machine tools are hidden (the server refuses them anyway). */
+.member #machine-telemetry,.member #usage-panel,.member #usage-compact,.member #pair-device,.member #nav-orchestrator,
+.member [data-view="deployments"],.member [data-view="telegram"],.member a[href="/coding-gpu"],.member a[href="/inbox/"],
+.member .direct-actions{display:none!important}

@@ -2,6 +2,8 @@
 import json
 import hashlib
 import re
+
+from .areas import AREAS
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -11,7 +13,7 @@ from .attachments import normalize_attachments
 FIELDS = ('id', 'title', 'project', 'kind', 'status', 'outcome', 'next', 'waiting_on',
           'needs_owner', 'thread_id', 'paperclip_issue_id', 'paperclip_owner_agent_id', 'verified_at', 'visibility', 'evidence', 'depends_on', 'parent_id', 'choices', 'actions', 'attachments',
           'urgency', 'due_at', 'due_on', 'source_url', 'details', 'mail_preview', 'mail_from', 'mail_to', 'mail_subject', 'mail_status',
-          'paperclip_confirmation', 'paperclip_questions', 'paperclip_execution', 'paperclip_decision')
+          'paperclip_confirmation', 'paperclip_questions', 'paperclip_execution', 'paperclip_decision', 'area')
 STATUSES = {'To-Do', 'In Progress', 'Waiting', 'BLOCKER', 'Done', 'Failed'}
 URGENCIES = {'normal', 'urgent', 'critical', 'low'}
 MAIL_STATUSES = {'draft', 'approved', 'sending', 'sent', 'failed', 'unknown'}
@@ -115,6 +117,8 @@ def read_records(config, attachments=None):
             if source.get('kinds') and raw.get('kind') not in source['kinds']:
                 continue
             card = {k: raw[k] for k in FIELDS if k in raw}
+            if 'area' in card and card['area'] not in AREAS:
+                raise RecordFieldError('Der Bereich area muss veit, auravia oder projekte sein.')
             if 'urgency' in card and (not isinstance(card['urgency'], str) or card['urgency'] not in URGENCIES):
                 raise RecordFieldError('Die Dringlichkeit urgency muss normal, urgent, critical oder low sein.')
             # Omitted urgency stays absent in storage, preserving existing revisions/read state.
