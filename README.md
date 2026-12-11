@@ -257,6 +257,10 @@ request) and lets you write into it. A message travels as an op
   CLI uses the Claude Code sign-in (`claude auth status`), which can differ from the account
   selected in Claude Desktop.
 
+The `cuntrol` command runs an installed copy of `notify.py`. After changing it, install it
+again with `install -m 644 cuntrol/notify.py ~/.local/share/cuntrol-notify/notify.py`.
+Otherwise `--answer chatmsg-…` finds nothing.
+
 A chat never gets a second writer. Transcript lines that look like credentials are masked
 before they leave srv0.
 
