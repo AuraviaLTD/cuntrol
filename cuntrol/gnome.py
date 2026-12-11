@@ -69,6 +69,8 @@ def load_config(path):
         'poll': max(2, int(cfg.get('poll', 15))),  # the cheap inbox count
         'confirm': cfg.get('confirm', True) is not False,
         'buttons': min(2, max(0, int(cfg.get('buttons', 2)))),
+        # Question banners stay on screen until clicked or closed (GNOME times out all but urgent ones).
+        'sticky': cfg.get('sticky', True) is not False,
         'app_id': app_id,
         'state': str(Path(cfg.get('state', Path.home() / '.local/state/cuntrol-desktop' / app_id)).expanduser()),
     }
@@ -364,7 +366,7 @@ class DesktopApp(Adw.Application):
             if len(q['options']) > shown:
                 body += '\n' + '\n'.join(rest)
         n.set_body(body[:600])
-        n.set_priority(Gio.NotificationPriority.HIGH if q['urgent'] else Gio.NotificationPriority.NORMAL)
+        n.set_priority(self.priority(q['urgent']))
         n.set_icon(Gio.ThemedIcon.new(self.get_application_id()))
         key = GLib.Variant('s', q['key'])
         if q['answer']:
@@ -377,20 +379,36 @@ class DesktopApp(Adw.Application):
             n.set_default_action_and_target('app.show', key)
             n.add_button_with_target('Im Chat öffnen', 'app.chat', key)
         elif q['dismiss']:
-            n.set_default_action_and_target('app.link', key)
+            n.set_default_action_and_target('app.show', key)
             n.add_button_with_target('Öffnen', 'app.link', key)
             n.add_button_with_target('Ausblenden', 'app.dismiss', key)
         else:
-            n.set_default_action_and_target('app.link', key)
+            n.set_default_action_and_target('app.show', key)
             n.add_button_with_target('Im Cockpit öffnen', 'app.link', key)
         self.send_notification(q['key'], n)
         self.shown.add(q['key'])
+
+    def priority(self, urgent):
+        """URGENT keeps a GNOME banner up until it is clicked or closed; with banners off (Do Not
+        Disturb) it would still break through, so then the old priorities apply."""
+        if self.config['sticky'] and self.banners_on():
+            return Gio.NotificationPriority.URGENT
+        return Gio.NotificationPriority.HIGH if urgent else Gio.NotificationPriority.NORMAL
+
+    def banners_on(self):
+        try:
+            source = Gio.SettingsSchemaSource.get_default()
+            if source and source.lookup('org.gnome.desktop.notifications', True):
+                return Gio.Settings.new('org.gnome.desktop.notifications').get_boolean('show-banners')
+        except GLib.Error:
+            pass
+        return True
 
     def notify_batch(self, post):
         n = Gio.Notification.new(f'{len(post)} neue Fragen in Cuntrol')
         n.set_body('\n'.join(f"{q['title']}: {first_line(q['text'], 80)}" for q in post[:BATCH]) + '\n…')
         n.set_icon(Gio.ThemedIcon.new(self.get_application_id()))
-        n.set_priority(Gio.NotificationPriority.HIGH if any(q['urgent'] for q in post) else Gio.NotificationPriority.NORMAL)
+        n.set_priority(self.priority(any(q['urgent'] for q in post)))
         n.set_default_action('app.list')
         n.add_button('Alle zeigen', 'app.list')
         self.send_notification('batch', n)
@@ -411,12 +429,8 @@ class DesktopApp(Adw.Application):
 
     def on_show(self, _action, param):
         q = self.lookup(self.on_show, param.get_string())
-        if not q:
-            return
-        if q['answer'] or q['open_chat']:
-            self.open_window(q)
-        else:
-            self.open_link(q)
+        if q:
+            self.open_window(q)  # the whole card, not the banner text again
 
     def on_choose(self, _action, param):
         value = param.get_string()
@@ -546,6 +560,7 @@ class AnswerWindow(Adw.Window):
         question.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         question.add_css_class('body')
         box.append(question)
+        self.add_details(box, q)
 
         answerable = bool(q['answer'])
         if q['options'] and answerable:
@@ -608,12 +623,24 @@ class AnswerWindow(Adw.Window):
         if answerable:
             self.send_button = Gtk.Button(label='Senden', css_classes=['suggested-action'])
             self.send_button.connect('clicked', lambda *_: self.send())
-        else:
+        elif q['open_chat']:
             self.send_button = Gtk.Button(label='Im Chat öffnen', css_classes=['suggested-action'])
             self.send_button.connect('clicked', lambda *_: app.on_chat(None, GLib.Variant('s', self.q['key'])))
+        else:
+            if q['dismiss']:
+                hide = Gtk.Button(label='Ausblenden')
+                hide.connect('clicked', lambda *_: (app.on_dismiss(None, GLib.Variant('s', self.q['key'])), self.close()))
+                buttons.append(hide)
+            link.set_visible(False)  # the main button below does the same
+            self.send_button = Gtk.Button(label='Im Posteingang öffnen' if q['area'] == 'inbox' else 'Im Cockpit öffnen',
+                                          css_classes=['suggested-action'])
+            self.send_button.connect('clicked', lambda *_: app.open_link(self.q))
         buttons.append(self.send_button)
         box.append(buttons)
-        view.set_content(box)
+        # Long cards scroll; short ones keep the window small.
+        scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                      max_content_height=720, child=box)
+        view.set_content(scroller)
         self.set_content(view)
         self.set_default_widget(self.send_button)
 
@@ -631,6 +658,31 @@ class AnswerWindow(Adw.Window):
             self.text.grab_focus()
         else:
             self.send_button.grab_focus()
+
+    @staticmethod
+    def add_details(box, q):
+        """Everything the card says beyond the banner: status, details, source, links, attachments."""
+        rows = q.get('info') or []
+        links = q.get('links') or []
+        if not rows and not links:
+            return
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for label, text in rows:
+            head = Gtk.Label(label=label, xalign=0)
+            head.add_css_class('caption-heading')
+            head.add_css_class('dim-label')
+            body = Gtk.Label(label=text, wrap=True, xalign=0, selectable=True, max_width_chars=64)
+            body.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            part.append(head)
+            part.append(body)
+            details.append(part)
+        if links:
+            flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3, column_spacing=6, row_spacing=6)
+            for label, url in links:
+                flow.append(Gtk.LinkButton(uri=url, label=short(label, 40), halign=Gtk.Align.START))
+            details.append(flow)
+        box.append(details)
 
     def select(self, option):
         if 0 <= option < len(self.radios):

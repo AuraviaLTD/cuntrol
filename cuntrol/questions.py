@@ -486,6 +486,51 @@ def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
+def _when(value):
+    """An ISO time or epoch seconds as local "11.12. 14:05", else ''."""
+    from datetime import datetime
+    try:
+        if isinstance(value, (int, float)):
+            moment = datetime.fromtimestamp(value)
+        elif isinstance(value, str) and value:
+            moment = datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone()
+        else:
+            return ''
+    except (ValueError, OverflowError, OSError):
+        return ''
+    return moment.strftime('%d.%m.%Y %H:%M')
+
+
+def _absolute(base, url):
+    if not isinstance(url, str) or not url:
+        return ''
+    if url.startswith(('http://', 'https://', 'file://')):
+        return url
+    return base + url if url.startswith('/') else ''
+
+
+def _info(*pairs, shown=()):
+    """[label, text] rows for the detail window: empty ones and repeats of the question text left out."""
+    seen = {s.strip() for s in shown if s}
+    rows = []
+    for label, text in pairs:
+        text = text.strip() if isinstance(text, str) else ''
+        if text and text not in seen:
+            seen.add(text)
+            rows.append([label, text])
+    return rows
+
+
+def _attachment_links(base, card):
+    links = []
+    for a in card.get('attachments') or []:
+        if isinstance(a, dict):
+            url = _absolute(base, a.get('url') or a.get('path') or a.get('href'))
+            if url:
+                links.append([_text(a, 'title') or _text(a, 'name') or {'image': 'Bild', 'video': 'Video'}.get(a.get('type'), 'Datei'), url])
+    return links
+
+
 def inbox_open(card):
     """The web inbox's rule: open, not hidden, and no answer recorded for this instance."""
     return (card.get('needs_owner') is True and card.get('dismissed') is not True and card.get('kind') != 'Project'
@@ -529,6 +574,12 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
                      answer='inbox' if c.get('answerable') is True else None)
         else:
             continue  # anything new: shown in the inbox, never rung
+        chat = kind == 'claude'  # "next" and the chat name only repeat the window title and its chat button
+        q['info'] = _info(('Frage', _text(c, 'title')), ('Stand', _text(c, 'outcome')),
+                          ('Nächster Schritt', '' if chat else _text(c, 'next')), ('Projekt', _text(c, 'project')),
+                          ('Gefragt', _when(c.get('asked_at'))), shown=[q['text'], q['title']])
+        q['links'] = [[label, url] for label, url in (('Fall öffnen', _absolute(base, c.get('case_url'))),
+                                                      ('Seite öffnen', _absolute(base, c.get('page_url')))) if url]
         out.append(q)
     cockpit = data.get('cockpit') or {}
     cards = [c for c in cockpit.get('cards') or [] if isinstance(c, dict) and isinstance(c.get('id'), str)]
@@ -553,6 +604,15 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
             'answer': 'reply' if reply else None, 'open_chat': False, 'dismiss': False,
             'url': f'{base}/?view=inbox' + ('&scope=private' if private else ''),
             'choice_ids': [ids.get(label) for label in choices] if reply and ids else [],
+            'info': _info(('Stand', _text(c, 'outcome')), ('Details', _text(c, 'details')),
+                          ('Mail', ' · '.join(filter(None, [_text(c, 'mail_subject'), _text(c, 'mail_from') and 'von ' + _text(c, 'mail_from')]))),
+                          ('Mail-Auszug', _text(c, 'mail_preview')),
+                          ('Wartet auf', _text(c, 'waiting_on')), ('Fällig', _text(c, 'due_on') or _when(c.get('due_at'))),
+                          ('Bisherige Antworten', '\n'.join(_text(r, 'text') or _text(r, 'label') for r in attention.replies(c)[-3:])),
+                          ('Quelle', _text(c, 'evidence')), ('Geändert', _when(c.get('changed_at'))),
+                          shown=[_text(c, 'title'), _text(c, 'next')]),
+            'links': [[label, url] for label, url in [['Quelle öffnen', _absolute(base, c.get('source_url'))]] if url]
+                     + _attachment_links(base, c),
         })
     return out
 

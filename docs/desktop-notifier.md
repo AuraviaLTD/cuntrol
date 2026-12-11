@@ -15,8 +15,19 @@ One notification per new question, under the app id `lol.cuntrol.Desktop`.
 | Support decision (Phantasia) | up to two options (the recommended one first) and "Antworten …" | answer window |
 | Cockpit decision with a reply route ("Für mich", only new ones: seen or archived wait under "Für später") | up to two choices and "Antworten …" | answer window |
 | Claude Desktop question | "Im Chat öffnen" | window with the question |
-| Alarm, to-do | "Öffnen" (inbox page), "Ausblenden" | inbox page |
-| Cockpit card without a reply route, Paperclip form | "Im Cockpit öffnen" | cockpit |
+| Alarm, to-do | "Öffnen" (inbox page), "Ausblenden" | window with the card |
+| Cockpit card without a reply route, Paperclip form | "Im Cockpit öffnen" | window with the card |
+
+A click on the text always opens a window with the whole card, not the banner
+text again: status (`outcome`), details, mail, who it waits on, due date,
+earlier answers, source, when it was asked, and links to the source page and the
+card's attachments. Its main button answers, opens the chat, or opens the card
+in the inbox or cockpit.
+
+Question banners stay on screen until they are clicked or closed: they go out
+with priority *urgent*, the only one GNOME does not time out. With banners
+switched off (Do Not Disturb) they use the old priorities, so they do not break
+through. `"sticky": false` in the config brings back the timed banners.
 
 GNOME shows at most three buttons. All options are listed in the notification
 text, and the answer window shows them all.

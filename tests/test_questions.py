@@ -62,6 +62,24 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(q['options'], ['Ja, freigeben', 'Nein, warten'])  # positive first, as on the card
         self.assertEqual(q['text'], 'Ship it?\nDecide')
 
+    def test_the_detail_window_gets_the_whole_card_not_the_banner_again(self):
+        claude = {'id': 'claude:x', 'type': 'claude', 'needs_owner': True, 'title': 'Deploy?', 'chat_title': 'Chat',
+                  'project': 'demo', 'outcome': 'Build is green, staging checked.', 'next': 'Im Chat beantworten.',
+                  'instance_key': 'k', 'asked_at': '2026-12-10T07:07:43Z'}
+        [c] = Q.questions_of(sync([claude]))
+        info = dict(c['info'])
+        self.assertEqual(info['Stand'], 'Build is green, staging checked.')
+        self.assertNotIn('Frage', info)  # the question itself is already the window's text
+        self.assertTrue(info['Gefragt'].startswith('10.12.2026'))
+        card = cockpit(outcome='Ship it?', details='Asked in chat X.', evidence='Quelle: cuntrol notify',
+                       source_url='https://example.test/thread', waiting_on='Veit',
+                       attachments=[{'type': 'image', 'title': 'Shot', 'url': '/files/a.png'}, {'type': 'metrics'}])
+        [q] = Q.questions_of(sync(cards=[card]), 'http://127.0.0.1:1')
+        info = dict(q['info'])
+        self.assertNotIn('Stand', info)  # same as the title
+        self.assertEqual((info['Details'], info['Quelle'], info['Wartet auf']), ('Asked in chat X.', 'Quelle: cuntrol notify', 'Veit'))
+        self.assertEqual(q['links'], [['Quelle öffnen', 'https://example.test/thread'], ['Shot', 'http://127.0.0.1:1/files/a.png']])
+
     def test_cockpit_cards_that_are_not_owner_questions(self):
         cards = [cockpit('done', status='Done'), cockpit('archived', archived=True),
                  cockpit('working', codex={'state': 'active'}),
