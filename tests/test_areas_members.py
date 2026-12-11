@@ -10,6 +10,7 @@ import uuid
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from cuntrol import areas
 from cuntrol.server import App, handler_for
@@ -34,7 +35,9 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual('projekte', self.a('NEBULITE C2842', 'Kein Ersatz-Controller verschickt'))
         self.assertEqual('projekte', self.a('Outreach HELIO', '6 HELIO-Nachrichten senden?'))
         self.assertEqual('projekte', self.a('Paperclip', 'AUR-253 · FanClave: deploy review and verify Kimberly search'))
-        self.assertEqual('projekte', self.a('HELIO', 'Private Telegram-Eingänge: HELIO'))
+        # Veit's own Telegram channel to a project thread stays his.
+        self.assertEqual('veit', self.a('HELIO', 'Private Telegram-Eingänge: HELIO'))
+        self.assertEqual('veit', self.a('NEBULITE', 'Kunde fragt', mail_preview={'body': 'Bitte an meine Mietwohnung'}))
         # A weak word does not hide a project card.
         self.assertEqual('projekte', self.a('NEBULITE Instagram', 'nebulite.berlin hat kein IG mehr verbunden'))
         self.assertEqual('projekte', self.a('nebulite', 'NEBULITE #6899: Zahlung und Carrier-Übergabe bestätigt'))
@@ -62,7 +65,8 @@ class ClassifyTests(unittest.TestCase):
                                ('NEBULITE', 'AUR-68 · NEBULITE: PayPal and Klarna in lexoffice'),
                                ('Paperclip', 'AUR-384 · Finance: LIQUIDA/FedEx-Rechnung korrigieren'),
                                ('Finanzen / AGP', 'AGP-Rechnung GAS36622'),
-                               ('DHL-Schlichtung', 'Schlichtungsantrag gesendet')]:
+                               ('DHL-Schlichtung', 'Schlichtungsantrag gesendet'),
+                               ('NEBULITE', 'AUR-430 · NEBULITE: FulfillmentSMS-Septemberrechnung prüfen')]:
             self.assertEqual('auravia', self.a(project, title), (project, title))
 
     def test_unknown_fails_closed(self):
@@ -102,10 +106,12 @@ class MemberHTTPTests(unittest.TestCase):
                  card(id='p2', project='HELIO', title='HELIO-Ständer dimensionieren'),
                  card(id='v1', project='private', title=f'Vattenfall-Sperre Berlin {CANARY_VEIT}', details=CANARY_VEIT,
                       attention_group=None),
-                 card(id='a1', project='Cash & Finance', title=f'Steuer Q3 {CANARY_AUR}', outcome=CANARY_AUR)]
+                 card(id='a1', project='Cash & Finance', title=f'Steuer Q3 {CANARY_AUR}', outcome=CANARY_AUR),
+                 {k: v for k, v in card(id='notify-p3', project='HELIO', title='HELIO: Darf ich mergen?',
+                                        outcome='Darf ich mergen? Empfehlung: ja').items() if k != 'thread_id'}]
         for c in cards:
             (source / f"{c['id']}.json").write_text(json.dumps(c))
-        self.config = {'demo': True, 'sources': [{'path': str(source), 'visibility': 'private'}],
+        self.config = {'demo': True, 'sources': [{'path': str(source), 'visibility': 'private', 'replies': False}],
                        'users': {'luka': {'name': 'Luka', 'areas': ['projekte']}},
                        # p1 and v1 are one attention group: Luka's "seen" must not reach v1.
                        'attention_groups': {'p1': 'g', 'v1': 'g'}}
@@ -169,13 +175,13 @@ class MemberHTTPTests(unittest.TestCase):
         status, text, _, _ = self.raw('GET', '/api/snapshot', cookie=cookie)
         self.assertEqual(200, status)
         snap = json.loads(text)
-        self.assertEqual({'p1', 'p2'}, {c['id'] for c in snap['cards']})
+        self.assertEqual({'p1', 'p2', 'notify-p3'}, {c['id'] for c in snap['cards']})
         self.assertNotEqual(self.app.csrf, snap['csrf'])
         self.assert_clean(text, 'snapshot')
         self.assertTrue(all(c['actions'] == [] for c in snap['cards']))
         owner = json.loads(self.raw('GET', '/api/snapshot', cookie=self.owner())[1])
-        self.assertEqual({'p1', 'p2', 'v1', 'a1'}, {c['id'] for c in owner['cards']})
-        self.assertEqual({'p1': 'projekte', 'p2': 'projekte', 'v1': 'veit', 'a1': 'auravia'},
+        self.assertEqual({'p1', 'p2', 'v1', 'a1', 'notify-p3'}, {c['id'] for c in owner['cards']})
+        self.assertEqual({'p1': 'projekte', 'p2': 'projekte', 'v1': 'veit', 'a1': 'auravia', 'notify-p3': 'projekte'},
                          {c['id']: c['area'] for c in owner['cards']})
         self.assertTrue(owner['user']['owner'])
 
@@ -241,10 +247,49 @@ class MemberHTTPTests(unittest.TestCase):
 
     def test_attachments_of_hidden_cards_are_refused(self):
         cookie = self.luka()
-        self.app.attachments['img'] = {'card_id': 'v1', 'visibility': 'private', 'type': 'image'}
-        status, text, _, _ = self.raw('GET', '/api/attachments/img?scope=private', cookie=cookie)
-        self.assertEqual(404, status)
-        self.assert_clean(text, 'attachment')
+        self.app.attachments['hidden'] = {'card_id': 'v1', 'visibility': 'private', 'type': 'image'}
+        self.app.attachments['shown'] = {'card_id': 'p1', 'visibility': 'private', 'type': 'image'}
+        with patch.object(self.app, 'refresh'), patch('cuntrol.server.attachment_bytes', return_value=(b'PNG', 'image/png')):
+            self.assertEqual(200, self.raw('GET', '/api/attachments/shown?scope=private', cookie=cookie)[0])
+            status, text, _, _ = self.raw('GET', '/api/attachments/hidden?scope=private', cookie=cookie)
+            self.assertEqual(404, status)
+            self.assert_clean(text, 'attachment')
+            self.assertEqual(200, self.raw('GET', '/api/attachments/hidden?scope=private', cookie=self.owner())[0])
+
+    def test_invite_opened_by_the_owner_is_kept_and_does_not_sign_him_out(self):
+        owner = self.owner()
+        link = create_invite(self.state, 'luka', self.origin)
+        status, _, _, cookie = self.raw('GET', urlpath(link), cookie=owner)
+        self.assertEqual(409, status)
+        self.assertIsNone(cookie)
+        self.assertEqual(303, self.raw('GET', urlpath(link))[0])
+
+    def test_new_member_starts_with_the_owners_read_and_archive_state(self):
+        rows = {c['id']: c for c in self.app.store.snapshot()}
+        self.app.store.mark_seen('p2', rows['p2']['revision'], viewer='owner')
+        self.app.store.set_archived('p1', rows['p1']['revision'], True, viewer='owner')
+        self.assertTrue(self.app.store.seed_viewer('anna'))
+        anna = {c['id']: c for c in self.app.store.snapshot(viewer='anna')}
+        self.assertFalse(anna['p2']['unread'])
+        self.assertTrue(anna['p1']['archived'])
+        self.assertFalse(self.app.store.seed_viewer('anna'))
+
+    def test_member_choice_answer_names_him_and_decisions_stay_with_the_owner(self):
+        cookie = self.luka()
+        csrf = json.loads(self.raw('GET', '/api/snapshot', cookie=cookie)[1])['csrf']
+        p3 = {c['id']: c for c in self.app.store.snapshot()}['notify-p3']
+        status, text, _, _ = self.raw('POST', '/api/reply', {'card': 'notify-p3', 'revision': p3['revision'],
+                                                             'id': str(uuid.uuid4()), 'choice': 'notify:no', 'text': 'Nein'},
+                                      cookie=cookie, csrf=csrf)
+        self.assertEqual(200, status, text)
+        reply = {c['id']: c for c in self.app.store.snapshot()}['notify-p3']['replies'][0]
+        self.assertEqual('Antwort von Luka: Nein.', reply['body'])
+        # A structured Paperclip form answer has no author: owner only.
+        p1 = {c['id']: c for c in self.app.store.snapshot()}['p1']
+        status, _, _, _ = self.raw('POST', '/api/reply', {'card': 'p1', 'revision': p1['revision'], 'id': str(uuid.uuid4()),
+                                                          'text': 'x', 'paperclip_response': {'a': 1}},
+                                   cookie=cookie, csrf=csrf)
+        self.assertEqual(403, status)
 
 
 def urlpath(link):

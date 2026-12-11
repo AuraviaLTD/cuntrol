@@ -582,4 +582,4 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 /* Members (Luka) see their areas only; the owner's machine tools are hidden (the server refuses them anyway). */
 .member #machine-telemetry,.member #usage-panel,.member #usage-compact,.member #pair-device,.member #nav-orchestrator,
 .member [data-view="deployments"],.member [data-view="telegram"],.member a[href="/coding-gpu"],.member a[href="/inbox/"],
-.member .direct-actions{display:none!important}
+.member .direct-actions,.member .scope-bar,.member #area-filter{display:none!important}

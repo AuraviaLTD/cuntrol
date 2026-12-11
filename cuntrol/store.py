@@ -249,6 +249,21 @@ class Store:
     # 'returned': the writer changed it since, and `at` is when that was noticed (the
     # rule counts from there, so a reworded request does not vanish again at once).
 
+    def seed_viewer(self, viewer, source='owner'):
+        """A new viewer starts where `source` stands: the same cards seen, archived and parked.
+        Without it a new member would find every card ever written open and unread.
+        Does nothing once the viewer has any state of its own."""
+        with self.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if any(db.execute(f'SELECT 1 FROM {table} WHERE viewer=? LIMIT 1', (viewer,)).fetchone()
+                   for table in ('seen', 'archived', 'parked', 'priority')):
+                return False
+            db.execute('INSERT INTO seen SELECT ?,card,revision,seq FROM seen WHERE viewer=?', (viewer, source))
+            db.execute('INSERT INTO archived SELECT ?,card,at FROM archived WHERE viewer=?', (viewer, source))
+            db.execute('INSERT INTO parked SELECT ?,card,fingerprint,state,reason,at FROM parked WHERE viewer=?',
+                       (viewer, source))
+            return True
+
     def parked(self, viewer='owner'):
         with self.db() as db:
             return {r['card']: dict(r) for r in db.execute('SELECT * FROM parked WHERE viewer=?', (viewer,))}

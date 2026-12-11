@@ -170,6 +170,8 @@ class App:
         self.thread_lifecycle = ThreadLifecycle(adapter.get('state_db'), state / 'thread-lifecycle.json')
         self.goal_state = GoalState(adapter.get('goals_db'), adapter.get('history_db'), adapter.get('state_db'),
                                     adapter.get('goal_package'), adapter.get('master_threads'), adapter.get('master_names'))
+        for uid in self.members.by_id:
+            self.store.seed_viewer(uid)
         self._owner_cards = self.store.snapshot()
         self.source_snapshots = SourceSnapshots(self.store.runtime_cards())
         allowed_threads = set(adapter.get('allowed_threads', []))
@@ -846,7 +848,10 @@ def handler_for(app):
                 return self.json(403, {'error': 'Ungültiger Host.'})
             route = urlsplit(self.path).path
             if route.startswith('/invite/'):
-                # A member's single-use sign-in link (python -m cuntrol.users invite).
+                # A member's single-use sign-in link (python -m cuntrol.users invite). Opened in
+                # the owner's own browser (he is in CC) it must neither burn the link nor sign him out.
+                if self.authorized() is OWNER:
+                    return self.json(409, {'error': 'Du bist hier als Veit angemeldet. Dieser Einladungslink ist für ein anderes Gerät und bleibt gültig.'})
                 with app.lock:
                     member = app.members.redeem_invite(route[8:])
                 if not member:
@@ -1198,9 +1203,9 @@ def handler_for(app):
                         visible = False
                     if not visible:
                         return self.json(404, {'error': 'Nicht gefunden.'})
-                    if route == '/api/reply' and isinstance(body.get('text'), str) and body['text'].strip():
-                        # The agent that reads this answer must know it is not the owner's.
-                        body = dict(body, text=f'Antwort von {user.name}: {body["text"].strip()}')
+                    if route == '/api/reply' and body.get('paperclip_response') is not None:
+                        # A structured Paperclip form answer carries no author; only the owner gives it.
+                        return self.forbidden()
                 if app.source_error_for(card_id):
                     return self.json(409, {'error': 'Diese Quelle ist nicht aktuell lesbar. Bitte noch keine Antwort senden.'})
                 if route == '/api/priority':
@@ -1217,17 +1222,20 @@ def handler_for(app):
                     if not chat or not app.inbox:
                         raise ValueError('Zu dieser Karte gehört kein Claude-Chat.')
                     return self.json(200, app.inbox.open_chat_id(chat))
-                archive_after = False
+                archive_after, resolved = False, None
                 if route == '/api/reply':
                     card, revision = app.store.get(card_id)
                     if revision != expected:
                         raise ValueError('Die Karte hat sich geändert. Bitte den neuen Stand lesen.')
                     resolved, response = app.resolve_answer(card, body.get('choice'), body.get('text', ''),
                                                             body.get('paperclip_response'))
+                    if resolved and not user.owner:
+                        # Decisions, approvals and ticket closes are structured and carry no author:
+                        # only the owner gives them. Text answers name their author.
+                        if resolved['kind'] in ('paperclip_decision', 'paperclip_approval') or resolved.get('status'):
+                            return self.forbidden()
+                        resolved['text'] = f'Antwort von {user.name}: {resolved["text"]}'
                     if resolved:
-                        prefix = f'Antwort von {user.name}: '
-                        if not user.owner and resolved.get('text') and prefix not in resolved['text']:
-                            resolved['text'] = prefix + resolved['text']
                         if resolved['kind'] != 'reply':
                             rid = str(uuid.UUID(body.get('id', '')))
                             state, message = app.deliver_answer(card, expected, rid, resolved, user=user)
@@ -1236,6 +1244,10 @@ def handler_for(app):
                                               **({} if state == 'delivered' else {'error': message})})
                         body = dict(body, text=resolved['text'], paperclip_response=response)
                         archive_after = resolved['archive']
+                if route == '/api/reply' and not user.owner and not resolved and isinstance(body.get('text'), str) \
+                        and body['text'].strip():
+                    # The agent that reads this answer must know it is not the owner's.
+                    body = dict(body, text=f'Antwort von {user.name}: {body["text"].strip()}')
                 if route == '/api/reply' and card_id.startswith('paperclip-'):
                     if app.config.get('demo'):
                         return self.json(409, {'error': 'Demo: keine Paperclip-Zustellung.'})

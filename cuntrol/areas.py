@@ -29,7 +29,7 @@ VEIT = re.compile(r'''
   | stromzähler | \bwasser\b | wasserrechnung | \bgas\b | \balba\b | \bn26\b | \bhuk\b | \bkfz\b | \bdak\b
   | krankenkass | \barzt | hautarzt | medhelp | gesundheit | \bmahnung | \binkasso | creditreform | schufa
   | reisepass | personalausweis | führerschein | \bsina\b | \bkiras?\b | lazylance | lazy\s*lance
-  | personal\s+account | privatkonto | finanzen\s+privat | \bvisa\b | mastercard | ••\s*\d{4}
+  | personal\s+account | privatkonto | finanzen\s+privat | private\s+telegram-eingänge | \bvisa\b | mastercard | ••\s*\d{4}
 ''', re.I | re.X)
 VEIT_WEAK = re.compile(r'''(?<![.\w])berlin\b | \bprivat | personal | paphos | veitos''', re.I | re.X)
 
@@ -55,8 +55,9 @@ PROJECTS = (
 )
 # Project names that are *only* routing buckets: their cards are classified by title.
 BUCKETS = ('paperclip', 'portfolio', 'portfolio steering', 'portfolio-strategy', 'portfolio-ops', 'master', 'onboarding')
-# "Private Telegram-Eingänge: NEBULITE" and "AUR-12 · HELIO: …" name their project in the title.
-BODY_FIELDS = ('outcome', 'next', 'details', 'summary', 'blocker')
+# "AUR-12 · HELIO: …" names its project in the title.
+BODY_FIELDS = ('outcome', 'next', 'details', 'waiting_on', 'evidence', 'choices', 'mail_preview', 'mail_subject',
+               'mail_from', 'mail_to', 'paperclip_questions', 'paperclip_decision', 'paperclip_confirmation')
 TITLE_PROJECT = re.compile(r'^(?:private telegram-eingänge(?: an)?:\s*|aur-\d+\s*·\s*)([^:·]+)', re.I)
 
 
@@ -70,14 +71,15 @@ def classify(card):
     """The area the rules give: private signals first, then Auravia, then known projects, else veit."""
     project = str(card.get('project') or '')
     title = str(card.get('title') or '')
-    # "Private Telegram-Eingänge: NEBULITE" is a project group's inbox, not private life.
-    text = f'{project}\n{re.sub(r"^private telegram-eingänge:", "", title, flags=re.I)}'
+    text = f'{project}\n{title}'
     # Strong signals also count in the card's longer text; weak ones only in its name.
     body = '\n'.join(str(card.get(k) or '') for k in BODY_FIELDS)
     known = _project_of(project) or _project_of((TITLE_PROJECT.match(title) or [None, ''])[1])
     if VEIT.search(text) or VEIT.search(body) or (not known and VEIT_WEAK.search(text)):
         return 'veit'
-    if AURAVIA.search(text) or AURAVIA.search(body) or (not known and AURAVIA_WEAK.search(text)):
+    # A Paperclip ticket ("AUR-430 · NEBULITE: …-Rechnung prüfen") is a company task: its title alone decides.
+    ticket = re.match(r'aur-\d+\b', title, re.I) and AURAVIA_WEAK.search(title)
+    if AURAVIA.search(text) or AURAVIA.search(body) or ticket or (not known and AURAVIA_WEAK.search(text)):
         return 'auravia'
     if _project_of(project):
         return 'projekte'
