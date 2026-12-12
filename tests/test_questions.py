@@ -36,6 +36,8 @@ class RuleTests(unittest.TestCase):
 
     def test_support_question_is_answerable_with_its_options(self):
         [q] = Q.questions_of(sync([support()]), 'http://127.0.0.1:1')
+        self.assertEqual(q['url'].split('/inbox/')[0], 'https://cuntrol.lol')  # loopback has no browser login
+        [q] = Q.questions_of(sync([support()]), 'http://127.0.0.1:1', open_base='http://127.0.0.1:1')
         self.assertEqual((q['channel'], q['answer'], q['options'], q['recommended']), (Q.SUPPORT, 'support', ['Refund', 'Decline'], 1))
         self.assertEqual(q['title'], 'NEBULITE Support · C12 · Fictional Ltd')
         self.assertEqual(q['text'], 'Refund the order?')
@@ -74,11 +76,22 @@ class RuleTests(unittest.TestCase):
         card = cockpit(outcome='Ship it?', details='Asked in chat X.', evidence='Quelle: cuntrol notify',
                        source_url='https://example.test/thread', waiting_on='Veit',
                        attachments=[{'type': 'image', 'title': 'Shot', 'url': '/files/a.png'}, {'type': 'metrics'}])
-        [q] = Q.questions_of(sync(cards=[card]), 'http://127.0.0.1:1')
+        [q] = Q.questions_of(sync(cards=[card]), 'http://127.0.0.1:1', open_base='http://127.0.0.1:1')
         info = dict(q['info'])
         self.assertNotIn('Stand', info)  # same as the title
         self.assertEqual((info['Details'], info['Quelle'], info['Wartet auf']), ('Asked in chat X.', 'Quelle: cuntrol notify', 'Veit'))
         self.assertEqual(q['links'], [['Quelle öffnen', 'https://example.test/thread'], ['Shot', 'http://127.0.0.1:1/files/a.png']])
+
+    def test_links_open_on_the_public_address_media_load_from_loopback(self):
+        card = cockpit(source_url='http://127.0.0.1:18882/inbox/#x', attachments=[
+            {'type': 'image', 'title': 'Shot', 'url': '/api/attachments/a'},
+            {'type': 'file', 'title': 'Dev', 'url': 'http://127.0.0.1:8765/'},
+            {'type': 'file', 'title': 'Fremd', 'url': '//evil.example/x'}])
+        [q] = Q.questions_of(sync(cards=[card]), 'http://127.0.0.1:18882')
+        self.assertTrue(q['url'].startswith('https://cuntrol.lol/?view=inbox'))
+        self.assertEqual(q['links'], [['Quelle öffnen', 'https://cuntrol.lol/inbox/#x'],
+                                      ['Shot', 'https://cuntrol.lol/api/attachments/a'], ['Dev', 'http://127.0.0.1:8765/']])
+        self.assertEqual([m['url'] for m in q['media']], ['http://127.0.0.1:18882/api/attachments/a'])
 
     def test_pictures_and_videos_to_approve_come_as_media_by_their_checked_type(self):
         card = {'attachments': [

@@ -32,6 +32,8 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 DEFAULT_URL = 'http://127.0.0.1:18882'
+# Where a browser opens the cockpit: loopback has no browser login (Veit, 12.12.2026), so links go here.
+OPEN_URL = 'https://cuntrol.lol'
 DEFAULT_TOKEN = Path.home() / '.local/state/cuntrol/access-token'
 PRIORITIES = ('urgent', 'normal', 'low')  # cuntrol/priority.py; this file also runs alone
 
@@ -512,12 +514,18 @@ def _when(value):
     return moment.strftime('%d.%m.%Y %H:%M')
 
 
+LOOPBACK = re.compile(r'^https?://(?:127\.0\.0\.1|localhost|\[::1\]):18882(?=/|$)')
+
+
 def _absolute(base, url):
+    """A link a browser can open: own paths on `base`, the cockpit's own loopback address moved to `base`."""
     if not isinstance(url, str) or not url:
         return ''
+    if LOOPBACK.match(url):
+        return LOOPBACK.sub(base, url)
     if url.startswith(('http://', 'https://', 'file://')):
         return url
-    return base + url if url.startswith('/') else ''
+    return base + url if url.startswith('/') and not url.startswith('//') else ''
 
 
 def _info(*pairs, shown=()):
@@ -567,13 +575,16 @@ def inbox_open(card):
             and (card.get('sent') or {}).get('result') not in ('saved', 'unknown', 'closed', 'sending'))
 
 
-def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
+def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None, open_base=OPEN_URL):
     """Every open owner question in one sync, as dicts a frontend renders.
+
+    `base` is where this notifier fetches (media); `open_base` where a browser opens
+    the card and its links, so they land on an address with a browser login.
 
     `answered_here`: (card id, expected) pairs this notifier answered and the sync
     does not show yet; they stay out, like answers waiting in the phone's outbox.
     """
-    base = base.rstrip('/')
+    base, media_base = (open_base or base).rstrip('/'), base.rstrip('/')
     answered_here = set(answered_here)
     out = []
     for c in ((data.get('inbox') or {}).get('cards') or []):
@@ -643,7 +654,7 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
                           shown=[_text(c, 'title'), _text(c, 'next')]),
             'links': [[label, url] for label, url in [['Quelle öffnen', _absolute(base, c.get('source_url'))]] if url]
                      + _attachment_links(base, c),
-            'media': _media(base, c),
+            'media': _media(media_base, c),
         })
     return out
 

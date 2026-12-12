@@ -38,7 +38,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from .questions import (CLAUDE, COCKPIT, DEFAULT_TOKEN, DEFAULT_URL, SUPPORT, Client, LoginFailed,  # noqa: E402
+from .questions import (CLAUDE, COCKPIT, DEFAULT_TOKEN, DEFAULT_URL, OPEN_URL, SUPPORT, Client, LoginFailed,  # noqa: E402
                         Unreachable, answer_label, answer_op, dismiss_op, open_op, plan, questions_of)
 
 APP_ID = 'lol.cuntrol.Desktop'
@@ -63,6 +63,8 @@ def load_config(path):
         raise SystemExit(f'{path}: app_id ist keine gültige Anwendungs-ID.')
     return {
         'url': cfg.get('url', DEFAULT_URL),
+        # Card links open here in the browser; the loopback `url` has no browser login.
+        'open_url': cfg.get('open_url', OPEN_URL),
         'token_file': str(Path(cfg.get('token_file', DEFAULT_TOKEN)).expanduser()),
         # Full syncs: on a cockpit event, when the inbox counts move, else every `interval` seconds.
         'interval': max(5, int(cfg.get('interval', 60))),
@@ -249,7 +251,8 @@ class Worker(threading.Thread):
                     counts = self.client.counts()
                     force, self.app.force = self.app.force, False
                     if changed or force:
-                        questions = questions_of(data, self.client.url, self.app.hidden_answers())
+                        questions = questions_of(data, self.client.url, self.app.hidden_answers(),
+                                                 open_base=self.app.config['open_url'])
                         digest = hashlib.sha256(json.dumps(questions, sort_keys=True).encode()).digest()
                         if force or digest != self.digest:  # unchanged questions: no redraw, no write
                             self.digest = digest
