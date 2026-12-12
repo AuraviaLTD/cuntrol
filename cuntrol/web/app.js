@@ -2,6 +2,7 @@
 const $ = s => document.querySelector(s);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let data = {cards: []}, view = 'inbox', selected = null, selectedRevision = null, stream, sending = false, messageId = null, sentText = null;
+const AREAS=['projekte','auravia','veit'];
 let scope='all', statusFilter='all', priorityFilter='all', areaFilter='all', lowFoldOpen=false;
 const statusFilters={all:'Alle',attention:'Braucht mich',working:'In Arbeit',waiting:'Wartet',unread:'Ungesehen'};
 const viewNames={inbox:'inbox',kanban:'kanban',graph:'mindmap',mindmap:'mindmap',projects:'projects',telegram:'telegram',deployments:'deployments',orchestrator:'orchestrator',answered:'answered',changes:'changes',archived:'archived'};
@@ -13,7 +14,6 @@ readLocation();
 window.addEventListener('popstate',()=>{readLocation();$('#project-filter').value='';$('#search').value='';$('#more-nav').open=false;if(!$('#workspace').hidden)render();});
 const inScope=(c,selectedScope=scope)=>selectedScope==='all'||(c.visibility==='private'?'private':'team')===selectedScope;
 // Areas (cuntrol/areas.py): who may see a card. Members get only theirs from the server.
-const AREAS=['projekte','auravia','veit'];
 const inArea=c=>areaFilter==='all'||(c.area||'veit')===areaFilter;
 const scopedCards=()=>data.cards.filter(c=>inScope(c)&&inArea(c)&&(view==='archived'?c.archived:!c.archived));
 const archiving=new Set();
