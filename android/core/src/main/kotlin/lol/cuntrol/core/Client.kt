@@ -181,10 +181,10 @@ class CuntrolClient(
         LoginResult.Offline(e.message ?: "Keine Verbindung.")
     }
 
-    /** Use a one-time device link from "Gerät verbinden" (`…/pair/<nonce>`). */
+    /** Use a one-time device link from "Gerät verbinden" (`…/pair/<nonce>`) or a member's invite (`…/invite/<nonce>`). */
     fun pair(link: String): LoginResult = try {
         val path = URI(link.trim()).rawPath ?: ""
-        require(path.startsWith("/pair/") && path.length > "/pair/".length)
+        require(listOf("/pair/", "/invite/").any { path.startsWith(it) && path.length > it.length })
         val r = get(path)
         when {
             blockedByAccess(r) -> LoginResult.Rejected("Cloudflare Access lässt die App nicht durch. Zugangsdaten des Tunnels prüfen.")
@@ -194,7 +194,7 @@ class CuntrolClient(
     } catch (e: IOException) {
         LoginResult.Offline(e.message ?: "Keine Verbindung.")
     } catch (e: IllegalArgumentException) {
-        LoginResult.Rejected("Das ist kein Gerätelink von Cuntrol (…/pair/…).")
+        LoginResult.Rejected("Das ist kein Geräte- oder Einladungslink von Cuntrol (…/pair/… oder …/invite/…).")
     }
 
     // ------------------------------------------------------------ read

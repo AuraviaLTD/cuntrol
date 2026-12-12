@@ -79,10 +79,11 @@ object Repo {
 
     suspend fun connect(baseUrl: String, accessId: String, accessSecret: String, credential: String): String? = withContext(Dispatchers.IO) {
         val value = credential.trim()
-        val pairing = value.startsWith("http") && "/pair/" in value
+        val marker = listOf("/pair/", "/invite/").firstOrNull { value.startsWith("http") && it in value }
+        val pairing = marker != null
         // The device link names the cockpit's pairing origin, which may be tailnet-only.
         // The address field wins; the link's own origin is used only when it is empty.
-        settings.baseUrl = baseUrl.ifBlank { if (pairing) value.substringBefore("/pair/") else Settings.DEFAULT_URL }
+        settings.baseUrl = baseUrl.ifBlank { if (marker != null) value.substringBefore(marker) else Settings.DEFAULT_URL }
         settings.accessClientId = accessId
         settings.accessClientSecret = accessSecret
         settings.session = null

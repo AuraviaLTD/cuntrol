@@ -153,6 +153,8 @@ class SyncData(val json: JSONObject) {
     val inbox: JSONObject? = json.obj("inbox")
     val csrf: String = json.str("csrf") ?: cockpit.text("csrf")
     val demo: Boolean = cockpit.bool("demo") == true
+    /** A member (Luka), not Veit: only project cards, no Posteingang and no Claude chats (cuntrol/users.py). */
+    val member: Boolean = cockpit.obj("user")?.bool("owner") == false
     val sourceError: String? = cockpit.str("source_error")
     val cards: List<CockpitCard> = cockpit.arr("cards").objects().map(::CockpitCard)
     val inboxCards: List<InboxCard> = (inbox?.arr("cards")?.objects() ?: emptyList()).map(::InboxCard)

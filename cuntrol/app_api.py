@@ -54,9 +54,12 @@ from .desktop import DeliveryError
 from .inbox import InstanceChanged
 from .paperclip_reply import ReplyError as PaperclipReplyError, deliver as deliver_paperclip_reply, validate_local_card
 from .paperclip_response import validate_response
+from .users import OWNER
 validate_paperclip_response = validate_response
 
 KINDS = ('reply', 'archive', 'seen', 'priority', 'inbox_answer', 'inbox_open', 'inbox_dismiss', 'claude_message')
+# A member (Luka) acts on cockpit cards only: no Posteingang, no Claude Desktop chats.
+MEMBER_KINDS = ('reply', 'archive', 'seen', 'priority')
 # Push goes only to these fixed Google endpoints, whatever the stored files say.
 GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 FCM_SEND_URL = 'https://fcm.googleapis.com/v1/projects/{}/messages:send'
@@ -98,8 +101,11 @@ class AppApi:
                 state TEXT, result TEXT, message TEXT, at REAL, done_at REAL);
               CREATE INDEX IF NOT EXISTS ops_at ON ops(at);
             ''')
-            if 'client' not in {r[1] for r in db.execute('PRAGMA table_info(ops)')}:
+            columns = {r[1] for r in db.execute('PRAGMA table_info(ops)')}
+            if 'client' not in columns:
                 db.execute("ALTER TABLE ops ADD COLUMN client TEXT NOT NULL DEFAULT ''")
+            if 'user' not in columns:
+                db.execute("ALTER TABLE ops ADD COLUMN user TEXT NOT NULL DEFAULT 'owner'")
             # Interrupted by a restart while acting: it may have reached Codex or
             # Phantasia. Never act again on it; report it as unclear.
             db.execute("UPDATE ops SET state='unknown', message=? WHERE state='sending'",
@@ -128,14 +134,14 @@ class AppApi:
 
     # ------------------------------------------------------------ routes
 
-    def get(self, handler, route):
+    def get(self, handler, route, user=OWNER):
         """Answer a GET under /app/api/. Returns False for an unknown route."""
         if route == '/app/api/session':
-            handler.json(200, {'ok': True, 'csrf': self.app.csrf})
+            handler.json(200, {'ok': True, 'csrf': self.csrf(user)})
             return True
         if route == '/app/api/op':
             op_id = (parse_qs(urlsplit(handler.path).query).get('id') or [''])[0]
-            handler.json(200, self.status(op_id))
+            handler.json(200, self.status(op_id, user))
             return True
         if route == '/app/api/update.apk':
             data = self.update_apk()
@@ -150,6 +156,8 @@ class AppApi:
             handler.wfile.write(data)
             return True
         if route in ('/app/api/claude/chats', '/app/api/claude/chat'):
+            if not user.owner:
+                return False
             query = parse_qs(urlsplit(handler.path).query)
             base = claude_answers.root()
             try:
@@ -168,7 +176,7 @@ class AppApi:
                 handler.json(400, {'error': 'Ungültige Anfrage.'})
             return True
         if route == '/app/api/sync':
-            body = self.sync_payload()
+            body = self.sync_payload(user)
             etag = f'"{body["etag"]}"'
             if handler.headers.get('If-None-Match') == etag:
                 handler.send_response(304)
@@ -193,33 +201,36 @@ class AppApi:
             return True
         return False
 
-    def post(self, route, body, client=''):
+    def csrf(self, user):
+        return self.app.csrf if user.owner else self.app.members.csrf[user.id]
+
+    def post(self, route, body, client='', user=OWNER):
         """Answer a POST under /app/api/. Raises LookupError for an unknown route."""
         if route == '/app/api/op':
             try:
-                return self.submit(body, client)
+                return self.submit(body, client, user)
             except ValueError as exc:  # refused before the ledger: nothing happened, and resending will not help
                 # Leave a trace: the ledger never sees it, the phone only shows it in its outbox.
                 print(f'app op refused before the ledger: client={client_of(client) or "?"} kind={str(body.get("kind"))[:20]} '
                       f'card={str(body.get("card"))[:80]} reason={exc}', file=sys.stderr, flush=True)
                 return {'op_id': str(body.get('op_id', ''))[:64], 'state': 'failed', 'result': 'invalid', 'message': str(exc)}
         if route == '/app/api/push/register':
-            return self.push.register(body.get('fid'))
+            return self.push.register(body.get('fid'), user)
         if route == '/app/api/push/unregister':
-            return self.push.unregister(body.get('fid'))
+            return self.push.unregister(body.get('fid'), user)
         raise LookupError(route)
 
     # ------------------------------------------------------------ sync
 
-    def sync_payload(self):
-        cockpit = self.app.snapshot()
+    def sync_payload(self, user=OWNER):
+        cockpit = self.app.snapshot() if user.owner else self.app.snapshot(user)
         inbox = None
-        if self.app.inbox:
+        if self.app.inbox and user.owner:
             inbox = self.app.inbox.snapshot(csrf=self.app.csrf)  # cards carry instance_key
         with self.db() as db:
             ops = [dict(r) for r in db.execute('SELECT id,kind,card,state,result,message,at,done_at FROM ops '
-                                               'ORDER BY at DESC LIMIT 200')]
-        body = {'outbox': True, 'csrf': self.app.csrf, 'cockpit': cockpit, 'inbox': inbox, 'ops': ops,
+                                               'WHERE user=? ORDER BY at DESC LIMIT 200', (user.id,))]
+        body = {'outbox': True, 'csrf': self.csrf(user), 'cockpit': cockpit, 'inbox': inbox, 'ops': ops,
                 'push': self.push.info(), 'app_update': self.update_info()}
         # The inbox clock ticks every second; it must not make every sync look new.
         stable = dict(body, inbox=dict(inbox, now=0) if inbox else None)
@@ -256,14 +267,14 @@ class AppApi:
 
     # ------------------------------------------------------------ ledger
 
-    def status(self, op_id):
+    def status(self, op_id, user=OWNER):
         with self.db() as db:
             row = db.execute('SELECT * FROM ops WHERE id=?', (op_id,)).fetchone()
-        if not row:
+        if not row or row['user'] != user.id:
             return {'op_id': op_id, 'state': 'unseen'}
         return {'op_id': op_id, 'state': row['state'], 'result': row['result'] or '', 'message': row['message'] or ''}
 
-    def submit(self, body, client=''):
+    def submit(self, body, client='', user=OWNER):
         try:
             op_id = str(uuid.UUID(str(body.get('op_id', ''))))
         except ValueError:
@@ -274,6 +285,8 @@ class AppApi:
                 or not isinstance(expected, str) or not 0 < len(expected) <= 200
                 or not isinstance(known, list) or len(known) > 500 or not all(isinstance(k, str) for k in known)):
             raise ValueError('Ungültige Anfrage.')
+        if not user.owner and kind not in MEMBER_KINDS:
+            raise ValueError('Das darf in Cuntrol nur Veit.')
         response = body.get('paperclip_response')
         if response is not None and (kind != 'reply' or not isinstance(response, dict)
                                      or len(json.dumps(response, ensure_ascii=False)) > 20000
@@ -293,15 +306,15 @@ class AppApi:
                 db.execute('BEGIN IMMEDIATE')
                 row = db.execute('SELECT * FROM ops WHERE id=?', (op_id,)).fetchone()
                 if row:
-                    if row['fingerprint'] != fingerprint:
+                    if row['fingerprint'] != fingerprint or row['user'] != user.id:
                         return {'op_id': op_id, 'state': 'failed', 'result': 'mismatch',
                                 'message': 'Diese Op-ID gehört zu einer anderen Antwort. Nichts gesendet.'}
                     return {'op_id': op_id, 'state': row['state'], 'result': row['result'] or '', 'message': row['message'] or ''}
-                db.execute('INSERT INTO ops(id,kind,card,fingerprint,state,result,message,at,done_at,client) '
-                           'VALUES(?,?,?,?,?,?,?,?,?,?)',
-                           (op_id, kind, card, fingerprint, 'sending', '', '', time.time(), None, client_of(client)))
+                db.execute('INSERT INTO ops(id,kind,card,fingerprint,state,result,message,at,done_at,client,user) '
+                           'VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                           (op_id, kind, card, fingerprint, 'sending', '', '', time.time(), None, client_of(client), user.id))
             try:
-                state, result, message = self.execute(op_id, kind, card, expected, known, body)
+                state, result, message = self.execute(op_id, kind, card, expected, known, body, user)
             except Conflict as exc:
                 state, result, message = 'conflict', exc.result, str(exc)
             except Retry as exc:
@@ -318,7 +331,7 @@ class AppApi:
                            (state, result, message, time.time(), op_id))
         return {'op_id': op_id, 'state': state, 'result': result, 'message': message}
 
-    def execute(self, op_id, kind, card_id, expected, known, body):
+    def execute(self, op_id, kind, card_id, expected, known, body, user=OWNER):
         if kind.startswith('inbox_'):
             return self.execute_inbox(op_id, kind, card_id, expected, body)
         if kind == 'claude_message':
@@ -331,8 +344,11 @@ class AppApi:
         app.refresh()  # a changed source file must invalidate the old revision first
         try:
             card, revision = app.store.get(card_id)
+            if not app.can_see(user, card):
+                raise ValueError('not in this viewer\'s areas')  # the same answer as a missing card
         except ValueError:
             raise Conflict('gone', 'Diese Karte gibt es nicht mehr. Die Antwort wurde nicht gesendet.')
+        viewer = {} if user.owner else {'viewer': user.id}
         if app.source_error_for(card):
             raise Retry('Diese Quelle ist gerade nicht lesbar. Die Antwort wartet auf aktuelle Daten.')
         if revision != expected:
@@ -340,13 +356,13 @@ class AppApi:
         if kind == 'seen':
             # The whole attention group: "Für mich" shows it as one decision.
             (app.store.mark_seen if body.get('flag', True) is not False else app.store.unmark_seen)(
-                card_id, expected, also=app.attention_peers(card_id, archived=True))
+                card_id, expected, also=app.attention_peers(card_id, archived=True, user=user), **viewer)
             app.changed()
             return 'done', 'seen', 'Als gesehen markiert.'
         if kind == 'priority':
             # The level travels in `text` (covered by the op fingerprint); "" = as the source says.
             level = priority.parse(body.get('text'))
-            app.store.set_priority(card_id, expected, level, also=app.attention_peers(card_id))
+            app.store.set_priority(card_id, expected, level, also=app.attention_peers(card_id, user=user), **viewer)
             app.changed()
             return 'done', level or 'source', 'Priorität: ' + priority.LABELS[level] if level else 'Priorität wie die Quelle.'
         if not card_id.startswith('paperclip-'):
@@ -355,17 +371,19 @@ class AppApi:
             archived = body.get('flag')
             if not isinstance(archived, bool):
                 raise ValueError('Der Archivstatus muss wahr oder falsch sein.')
-            app.store.set_archived(card_id, expected, archived, also=app.archive_peers(card_id, archived))
+            app.store.set_archived(card_id, expected, archived, also=app.archive_peers(card_id, archived, user=user), **viewer)
             app.changed()
             return 'done', 'archived' if archived else 'restored', 'Archiviert.' if archived else 'Wiederhergestellt.'
-        return self.execute_reply(op_id, card_id, card, expected, known, body)
+        return self.execute_reply(op_id, card_id, card, expected, known, body, user)
 
-    def execute_reply(self, op_id, card_id, card, expected, known, body):
+    def execute_reply(self, op_id, card_id, card, expected, known, body, user=OWNER):
         app = self.app
         text = body.get('text')
         if not isinstance(text, str) or not text.strip() or len(text) > 8000:
             raise ValueError('Bitte eine Antwort mit höchstens 8.000 Zeichen eingeben.')
         response = body.get('paperclip_response')
+        if response is not None and not user.owner:
+            raise ValueError('Diese Entscheidung trifft Veit.')
         if response is not None:
             return self.execute_paperclip_answer(op_id, card_id, card, expected, known, text, response)
         text = text.strip()
@@ -374,9 +392,17 @@ class AppApi:
         # A card choice (cuntrol/card_answers.py) means the same here as in the cockpit.
         resolved, response = app.resolve_answer(card, body.get('choice'), text)
         archive_after = False
+        if not user.owner:
+            # Same rule as the cockpit (server.py): structured decisions are the owner's; text names its author.
+            if resolved and (resolved['kind'] in ('paperclip_decision', 'paperclip_approval') or resolved.get('status')):
+                raise ValueError('Diese Entscheidung trifft Veit.')
+            if resolved:
+                resolved['text'] = f'Antwort von {user.name}: {resolved["text"]}'
+            else:
+                text = f'Antwort von {user.name}: {text}'
         if resolved:
             if resolved['kind'] != 'reply':
-                state, message = app.deliver_answer(card, expected, op_id, resolved)
+                state, message = app.deliver_answer(card, expected, op_id, resolved, user=user)
                 if state == 'delivered':
                     return 'done', 'delivered', message
                 return ('unknown', 'unknown', message) if state == 'unknown' else ('failed', state, message)
@@ -417,7 +443,7 @@ class AppApi:
             else:
                 app.deliver_reply(card, expected, text, op_id)
             if archive_after and app.store.reply_state(op_id) == 'delivered':
-                app.archive_after_answer(card_id, expected)
+                app.archive_after_answer(card_id, expected, viewer=user.id)
             app.changed()
         with app.store.db() as db:
             row = db.execute('SELECT state,receipt FROM replies WHERE id=?', (op_id,)).fetchone()
@@ -730,8 +756,11 @@ class AppPush:
         self.data.pop('subscriptions', None)  # UnifiedPush, before FCM
         self.data.setdefault('devices', [])
         self.data.setdefault('notified', {})
+        # Members' devices (Luka): each user rings for the open questions in their own areas only.
+        self.data.setdefault('notified_by', {})
         self.sender = self._send
         self.last_open = None
+        self.last_open_by = {}
 
     def save(self):
         tmp = self.file.with_name('.' + self.file.name + '.part')
@@ -744,36 +773,51 @@ class AppPush:
         config = self.firebase.config()
         return {'available': bool(config), 'kind': 'fcm', 'firebase': config}
 
-    def register(self, token):
+    def register(self, token, user=OWNER):
         if not self.firebase.config():
             raise ValueError('Auf srv0 ist noch kein Firebase-Projekt eingerichtet.')
         if not isinstance(token, str) or not FCM_TOKEN.match(token):
             raise ValueError('Die Firebase-Installations-ID ist ungültig.')
         with self.lock:
             devices = [d for d in self.data['devices'] if d['token'] != token]
-            devices.append({'token': token, 'at': int(time.time())})
-            self.data['devices'] = devices[-5:]
+            if user.owner:
+                devices.append({'token': token, 'at': int(time.time())})
+                owner = [d for d in devices if not d.get('user')][-5:]
+                self.data['devices'] = owner + [d for d in devices if d.get('user')]
+            else:
+                devices.append({'token': token, 'at': int(time.time()), 'user': user.id})
+                mine = [d for d in devices if d.get('user') == user.id][-5:]
+                self.data['devices'] = [d for d in devices if d.get('user') != user.id] + mine
             now = int(time.time())
-            for key in self.open_questions():  # a new device starts quiet
-                self.data['notified'].setdefault(key, now)
+            for key in self.open_questions(user):  # a new device starts quiet
+                self.notified(user.id).setdefault(key, now)
             self.save()
         return {'ok': True}
 
-    def unregister(self, token):
+    def unregister(self, token, user=OWNER):
         with self.lock:
-            self.data['devices'] = [d for d in self.data['devices'] if d['token'] != token]
+            # Only one's own device: a member cannot silence the owner's phone.
+            self.data['devices'] = [d for d in self.data['devices']
+                                    if d['token'] != token or (d.get('user') or 'owner') != user.id]
             self.save()
         return {'ok': True}
 
-    def open_questions(self):
+    def notified(self, uid):
+        if uid == 'owner':
+            return self.data['notified']
+        return self.data['notified_by'].setdefault(uid, {})
+
+    def open_questions(self, user=OWNER):
         """A key for every open question. Close to the app's own rules; it only triggers a sync."""
         out = set()
         inbox = getattr(self.app, 'inbox', None)
-        if inbox:
+        if inbox and user.owner:
             for record in inbox.raw_cards().values():
                 if inbox.is_open(record):
                     out.add('i:' + inbox.instance_key(record))
-        for card in self.app.store.snapshot():
+        cards = self.app.store.snapshot() if user.owner else [
+            c for c in self.app.store.snapshot(viewer=user.id) if self.app.can_see(user, c)]
+        for card in cards:
             # Seen or archived decisions wait under "Für später" and ring nobody (Attention.forMe);
             # priority "Egal" (low) is shown in the app but never rings either.
             if (card.get('needs_owner') is not True or card.get('status') == 'Done' or card.get('archived')
@@ -787,8 +831,11 @@ class AppPush:
 
     def tick(self, now=None):
         now = now or time.time()
+        members = getattr(getattr(self.app, 'members', None), 'by_id', {})
+        for uid in {d['user'] for d in self.data['devices'] if d.get('user') in members}:
+            self.tick_member(members[uid], now)
         with self.lock:
-            if not self.data['devices']:
+            if not [d for d in self.data['devices'] if not d.get('user')]:
                 return None
             current = self.open_questions()
             notified = self.data['notified']
@@ -801,13 +848,42 @@ class AppPush:
             # Remember closed questions for two days so a card missing for one feeder run does not ring again.
             self.data['notified'] = {k: v for k, v in notified.items() if k in current or now - v < 2 * 86400}
             self.save()
-            devices = [d['token'] for d in self.data['devices']]
+            devices = [d['token'] for d in self.data['devices'] if not d.get('user')]
         if not fresh and not closed:
             return None
         payload = {'type': 'sync', 'new': str(len(fresh)), 'open': str(len(current))}  # FCM data values are strings
         results = {t: self.sender(t, payload, bool(fresh)) for t in devices}
         for result in set(results.values()) - {'sent', 'gone'}:
             print(f'app push: {result} ({self.firebase.last_error})', flush=True)  # no question content in here
+        gone = [t for t, result in results.items() if result == 'gone']
+        if gone:
+            with self.lock:
+                self.data['devices'] = [d for d in self.data['devices'] if d['token'] not in gone]
+                self.save()
+        return payload
+
+    def tick_member(self, user, now):
+        """The owner's tick for one member: their areas, their devices, their own memory of what rang."""
+        with self.lock:
+            current = self.open_questions(user)
+            notified = self.notified(user.id)
+            previous = self.last_open_by.get(user.id)
+            if previous is None:  # first pass after a start: learn, do not ring
+                previous = set(current)
+                for k in current:
+                    notified.setdefault(k, int(now))
+            fresh = [k for k in current if k not in notified]
+            closed = [k for k in previous if k not in current]
+            self.last_open_by[user.id] = set(current)
+            for k in current:
+                notified[k] = int(now)
+            self.data['notified_by'][user.id] = {k: v for k, v in notified.items() if k in current or now - v < 2 * 86400}
+            self.save()
+            devices = [d['token'] for d in self.data['devices'] if d.get('user') == user.id]
+        if not fresh and not closed:
+            return None
+        payload = {'type': 'sync', 'new': str(len(fresh)), 'open': str(len(current))}
+        results = {t: self.sender(t, payload, bool(fresh)) for t in devices}
         gone = [t for t, result in results.items() if result == 'gone']
         if gone:
             with self.lock:

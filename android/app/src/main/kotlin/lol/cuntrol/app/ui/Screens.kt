@@ -92,7 +92,7 @@ fun SetupScreen(initialUrl: String, initialId: String, error: String?, busy: Boo
                 singleLine = true, visualTransformation = if (credential.startsWith("http")) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation())
             OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Adresse") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            Muted("Die App nutzt diese Adresse; vom Gerätelink zählt nur der Teil ab /pair/. Leer lassen heißt: Adresse aus dem Link.", Modifier.padding(top = 2.dp))
+            Muted("Die App nutzt diese Adresse; vom Geräte- oder Einladungslink zählt nur der Teil ab /pair/ bzw. /invite/. Leer lassen heißt: Adresse aus dem Link.", Modifier.padding(top = 2.dp))
         }
         Surface {
             Text("Tunnel (Cloudflare Access)", style = MaterialTheme.typography.titleMedium, color = p.ink)
@@ -200,7 +200,7 @@ fun MainScreen(
         topBar = { StatusLine(status, data, ops, onRefresh, onSettings, onLogin) },
         bottomBar = {
             NavigationBar(containerColor = p.nav) {
-                Tab.entries.forEach { t ->
+                Tab.entries.filter { !data.member || it !in setOf(Tab.Inbox, Tab.Chats) }.forEach { t ->
                     val count = when (t) { Tab.ForMe -> split.now.count { !a.isLow(it) }; Tab.Inbox -> openInbox; Tab.Outbox -> outboxCount; Tab.All, Tab.Chats -> 0 }
                     NavigationBarItem(selected = tab == t, onClick = { onTab(t) },
                         icon = { Text(if (count > 0) count.toString() else "·", fontWeight = FontWeight.Bold, color = if (tab == t) p.accent else p.muted) },

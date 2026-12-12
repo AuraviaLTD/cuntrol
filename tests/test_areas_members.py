@@ -191,7 +191,7 @@ class MemberHTTPTests(unittest.TestCase):
         csrf = snap['csrf']
         for path in ('/api/machines', '/api/usage', '/api/usage/control', '/api/telegram-groups', '/api/coding-gpu',
                      '/api/deployments', '/api/orchestrator', '/inbox/api/state', '/inbox/api/count',
-                     '/app/api/sync', '/app/api/cards', '/api/anything-new'):
+                     '/app/api/claude/chats', '/app/api/claude/chat?id=local_x', '/app/api/cards', '/api/anything-new'):
             status, text, _, _ = self.raw('GET', path, cookie=cookie)
             self.assertIn(status, (403, 404), path)
             self.assert_clean(text, path)
@@ -199,7 +199,7 @@ class MemberHTTPTests(unittest.TestCase):
         for path in ('/api/pair', '/api/action', '/api/action-retry', '/api/codex-request', '/api/open-chat',
                      '/api/usage/control', '/api/telegram-groups', '/api/telegram-groups/members',
                      '/api/deployments/control', '/api/orchestrator', '/api/coding-gpu/start', '/inbox/api/answer',
-                     '/app/api/op', '/app/api/push'):
+                     '/app/api/push'):
             status, text, _, _ = self.raw('POST', path, {'card': 'p1', 'revision': p1['revision'], 'action': 'x'},
                                           cookie=cookie, csrf=csrf)
             self.assertEqual(403, status, path)
@@ -290,6 +290,56 @@ class MemberHTTPTests(unittest.TestCase):
                                                           'text': 'x', 'paperclip_response': {'a': 1}},
                                    cookie=cookie, csrf=csrf)
         self.assertEqual(403, status)
+
+
+class MemberAppTests(MemberHTTPTests):
+    """The Android API (cuntrol/app_api.py) for a member."""
+
+    def op(self, cookie, csrf, **body):
+        body.setdefault('op_id', str(uuid.uuid4()))
+        status, text, _, _ = self.raw('POST', '/app/api/op', body, cookie=cookie, csrf=csrf)
+        self.assertEqual(200, status, text)
+        self.assert_clean(text, 'op')
+        return json.loads(text)
+
+    def test_sync_has_only_his_cards_ops_and_no_inbox(self):
+        cookie = self.luka()
+        status, text, _, _ = self.raw('GET', '/app/api/sync', cookie=cookie)
+        self.assertEqual(200, status)
+        self.assert_clean(text, 'sync')
+        sync = json.loads(text)
+        self.assertIsNone(sync['inbox'])
+        self.assertEqual({'p1', 'p2', 'notify-p3'}, {c['id'] for c in sync['cockpit']['cards']})
+        self.assertEqual(sync['csrf'], json.loads(self.raw('GET', '/app/api/session', cookie=cookie)[1])['csrf'])
+        self.assertNotEqual(self.app.csrf, sync['csrf'])
+
+    def test_ops_act_on_his_cards_only_with_his_own_state(self):
+        cookie = self.luka()
+        csrf = json.loads(self.raw('GET', '/app/api/session', cookie=cookie)[1])['csrf']
+        rows = {c['id']: c for c in self.app.store.snapshot()}
+        gone = self.op(cookie, csrf, kind='seen', card='v1', expected=rows['v1']['revision'], flag=True)
+        self.assertEqual(('conflict', 'gone'), (gone['state'], gone['result']))
+        done = self.op(cookie, csrf, kind='seen', card='p1', expected=rows['p1']['revision'], flag=True)
+        self.assertEqual('done', done['state'], done)
+        self.assertFalse({c['id']: c for c in self.app.store.snapshot(viewer='luka')}['p1']['unread'])
+        self.assertTrue({c['id']: c for c in self.app.store.snapshot()}['p1']['unread'])
+        refused = self.op(cookie, csrf, kind='inbox_answer', card='p1', expected=rows['p1']['revision'])
+        self.assertEqual('failed', refused['state'])
+        reply = self.op(cookie, csrf, kind='reply', card='p2', expected=rows['p2']['revision'], text='Mach ich')
+        self.assertIn(reply['state'], ('done', 'failed', 'unknown'))
+        if reply['state'] == 'done':
+            body = {c['id']: c for c in self.app.store.snapshot()}['p2']['replies'][0]['body']
+            self.assertEqual('Antwort von Luka: Mach ich', body)
+        # His op ids are his: the owner's ledger view does not show them and vice versa.
+        owner_status = json.loads(self.raw('GET', f'/app/api/op?id={done["op_id"]}', cookie=self.owner())[1])
+        self.assertEqual('unseen', owner_status['state'])
+
+    def test_push_counts_only_his_open_questions(self):
+        luka = self.app.members.by_id['luka']
+        mine = self.app.app_api.push.open_questions(luka)
+        everything = self.app.app_api.push.open_questions()
+        self.assertLess(len(mine), len(everything))
+        self.assertEqual(len(mine), len({k for k in mine}))
 
 
 def urlpath(link):

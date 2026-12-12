@@ -63,11 +63,14 @@ LANE_HEALTH_SECONDS = 30
 
 
 # What a member (cuntrol/users.py) may reach. Everything else is the owner's alone:
-# inbox, Android API, machines, usage, Telegram, deployments, lanes, GPU, pairing,
-# direct actions and Codex approvals (both act on the owner's computer).
-MEMBER_GET = frozenset({'/api/snapshot', '/api/events'})
+# inbox, Claude Desktop chats, machines, usage, Telegram, deployments, lanes, GPU, pairing,
+# direct actions and Codex approvals (both act on the owner's computer). The Android API
+# serves members their own cards, ops and push (cuntrol/app_api.py).
+MEMBER_GET = frozenset({'/api/snapshot', '/api/events', '/app/api/session', '/app/api/sync', '/app/api/op',
+                        '/app/api/update.apk'})
 MEMBER_GET_PREFIXES = ('/api/attachments/',)
-MEMBER_POST = frozenset({'/api/session', '/api/seen', '/api/priority', '/api/archive', '/api/reply'})
+MEMBER_POST = frozenset({'/api/session', '/api/seen', '/api/priority', '/api/archive', '/api/reply',
+                         '/app/api/op', '/app/api/push/register', '/app/api/push/unregister'})
 # Snapshot fields a member gets in place of the owner's (they describe the owner's machine).
 MEMBER_EMPTY = dict(telegram_groups=[], intake_health=None, autonomy_health=None, paperclip_projection_health=None,
                     telegram_deleted_drafts=[], telegram_runtime={}, local_action={}, thread_error=None, goal_error=None)
@@ -939,7 +942,7 @@ def handler_for(app):
                 return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
             if not user.owner and route not in MEMBER_GET and not route.startswith(MEMBER_GET_PREFIXES):
                 return self.forbidden()
-            if route.startswith('/app/api/') and app.app_api.get(self, route):
+            if route.startswith('/app/api/') and app.app_api.get(self, route, user):
                 return
             if app.inbox and route == '/inbox/api/state':
                 return self.json(200, app.inbox.snapshot(csrf=app.csrf))
@@ -1080,7 +1083,7 @@ def handler_for(app):
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
                 if route.startswith('/app/api/'):
                     try:
-                        return self.json(200, app.app_api.post(route, body, client=self.headers.get('User-Agent', '')))
+                        return self.json(200, app.app_api.post(route, body, client=self.headers.get('User-Agent', ''), user=user))
                     except LookupError:
                         return self.json(404, {'error': 'Nicht gefunden.'})
                 if app.inbox and route.startswith('/inbox/api/'):
