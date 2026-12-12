@@ -413,6 +413,19 @@ class HTTPTests(unittest.TestCase):
         with patch.object(self.app.usage_control, 'submit', side_effect=ValueError('Bestätigung fehlt.')):
             self.assertEqual(409, self.request('/api/usage/control', body)[0])
 
+    def test_codex_busy_blocks_account_switch_only_on_observed_activity(self):
+        self.assertEqual(self.app.codex_busy, self.app.usage_control.guard)
+        self.assertIsNone(self.app.codex_busy())
+        views = {'t-active': dict(state='active', stale=False), 't-stale': dict(state='active', stale=True)}
+        class Runtime:
+            def snapshot(self, thread): return views[thread]
+        class Desk:
+            allowed = {'t-stale'}
+        with patch.object(self.app, 'runtime', Runtime()), patch.object(self.app, 'desktop', Desk()):
+            self.assertIsNone(self.app.codex_busy())
+            Desk.allowed = {'t-stale', 't-active'}
+            self.assertIn('Codex', self.app.codex_busy())
+
     def test_source_change_before_action_is_rejected(self):
         self.login();c=self.app.store.snapshot()[0]
         changed=card();changed['outcome']='New version';self.file.write_text(json.dumps(changed))
