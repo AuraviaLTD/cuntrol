@@ -133,9 +133,13 @@ fun CockpitCardItem(c: CockpitCard, a: Attention, ops: List<Op>, online: Boolean
         waitingShown(c)?.let { Md("Wartet auf: " + it, Modifier.padding(top = 2.dp), color = p.muted,
             maxLines = 2, style = MaterialTheme.typography.bodySmall, source = c.sourceUrl) }
         c.sourceError?.let { Text("$it Dieser Stand ist möglicherweise veraltet.", color = p.warn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
-        // What the question asks to approve: the first picture right here, files one tap away.
-        lol.cuntrol.core.imagesOf(c, max = 1).firstOrNull()?.let { CardImage(it.url, "", "", maxHeight = 220.dp) }
-        val files = lol.cuntrol.core.filesOf(c).filterNot { f -> lol.cuntrol.core.imagesOf(c, max = 1).any { it.url == f.url } }
+        // What the question asks to approve: pictures and videos right here, other files one tap away.
+        val pictures = lol.cuntrol.core.imagesOf(c, max = 3)
+        val videos = lol.cuntrol.core.videosOf(c).take(2)
+        pictures.forEach { CardImage(it.url, "", "", maxHeight = 220.dp) }
+        videos.forEach { CardVideo(it, toast, maxHeight = 220.dp) }
+        val inline = pictures.map { it.url }.toSet() + videos.map { it.url }
+        val files = lol.cuntrol.core.filesOf(c).filterNot { it.url in inline }
         files.take(3).forEach { FileButton(it, toast) }
         if (files.size > 3) Muted("+ ${files.size - 3} weitere Dateien in der Karte")
         // Paperclip decisions with a form answer through the form's quick answer (app 1.5), like the cockpit's choices.

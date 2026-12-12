@@ -212,7 +212,7 @@ function noteFrontendVersion(version){
 }
 let resumeView=null;
 try{resumeView=JSON.parse(sessionStorage.getItem('cuntrol:resume-view'));sessionStorage.removeItem('cuntrol:resume-view');if(resumeView?.url!==location.href)resumeView=null;if(resumeView)for(const [key,camera] of resumeView.cameras||[])graphCameras.set(key,camera);}catch{resumeView=null;}
-function resultSignature(card){return JSON.stringify((card.attachments||[]).filter(a=>['image','file','metrics','table'].includes(a.type)));}
+function resultSignature(card){return JSON.stringify((card.attachments||[]).filter(a=>['image','video','file','metrics','table'].includes(a.type)));}
 function noteMeaningfulCardUpdates(previousCards,nextCards,wasHidden){
  updatedBlocks.clear();
  if(wasHidden||!previousCards.length)return;
@@ -549,9 +549,15 @@ async function setPriority(id,level,undo=false){
 }
 function renderPriorityDetail(c){const select=$('#priority-detail');if(!select)return;select.hidden=!isOpen(c)||c.archived;select.innerHTML=priorityOptions(c);select.className='priority-select priority-'+cardPriority(c);select.title='Priorität'+(c.priority_manual?' · von Hand gesetzt':'');select.disabled=prioritySaving.has(c.id);}
 const fileSize=n=>n>=1048576?`${(n/1048576).toFixed(1).replace('.',',')} MB`:`${Math.max(1,Math.round(n/1024))} KB`;
+// Pictures and videos to approve play right on the card, by the type the server checked (never by name).
+const filePicture=a=>a?.type==='file'&&/^image\/(png|jpeg|webp|gif)$/.test(a.mime||'');
+const fileVideo=a=>a?.type==='file'&&/^video\/(mp4|webm|quicktime)$/.test(a.mime||'');
+const isMedia=a=>['image','video'].includes(a?.type)||filePicture(a)||fileVideo(a);
 function fileContent(a){
- const pic=/^image\/(png|jpeg|webp|gif)$/.test(a.mime||'');
- return `${pic?`<figure class="result-image"><a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="${esc(a.name)}" loading="lazy" decoding="async"></a></figure>`:''}<a class="result-file" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.mime==='application/pdf'?'PDF':pic?'Bild':'Datei')} öffnen: ${esc(a.name)} <small>${fileSize(Number(a.size)||0)}</small> ↗</a>`;
+ const pic=filePicture(a),video=fileVideo(a);
+ const media=pic?`<figure class="result-image"><a href="${esc(a.url)}" target="_blank" rel="noopener"><img src="${esc(a.url)}" alt="${esc(a.name)}" loading="lazy" decoding="async"></a></figure>`
+  :video?`<figure class="result-video"><video controls playsinline preload="metadata" aria-label="${esc(a.name)}"><source src="${esc(a.url)}" type="${esc(a.mime==='video/quicktime'?'video/mp4':a.mime)}"><source src="${esc(a.url)}" type="${esc(a.mime)}">Dieser Browser spielt das Video nicht ab. Über „Video öffnen“ geht es im Player.</video></figure>`:'';
+ return `${media}<a class="result-file" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.mime==='application/pdf'?'PDF':pic?'Bild':video?'Video':'Datei')} öffnen: ${esc(a.name)} <small>${fileSize(Number(a.size)||0)}</small> ↗</a>`;
 }
 function resultContent(a,preview=false){
  if(a.type==='image')return `<figure class="result-image"><img src="${esc(a.url)}" width="${Number(a.width)||1}" height="${Number(a.height)||1}" alt="${esc(a.alt)}" loading="lazy" decoding="async">${a.caption?`<figcaption>${esc(a.caption)}</figcaption>`:''}</figure>`;
@@ -563,7 +569,8 @@ function resultContent(a,preview=false){
 }
 function cardResults(c,preview=false){
  const all=(c.attachments||[]).filter(a=>['image','video','file','metrics','table'].includes(a.type));if(!all.length)return '';
- const items=preview?all.slice(0,1):all;
+ // The list card shows every picture and video to approve (up to four); other results stay one tap away.
+ const media=all.filter(isMedia),items=preview?(media.length?media.slice(0,4):all.slice(0,1)):all;
  const flash=updatedBlocks.get(c.id)?.has('results')?' card-update-highlight':'';
  return `<section class="${preview?'card-results-preview':'card-results'}${flash}" aria-label="Ergebnisse">${items.map(a=>`<section class="result-block"><h3>${esc(a.title||(a.type==='video'?'Video':a.type==='file'?'Datei':'Bild'))}</h3>${resultContent(a,preview)}${a.caption&&!['image','video'].includes(a.type)?`<p class="result-caption">${esc(a.caption)}</p>`:''}${!preview&&a.sources?.length?`<div class="result-sources"><span>Quellen</span>${a.sources.map(source=>`<a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.label)} ↗</a>`).join('')}</div>`:''}</section>`).join('')}${preview?`<button class="open results-open" data-id="${esc(c.id)}">${all.length} ${all.length===1?'Ergebnis':'Ergebnisse'} ansehen ↗</button>`:''}</section>`;
 }

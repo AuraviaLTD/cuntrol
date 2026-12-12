@@ -37,10 +37,16 @@ text, and the answer window shows them all.
   chosen option back; Ctrl+Enter sends the text. Without a pressed button no
   option is chosen in advance. The recommendation is marked, never preselected,
   so a reflexive Enter sends nothing.
-- **Confirmation:** a button press needs a second step (Enter or "Senden"),
-  like the tap-then-confirm of the web inbox and the confirmation dialog in the
-  Android app. `"confirm": false` in the config makes a button send at once; a
-  result notification then says what happened.
+- **Buttons send at once** (owner decision, 12.12.2026): a button in the banner
+  answers without opening the card; a result notification then says what
+  happened, and a refused answer rings the question again. `"confirm": true` in
+  the config brings back the second step (Enter or "Senden").
+- **Pictures and videos to approve** show in the answer window: pictures from
+  PNG, JPEG, WebP or GIF, videos (MP4, MOV, WebM) play inline through GTK's
+  GStreamer backend. The notifier fetches them with its own session into
+  `<state>/media/` (0600), pictures before the banner so it can carry the first
+  one as its icon, videos when the window opens. Fetching and decoding never
+  run on the GTK main loop.
 - **Claude questions** cannot be answered from outside Claude Desktop. "Im Chat
   öffnen" asks the cockpit (`inbox_open`) to bring that exact chat to the front.
 - **Rules:** the same as the Android app's (`Questions.kt`, `Attention.kt`),
@@ -125,7 +131,7 @@ systemctl --user enable --now cuntrol-desktop.service
 Optional `~/.config/cuntrol/desktop.json`:
 
 ```json
-{"url": "http://127.0.0.1:18882", "interval": 60, "poll": 15, "confirm": true, "buttons": 2}
+{"url": "http://127.0.0.1:18882", "interval": 60, "poll": 15, "confirm": false, "buttons": 2}
 ```
 
 `url` is the cockpit (default as shown). `interval` is the longest time between

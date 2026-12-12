@@ -85,6 +85,11 @@ data class CardFile(val url: String, val name: String, val mime: String, val siz
     val sizeText: String get() = if (size >= 1L shl 20) "%.1f MB".format(java.util.Locale.GERMANY, size / 1048576.0) else "${maxOf(1L, size / 1024)} KB"
 }
 
+private val SHOWN_VIDEOS = setOf("video/mp4", "video/webm", "video/quicktime", "video/3gpp")
+
+/** Videos to approve, played right on the card (cockpit-checked MP4s and attached video files). */
+fun videosOf(card: CockpitCard): List<CardFile> = filesOf(card).filter { it.mime in SHOWN_VIDEOS }
+
 fun filesOf(card: CockpitCard): List<CardFile> = card.json.arr("attachments").objects()
     .filter { it.text("url").startsWith("/api/attachments/") && it.text("type") in setOf("file", "video") }
     .map { CardFile(it.text("url"), it.text("name").ifEmpty { it.text("title") }.ifEmpty { it.text("alt") }.ifEmpty { "Video.mp4" },

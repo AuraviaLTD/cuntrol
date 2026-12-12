@@ -119,11 +119,12 @@ async function testActionResults(page,snapshot){
   if(!await page.locator('.wordmark').innerText().then(t=>t.includes('Cuntrol')))throw Error('Cuntrol wordmark missing');
   const manifest=await page.evaluate(async()=>await(await fetch(document.querySelector('link[rel="manifest"]').href)).json());
   if(!manifest.name.includes('Cuntrol')||manifest.short_name!=='Cuntrol')throw Error('Installable app branding is stale');
-  const assertView=async (internal,urlView,scope='team')=>{
+  // No scope in the URL means "Projekte & Privat" (all); team and private are named.
+  const assertView=async (internal,urlView,scope='all')=>{
    await page.locator(`[data-view="${internal}"].active`).waitFor({state:'attached'});
    const params=new URL(page.url()).searchParams;
    if(params.get('view')!==urlView)throw Error(`Selected ${internal} view missing from URL`);
-   if(params.get('scope')!==(scope==='private'?'private':null))throw Error('URL scope differs from selected scope');
+   if(params.get('scope')!==(scope==='all'?null:scope))throw Error('URL scope differs from selected scope');
    if(await page.locator(`[data-scope="${scope}"]`).getAttribute('aria-pressed')!=='true')throw Error('URL scope was not restored');
   };
   // Every view is shareable and survives reload; browser history restores actual navigation.

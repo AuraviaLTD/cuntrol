@@ -190,6 +190,14 @@ object Repo {
             val fetched = missing.count { Images.ensure(context, it.url) }
             if (fetched > 0 && Notifier.isShowing(context, q.key)) Notifier.post(context, q, silent = true)
         }
+        // Videos of open questions up to 25 MB on Wi-Fi, so the card shows their first frame at once.
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        if (cm != null && !cm.isActiveNetworkMetered) {
+            val open = questionsOf(d, outbox.all(), attention(d)).map { it.target.id }.toSet()
+            d.cards.filter { it.id in open }.flatMap { lol.cuntrol.core.videosOf(it) }
+                .filter { it.size in 1..(25L shl 20) && !Files.has(context, it) }.take(4)
+                .forEach { Files.ensure(context, it) }
+        }
         Images.prune(context, d.cards.flatMap { imagesOf(it, max = 64) }.map { it.url })
         Files.prune(context, d.cards.flatMap { lol.cuntrol.core.filesOf(it) }.map { it.url })
     }

@@ -67,13 +67,66 @@ def load_config(path):
         # Full syncs: on a cockpit event, when the inbox counts move, else every `interval` seconds.
         'interval': max(5, int(cfg.get('interval', 60))),
         'poll': max(2, int(cfg.get('poll', 15))),  # the cheap inbox count
-        'confirm': cfg.get('confirm', True) is not False,
+        # A button in the banner sends at once (Veit, 12.12.2026); "confirm": true opens the card first.
+        'confirm': cfg.get('confirm', False) is True,
         'buttons': min(2, max(0, int(cfg.get('buttons', 2)))),
         # Question banners stay on screen until clicked or closed (GNOME times out all but urgent ones).
         'sticky': cfg.get('sticky', True) is not False,
         'app_id': app_id,
         'state': str(Path(cfg.get('state', Path.home() / '.local/state/cuntrol-desktop' / app_id)).expanduser()),
     }
+
+
+EXTENSIONS = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif',
+              'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov'}
+
+
+class Media:
+    """Pictures and videos of the cards, fetched once into the notifier's private state (0600)
+    and shown from there. Never fetched on the GTK main loop: the stall watchdog would end the app."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.lock = threading.Lock()
+
+    def path(self, item):
+        name = hashlib.sha256(item['url'].encode()).hexdigest()[:32]
+        return self.folder / (name + EXTENSIONS.get(item.get('mime'), '.png' if item['kind'] == 'image' else '.mp4'))
+
+    def cached(self, item):
+        path = self.path(item)
+        return path if path.is_file() else None
+
+    def ensure(self, client, item):
+        """The local copy of ITEM, fetched if needed; None when the cockpit does not serve it now."""
+        path = self.path(item)
+        if path.is_file():
+            return path
+        with self.lock:
+            if path.is_file():
+                return path
+            try:
+                data = client.fetch(item['url'])
+            except (Unreachable, LoginFailed, ValueError, OSError):
+                return None
+            if not data:
+                return None
+            self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            tmp = path.with_name('.' + path.name + '.part')
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'wb') as handle:
+                handle.write(data)
+            os.replace(tmp, path)
+            return path
+
+    def prune(self, questions):
+        keep = {self.path(m).name for q in questions for m in q.get('media') or []}
+        try:
+            for old in self.folder.iterdir():
+                if old.name not in keep:
+                    old.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def short(text, limit=28):
@@ -160,6 +213,7 @@ class Worker(threading.Thread):
         self.client = Client(app.config['url'], app.config['token_file'])
         self.ops = Client(app.config['url'], app.config['token_file'], timeout=60)
         self.events = Client(app.config['url'], app.config['token_file'], timeout=60)
+        self.media = Client(app.config['url'], app.config['token_file'], timeout=120)
         self.ops_lock = threading.Lock()
         self.wake = threading.Event()
         self.stopped = threading.Event()
@@ -199,6 +253,12 @@ class Worker(threading.Thread):
                         digest = hashlib.sha256(json.dumps(questions, sort_keys=True).encode()).digest()
                         if force or digest != self.digest:  # unchanged questions: no redraw, no write
                             self.digest = digest
+                            # Pictures before the banner, so it can carry the first one; videos load when opened.
+                            for q in questions:
+                                for item in q.get('media') or []:
+                                    if item['kind'] == 'image':
+                                        self.app.media.ensure(self.client, item)
+                            self.app.media.prune(questions)
                             GLib.idle_add(self.app.apply, questions)
                 GLib.idle_add(self.app.set_online, '')
                 backoff = 0
@@ -213,6 +273,19 @@ class Worker(threading.Thread):
             if self.wake.wait(backoff or self.app.config['poll']):
                 due = True
             self.wake.clear()
+
+    def load_media(self, item, done):
+        """Fetch one picture or video off the main loop, then hand its path (or None) to DONE there."""
+        def go():
+            path = self.app.media.ensure(self.media, item)
+            texture = None
+            if path and item['kind'] == 'image':
+                try:  # decoded here, not on the main loop; GDK reads PNG, JPEG, WebP and GIF
+                    texture = Gdk.Texture.new_from_filename(str(path))
+                except GLib.Error:
+                    path = None
+            GLib.idle_add(done, path, texture)
+        threading.Thread(target=go, daemon=True).start()
 
     def deliver(self, op, done):
         def go():
@@ -240,6 +313,7 @@ class DesktopApp(Adw.Application):
         self.config = config
         self.background = background  # started at login: the first activation opens no window
         self.state_dir = Path(config['state'])
+        self.media = Media(self.state_dir / 'media')
         self.questions = {}
         self.windows = {}
         self.answered = {}  # (card, expected) -> time sent from here
@@ -367,7 +441,14 @@ class DesktopApp(Adw.Application):
                 body += '\n' + '\n'.join(rest)
         n.set_body(body[:600])
         n.set_priority(self.priority(q['urgent']))
-        n.set_icon(Gio.ThemedIcon.new(self.get_application_id()))
+        picture = next((self.media.cached(m) for m in q.get('media') or [] if m['kind'] == 'image' and self.media.cached(m)), None)
+        if picture:  # the picture to approve, right on the banner
+            n.set_icon(Gio.FileIcon.new(Gio.File.new_for_path(str(picture))))
+        else:
+            n.set_icon(Gio.ThemedIcon.new(self.get_application_id()))
+        media = len(q.get('media') or [])
+        if media:
+            n.set_body((body[:560] + f"\n{media} {'Bild/Video' if media == 1 else 'Bilder/Videos'} zum Ansehen: Antworten …")[:600])
         key = GLib.Variant('s', q['key'])
         if q['answer']:
             n.set_default_action_and_target('app.show', key)
@@ -560,6 +641,7 @@ class AnswerWindow(Adw.Window):
         question.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         question.add_css_class('body')
         box.append(question)
+        self.add_media(box, q)
         self.add_details(box, q)
 
         answerable = bool(q['answer'])
@@ -658,6 +740,51 @@ class AnswerWindow(Adw.Window):
             self.text.grab_focus()
         else:
             self.send_button.grab_focus()
+
+    def add_media(self, box, q):
+        """The pictures and videos the question asks to approve, shown and played right here."""
+        items = q.get('media') or []
+        if not items:
+            return
+        gallery = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for item in items:
+            slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            caption = Gtk.Label(label=item['name'], xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+            caption.add_css_class('caption')
+            caption.add_css_class('dim-label')
+            waiting = Gtk.Label(label=('Video' if item['kind'] == 'video' else 'Bild') + ' wird geladen …', xalign=0)
+            waiting.add_css_class('dim-label')
+            slot.append(waiting)
+            slot.append(caption)
+            gallery.append(slot)
+            self.app.worker.load_media(item, lambda path, texture, slot=slot, waiting=waiting, item=item:
+                                       self.show_media(slot, waiting, item, path, texture))
+        box.append(gallery)
+
+    def show_media(self, slot, waiting, item, path, texture=None):
+        if path is None:
+            waiting.set_label(('Video' if item['kind'] == 'video' else 'Bild') + ' gerade nicht erreichbar. Im Cockpit öffnen zeigt es.')
+            return False
+        if item['kind'] == 'video':
+            widget = Gtk.Video.new_for_filename(str(path))
+            widget.set_size_request(-1, 300)
+            widget.set_autoplay(False)
+            widget.set_loop(False)
+        else:
+            widget = Gtk.Picture.new_for_paintable(texture)
+            widget.set_content_fit(Gtk.ContentFit.CONTAIN)
+            widget.set_can_shrink(True)
+            widget.set_size_request(-1, 300)
+            widget.set_alternative_text(item['name'])
+            # A click opens the picture in the system viewer, at full size.
+            click = Gtk.GestureClick()
+            click.connect('released', lambda *_: Gtk.FileLauncher.new(Gio.File.new_for_path(str(path))).launch(self, None, None))
+            widget.add_controller(click)
+            widget.set_cursor(Gdk.Cursor.new_from_name('zoom-in'))
+        widget.add_css_class('card')
+        slot.remove(waiting)
+        slot.prepend(widget)
+        return False
 
     @staticmethod
     def add_details(box, q):

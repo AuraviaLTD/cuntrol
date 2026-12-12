@@ -80,6 +80,25 @@ class RuleTests(unittest.TestCase):
         self.assertEqual((info['Details'], info['Quelle'], info['Wartet auf']), ('Asked in chat X.', 'Quelle: cuntrol notify', 'Veit'))
         self.assertEqual(q['links'], [['Quelle öffnen', 'https://example.test/thread'], ['Shot', 'http://127.0.0.1:1/files/a.png']])
 
+    def test_pictures_and_videos_to_approve_come_as_media_by_their_checked_type(self):
+        card = {'attachments': [
+            {'type': 'image', 'url': '/api/attachments/a?scope=private', 'title': 'blatt.png'},
+            {'type': 'file', 'url': '/api/attachments/b?scope=private', 'name': 'x.webp', 'mime': 'image/webp'},
+            {'type': 'video', 'url': '/api/attachments/c?scope=private', 'alt': 'clip.mp4'},
+            {'type': 'file', 'url': '/api/attachments/d?scope=private', 'name': 'take.mov', 'mime': 'video/quicktime'},
+            {'type': 'file', 'url': '/api/attachments/e?scope=private', 'name': 'a.pdf', 'mime': 'application/pdf'},
+            {'type': 'file', 'url': '/api/attachments/f?scope=private', 'name': 'x.svg.png', 'mime': 'image/svg+xml'},
+            {'type': 'image', 'url': 'https://elsewhere.example/x.png'},
+        ]}
+        media = Q._media('http://127.0.0.1:18882', card)
+        self.assertEqual([(m['kind'], m['name']) for m in media],
+                         [('image', 'blatt.png'), ('image', 'x.webp'), ('video', 'clip.mp4'), ('video', 'take.mov')])
+        self.assertEqual(media[2]['mime'], 'video/mp4')
+        self.assertTrue(all(m['url'].startswith('http://127.0.0.1:18882/api/attachments/') for m in media))
+        client = Q.Client('http://127.0.0.1:18882', '/nonexistent')
+        self.assertIsNone(client.fetch('http://elsewhere.example/api/attachments/a'))
+        self.assertIsNone(client.fetch('http://127.0.0.1:18882/app/api/sync'))
+
     def test_cockpit_cards_that_are_not_owner_questions(self):
         cards = [cockpit('done', status='Done'), cockpit('archived', archived=True),
                  cockpit('working', codex={'state': 'active'}),

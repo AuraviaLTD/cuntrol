@@ -33,19 +33,35 @@ object Files {
 
     fun uri(context: Context, f: CardFile): Uri = Uri.parse("content://${context.packageName}.files/${sha(f.url)}/${Uri.encode(safe(f.name))}")
 
+    fun has(context: Context, f: CardFile): Boolean = stored(context, f.url).exists()
+
+    /** Fetch [f] once and keep it encrypted. False when the cockpit cannot serve it now. */
+    fun ensure(context: Context, f: CardFile): Boolean {
+        val target = stored(context, f.url)
+        if (target.exists()) return true
+        val bytes = Repo.client.file(f.url) ?: return false
+        return runCatching {
+            val tmp = File(target.parentFile, target.name + ".part")
+            tmp.writeBytes(Repo.db.dataSealer().seal(bytes))
+            if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
+            true
+        }.getOrDefault(false)
+    }
+
+    /** The first frame of a stored video, for the card before it plays. */
+    fun poster(context: Context, f: CardFile): android.graphics.Bitmap? = if (!has(context, f)) null else runCatching {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, uri(context, f))
+            r.getFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        } finally {
+            r.release()
+        }
+    }.getOrNull()
+
     /** Fetch (if needed) and open [f] in a viewer. Returns a message when it did not open. */
     suspend fun open(context: Context, f: CardFile): String? {
-        val ready = withContext(Dispatchers.IO) {
-            val target = stored(context, f.url)
-            if (target.exists()) return@withContext true
-            val bytes = Repo.client.file(f.url) ?: return@withContext false
-            runCatching {
-                val tmp = File(target.parentFile, target.name + ".part")
-                tmp.writeBytes(Repo.db.dataSealer().seal(bytes))
-                if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
-                true
-            }.getOrDefault(false)
-        }
+        val ready = withContext(Dispatchers.IO) { ensure(context, f) }
         if (!ready) return "${f.kind} gerade nicht erreichbar. Bitte gleich noch einmal."
         val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri(context, f), f.mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

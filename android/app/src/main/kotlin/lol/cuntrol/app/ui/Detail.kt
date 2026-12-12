@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -73,6 +74,68 @@ internal fun FileButton(f: lol.cuntrol.core.CardFile, toast: (String) -> Unit) {
             busy = false
         }
     }
+}
+
+/**
+ * A video to approve, played right on the card: the first frame once it is on the phone, a tap
+ * fetches it (once, kept encrypted) and plays it here; another tap pauses. "Vollbild" opens the
+ * phone's own player for seeking.
+ */
+@Composable
+internal fun CardVideo(f: lol.cuntrol.core.CardFile, toast: (String) -> Unit, title: String = "", maxHeight: androidx.compose.ui.unit.Dp = 360.dp) {
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var stored by remember(f.url) { mutableStateOf(Files.has(context, f)) }
+    var playing by remember(f.url) { mutableStateOf(false) }
+    var busy by remember(f.url) { mutableStateOf(false) }
+    val poster by produceState<Bitmap?>(null, f.url, stored) {
+        value = if (stored) withContext(Dispatchers.IO) { Files.poster(context, f) } else null
+    }
+    val ratio = poster?.let { if (it.height > 0) it.width.toFloat() / it.height else null } ?: (16f / 9f)
+    if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(max = maxHeight)
+            .aspectRatio(ratio.coerceIn(0.4f, 3f), matchHeightConstraintsFirst = true)
+            .clip(RoundedCornerShape(10.dp)).background(androidx.compose.ui.graphics.Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (playing) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    android.widget.VideoView(ctx).apply {
+                        setVideoURI(Files.uri(ctx, f))
+                        setOnPreparedListener { start() }
+                        setOnCompletionListener { playing = false }
+                        setOnErrorListener { _, _, _ -> playing = false; toast("Das Video spielt hier nicht. „Vollbild“ öffnet es im Player."); true }
+                        setOnClickListener { if (isPlaying) pause() else start() }
+                    }
+                },
+                onRelease = { it.stopPlayback() },
+            )
+        } else {
+            poster?.let { Image(it.asImageBitmap(), contentDescription = f.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            androidx.compose.foundation.layout.Box(
+                Modifier.fillMaxSize().clickable(enabled = !busy) {
+                    if (stored) { playing = true; return@clickable }
+                    busy = true
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Files.ensure(context, f) }
+                        busy = false
+                        if (ok) { stored = true; playing = true } else toast("Video gerade nicht erreichbar. Bitte gleich noch einmal.")
+                    }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (busy) "Video wird geladen …" else if (stored) "▶" else "▶  Video ansehen (${f.sizeText})",
+                    color = androidx.compose.ui.graphics.Color.White,
+                    style = if (stored && !busy) MaterialTheme.typography.displaySmall else MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.background(androidx.compose.ui.graphics.Color(0x99000000), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 18.dp, vertical = 8.dp))
+            }
+        }
+    }
+    TextButton(onClick = { scope.launch { Files.open(context, f)?.let(toast) } }) { Text("Vollbild: ${f.name}") }
 }
 
 /** A card picture: from the phone if it is there, otherwise fetched once (and kept encrypted). */
@@ -171,9 +234,13 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
                 })
                 "image" -> CardImage(att.text("url"), att.str("caption") ?: att.text("alt"), title)
                 "file", "video" -> {
-                    if (lol.cuntrol.core.isPicture(att)) CardImage(att.text("url"), att.str("caption") ?: "", title)
-                    else if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
-                    lol.cuntrol.core.filesOf(c).firstOrNull { it.url == att.text("url") }?.let { FileButton(it, toast) }
+                    val video = lol.cuntrol.core.videosOf(c).firstOrNull { it.url == att.text("url") }
+                    if (video != null) CardVideo(video, toast, title)
+                    else {
+                        if (lol.cuntrol.core.isPicture(att)) CardImage(att.text("url"), att.str("caption") ?: "", title)
+                        else if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                        lol.cuntrol.core.filesOf(c).firstOrNull { it.url == att.text("url") }?.let { FileButton(it, toast) }
+                    }
                     att.str("caption")?.let { Muted(it) }
                 }
                 else -> Unit

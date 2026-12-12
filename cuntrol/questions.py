@@ -36,6 +36,9 @@ DEFAULT_TOKEN = Path.home() / '.local/state/cuntrol/access-token'
 PRIORITIES = ('urgent', 'normal', 'low')  # cuntrol/priority.py; this file also runs alone
 
 SUPPORT, CLAUDE, COCKPIT = 'support', 'claude', 'cockpit'
+PICTURES = ('image/png', 'image/jpeg', 'image/webp', 'image/gif')
+VIDEOS = ('video/mp4', 'video/webm', 'video/quicktime')
+MAX_MEDIA = 64 * 1024 * 1024
 
 
 class Unreachable(Exception):
@@ -132,6 +135,14 @@ class Client:
             self.login()
             status, h, raw = self._open('GET', path, headers=headers)
         return status, h, raw
+
+    def fetch(self, url, limit=MAX_MEDIA):
+        """The bytes of a card attachment of this cockpit (an absolute URL from `questions_of`), or None."""
+        parts = urlsplit(url)
+        if f'{parts.scheme}://{parts.netloc}' != self.url or not parts.path.startswith('/api/attachments/') or '..' in parts.path:
+            return None
+        status, _, raw = self._get(parts.path + ('?' + parts.query if parts.query else ''), {'Accept': '*/*'})
+        return raw if status == 200 and 0 < len(raw) <= limit else None
 
     def sync(self):
         """(data, changed). Unchanged state costs one 304."""
@@ -531,6 +542,25 @@ def _attachment_links(base, card):
     return links
 
 
+def _media(base, card):
+    """Pictures and videos the card asks to approve, for showing them inline: [{kind, url, name, mime}].
+    By the type the cockpit checked, never by file name; only its own authenticated attachments."""
+    out = []
+    for a in card.get('attachments') or []:
+        if not isinstance(a, dict) or not isinstance(a.get('url'), str) or not a['url'].startswith('/api/attachments/'):
+            continue
+        kind, mime = a.get('type'), a.get('mime') if isinstance(a.get('mime'), str) else ''
+        if kind == 'image' or kind == 'file' and mime in PICTURES:
+            media = 'image'
+        elif kind == 'video' or kind == 'file' and mime in VIDEOS:
+            media = 'video'
+        else:
+            continue
+        out.append({'kind': media, 'url': base + a['url'], 'mime': mime or ('video/mp4' if media == 'video' else ''),
+                    'name': _text(a, 'name') or _text(a, 'title') or _text(a, 'alt') or ('Video' if media == 'video' else 'Bild')})
+    return out[:8]
+
+
 def inbox_open(card):
     """The web inbox's rule: open, not hidden, and no answer recorded for this instance."""
     return (card.get('needs_owner') is True and card.get('dismissed') is not True and card.get('kind') != 'Project'
@@ -613,6 +643,7 @@ def questions_of(data, base=DEFAULT_URL, answered_here=(), today=None):
                           shown=[_text(c, 'title'), _text(c, 'next')]),
             'links': [[label, url] for label, url in [['Quelle öffnen', _absolute(base, c.get('source_url'))]] if url]
                      + _attachment_links(base, c),
+            'media': _media(base, c),
         })
     return out
 
