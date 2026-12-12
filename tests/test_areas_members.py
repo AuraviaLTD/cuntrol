@@ -41,6 +41,13 @@ class ClassifyTests(unittest.TestCase):
         # A weak word does not hide a project card.
         self.assertEqual('projekte', self.a('NEBULITE Instagram', 'nebulite.berlin hat kein IG mehr verbunden'))
         self.assertEqual('projekte', self.a('nebulite', 'NEBULITE #6899: Zahlung und Carrier-Übergabe bestätigt'))
+        # "eingerichtet" is not a court, "Steuerung"/"gesteuert" is not tax.
+        self.assertEqual('projekte', self.a('Outreach FanClave', '2 FanClave-Nachrichten senden?',
+                                            outcome='Für whatsapp ist noch kein Absender eingerichtet.'))
+        self.assertEqual('projekte', self.a('NEBULITE', 'Rescan ferngesteuert gespeichert',
+                                            details='Portfolio-Steuerung übernimmt den Rest.'))
+        self.assertEqual('auravia', self.a('NEBULITE', 'Umsatzsteuer-Voranmeldung Q4'))
+        self.assertEqual('auravia', self.a('HELIO', 'Mahnbescheid vom Amtsgericht'))
 
     def test_private_life_is_veit(self):
         for project, title in [('private', 'Vattenfall-Sperrankündigung für Berlin prüfen'),

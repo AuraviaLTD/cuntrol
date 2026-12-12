@@ -35,9 +35,9 @@ VEIT_WEAK = re.compile(r'''(?<![.\w])berlin\b | \bprivat | personal | paphos | v
 
 # Auravia (the company): finance, tax, banking, law, contracts, staff and freelancer pay.
 AURAVIA = re.compile(r'''
-    financ | finanz | liquidit | revolut | shopify\s*capital | owner's\s+drawings | steuer | \bmwst | \bust\b
+    financ | finanz | liquidit | revolut | shopify\s*capital | owner's\s+drawings | (?<!ge)steuer(?!ung|t) | \bmwst | \bust\b
   | \bvies\b | \bagp\b | buchhalt | lexware | lexoffice | \bbafa\b | kontostand | \bsaldo | compliance | coingate
-  | anwalt | \bklage | gericht | schlichtung | \bdsgvo | \bkyc\b | handelsregister
+  | anwalt | \bklage | gericht(?!et) | schlichtung | \bdsgvo | \bkyc\b | handelsregister
   | auravia\s+(?:finan|ceo|services|konsol) | questax | materna | freelancermap | \bgehalt | \blohn\b
   | lohnabrechnung | lukas?\s+\w*rechnung | \bhonorar | \biban\b | \bbic\b | \b[A-Z]{2}\d{2}(?:\s?\d{4}){4}
 ''', re.I | re.X)
