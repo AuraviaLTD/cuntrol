@@ -151,6 +151,9 @@ interface OpTransport {
 
 class OutboxRejected(message: String) : Exception(message)
 
+/** Finished ops older than this leave the ledger ([Outbox.prune]). */
+const val PRUNE_AFTER_MS = 14L * 24 * 3600 * 1000
+
 const val PAPERCLIP_FORM = "Diese Entscheidung beantwortest du mit dem Formular auf der Karte."
 
 data class DrainReport(
@@ -304,6 +307,16 @@ class Outbox(
     fun inboxDismiss(card: InboxCard, undo: Boolean): Op =
         add(Op(newId(), OpKind.INBOX_DISMISS, card.id, card.instanceKey, flag = undo,
             label = if (undo) "Wieder anzeigen" else "Ausblenden", cardTitle = card.title, createdAt = clock()))
+
+    /**
+     * Forget finished ops older than [maxAgeMs]. Every read decrypts the whole ledger,
+     * so an ever-growing one made each answer slower. Unclear ones stay until checked.
+     */
+    fun prune(maxAgeMs: Long = PRUNE_AFTER_MS): Int {
+        val cutoff = clock() - maxAgeMs
+        val finished = setOf(OpState.DONE, OpState.CONFLICT, OpState.FAILED)
+        return store.all().count { it.state in finished && it.updatedAt < cutoff && store.delete(it.opId, ifIn = finished) }
+    }
 
     /** Remove a finished entry, or withdraw one that still waits. An op in flight stays. */
     fun discard(opId: String): Boolean =

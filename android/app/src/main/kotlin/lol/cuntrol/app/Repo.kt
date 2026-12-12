@@ -124,6 +124,7 @@ object Repo {
             _status.value = _status.value.copy(syncing = true)
             val before = outbox.all().associateBy { it.opId }
             val drained = outbox.drain(client)
+            outbox.prune()
             refreshOps()
             var status = _status.value.copy(loggedIn = true, authRequired = drained.authRequired)
             if (!drained.authRequired) {
@@ -205,16 +206,24 @@ object Repo {
 
     // ------------------------------------------------------------ actions (all queued, sent when online)
 
+    /**
+     * Enqueue an op. Only the ledger write happens on the caller's thread; the outbox
+     * list, notifications and sending follow in the background, so a tap never waits
+     * for them (they read the whole ledger and every open card).
+     */
     private fun queued(block: () -> Op?): Op? {
         val op = block()
-        refreshOps()
-        if (op != null) {
-            // Send now while the app runs: WorkManager may start the job seconds later.
-            // It stays scheduled as the fallback (app closed, no network); a second sync finds nothing to send.
-            if (this::settings.isInitialized) background.launch { sync() }
-            Work.sendSoon(context)
+        background.launch {
+            runCatching { refreshOps() }
+            if (op != null) {
+                // Send now while the app runs: WorkManager may start the job seconds later.
+                // It stays scheduled as the fallback (app closed, no network); a second sync finds nothing to send.
+                Work.sendSoon(context)
+                if (this@Repo::settings.isInitialized) sync() else runCatching { updateNotifications() }
+            } else {
+                runCatching { updateNotifications() }
+            }
         }
-        updateNotifications()
         return op
     }
 

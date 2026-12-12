@@ -34,6 +34,19 @@ class OutboxTest {
         assertFailsWith<OutboxRejected> { outbox.claudeMessage(chat, "x".repeat(4001)) }
     }
 
+    @Test fun `finished ops leave the ledger after two weeks, waiting and unclear ones stay`() {
+        fun op(id: String, state: OpState, at: Long) = Op(id, OpKind.SEEN, "c", "1", label = "x", cardTitle = "t", createdAt = at, state = state)
+        clock.now = 30L * 24 * 3600 * 1000
+        val old = clock.now - PRUNE_AFTER_MS - 1
+        store.insert(op("done-old", OpState.DONE, old))
+        store.insert(op("failed-old", OpState.FAILED, old))
+        store.insert(op("done-new", OpState.DONE, clock.now - 1000))
+        store.insert(op("queued-old", OpState.QUEUED, old))
+        store.insert(op("unclear-old", OpState.UNCLEAR, old))
+        assertEquals(2, outbox.prune())
+        assertEquals(setOf("done-new", "queued-old", "unclear-old"), outbox.all().map { it.opId }.toSet())
+    }
+
     @Test fun `answer given offline is sent exactly once when the phone is back online`() {
         val card = supportCard()
         server.instances[card.id] = card.instanceKey

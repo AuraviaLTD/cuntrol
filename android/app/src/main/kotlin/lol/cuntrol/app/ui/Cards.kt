@@ -30,6 +30,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import lol.cuntrol.app.Repo
 import lol.cuntrol.core.Answers
 import lol.cuntrol.core.Attention
@@ -45,12 +50,23 @@ import lol.cuntrol.core.repeatsTitle
 import lol.cuntrol.core.waitingShown
 
 /** Run an outbox action and turn a refusal into a message instead of a crash. */
+private val queueScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+/**
+ * Put an action into the outbox without blocking the screen: the ledger write runs on
+ * a background thread, the toast comes back on the main thread. Writes into Compose
+ * state inside [block] (clearing a draft) are safe from any thread.
+ */
 fun queue(toast: (String) -> Unit, online: Boolean, done: String, block: () -> Op?) {
-    try {
-        block() ?: return
-        toast(if (online) done else "Gespeichert. Wird gesendet, sobald du wieder Netz hast.")
-    } catch (e: OutboxRejected) {
-        toast(e.message ?: "Nicht möglich.")
+    queueScope.launch {
+        try {
+            withContext(Dispatchers.IO) { block() } ?: return@launch
+            toast(if (online) done else "Gespeichert. Wird gesendet, sobald du wieder Netz hast.")
+        } catch (e: OutboxRejected) {
+            toast(e.message ?: "Nicht möglich.")
+        } catch (e: Exception) {
+            toast("Nicht gespeichert: ${e.message ?: e.javaClass.simpleName}")
+        }
     }
 }
 
