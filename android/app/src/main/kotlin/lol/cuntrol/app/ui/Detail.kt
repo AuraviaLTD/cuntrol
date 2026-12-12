@@ -246,10 +246,10 @@ fun CockpitDetail(c: CockpitCard?, data: SyncData, ops: List<Op>, online: Boolea
                 else -> Unit
             }
             att.arr("sources").objects().forEach { s ->
-                s.str("url")?.let { url -> LinkButton(s.text("label").ifEmpty { url }) { runCatching { uri.openUri(url) } } }
+                s.str("url")?.let { url -> LinkButton(s.text("label").ifEmpty { url }) { lol.cuntrol.core.Links.open(url)?.let { runCatching { uri.openUri(it) } } } }
             }
         }
-        c.sourceUrl?.takeUnless { c.isPaperclip }?.let { url -> LinkButton("Quelle öffnen") { runCatching { uri.openUri(url) } } }
+        c.sourceUrl?.takeUnless { c.isPaperclip }?.let { url -> LinkButton("Quelle öffnen") { lol.cuntrol.core.Links.open(url)?.let { runCatching { uri.openUri(it) } } } }
         if (a.hasRuntimeRequest(c)) Text("Codex wartet auf eine Rückfrage oder Freigabe. Diese beantwortest du im Cockpit.", color = p.warn,
             modifier = Modifier.padding(top = 10.dp))
         Field("Beleg", c.evidence, maxLines = 12)

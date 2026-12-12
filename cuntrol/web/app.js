@@ -172,6 +172,7 @@ async function requestAPI(path,serialized,csrf=''){
  }catch(error){if(error.status!==undefined)throw error;throw apiError('Die Verbindung ist unterbrochen.');}
  finally{clearTimeout(timer);}
 }
+window.cuntrolCsrf=()=>data.csrf||'';
 async function api(path,body){
  const serialized=body===undefined?undefined:JSON.stringify(body);let csrf=data.csrf||'';
  try{

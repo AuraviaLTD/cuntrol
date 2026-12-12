@@ -56,6 +56,7 @@ from .coding_gpu import CodingGPU
 from .coding_ide import CodingIDE
 from . import areas as card_areas
 from .users import Members, OWNER
+from .translate import Translator, DEFAULT_MODEL, DEFAULT_PYTHON
 
 WEB = Path(__file__).resolve().parent / 'web'
 FRONTEND_ASSETS = ('index.html', 'i18n.js', 'cardfilter.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'deployments.js', 'orchestrator.js', 'style.css', 'manifest.webmanifest', 'sw.js')
@@ -69,7 +70,7 @@ LANE_HEALTH_SECONDS = 30
 MEMBER_GET = frozenset({'/api/snapshot', '/api/events', '/app/api/session', '/app/api/sync', '/app/api/op',
                         '/app/api/update.apk'})
 MEMBER_GET_PREFIXES = ('/api/attachments/',)
-MEMBER_POST = frozenset({'/api/session', '/api/seen', '/api/priority', '/api/archive', '/api/reply',
+MEMBER_POST = frozenset({'/api/session', '/api/seen', '/api/priority', '/api/archive', '/api/reply', '/api/translate',
                          '/app/api/op', '/app/api/push/register', '/app/api/push/unregister'})
 # Snapshot fields a member gets in place of the owner's (they describe the owner's machine).
 MEMBER_EMPTY = dict(telegram_groups=[], intake_health=None, autonomy_health=None, paperclip_projection_health=None,
@@ -139,6 +140,9 @@ class App:
         self.csrf = secrets.token_urlsafe(32)
         # Members (Luka): own keys and sessions, limited to their areas.
         self.members = Members(config, state)
+        # The English view (Luka): a local model translates German card text, cached on disk.
+        self.translator = Translator(state / 'translations.json', config.get('translate_model', DEFAULT_MODEL),
+                                     config.get('translate_python', DEFAULT_PYTHON))
         # The inbox (owner questions from Claude chats and Phantasia) is served by
         # this cockpit under /inbox/ with the cockpit's own login and CSRF token.
         self.inbox = Inbox(config['inbox']) if config.get('inbox') else None
@@ -1091,6 +1095,10 @@ def handler_for(app):
                         return self.json(200, app.inbox.api_post(route, body))
                     except LookupError:
                         return self.json(404, {'error': 'Nicht gefunden.'})
+                if route == '/api/translate':
+                    if not app.translator.available():
+                        return self.json(503, {'error': 'Die Übersetzung ist auf diesem Rechner nicht eingerichtet.'})
+                    return self.json(200, {'translations': app.translator.translate(body.get('texts'))})
                 if route.startswith('/api/coding-gpu/'):
                     if app.config.get('demo'):
                         raise ValueError('Die Demo kann keine GPU steuern.')

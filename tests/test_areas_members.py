@@ -355,3 +355,16 @@ def urlpath(link):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_member_gets_translations_and_unconfigured_model_says_so(self):
+        cookie = self.luka()
+        csrf = self.app.members.csrf['luka']
+        self.app.translator._ask = lambda inputs: ['EN:' + t for t in inputs]
+        self.app.translator.available = lambda: True
+        status, body, _, _ = self.raw('POST', '/api/translate', {'texts': ['Braucht dich', 'Hello', '42']}, cookie, csrf)
+        self.assertEqual(200, status)
+        self.assertEqual(['EN:Braucht dich', 'Hello', '42'], json.loads(body)['translations'])
+        self.assertEqual(403, self.raw('POST', '/api/translate', {'texts': ['Braucht dich']}, cookie, 'wrong')[0])
+        self.app.translator.available = lambda: False
+        self.assertEqual(503, self.raw('POST', '/api/translate', {'texts': ['Braucht dich']}, cookie, csrf)[0])
+        self.assertEqual(401, self.raw('POST', '/api/translate', {'texts': ['Braucht dich']})[0])

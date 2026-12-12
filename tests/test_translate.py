@@ -1,0 +1,51 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from cuntrol import translate as T
+
+
+class TranslatorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cache = Path(self.tmp.name) / 'translations.json'
+        self.t = T.Translator(self.cache, model=Path(self.tmp.name) / 'none', python=Path(self.tmp.name) / 'none')
+        self.t.available = lambda: True
+        self.asked = []
+        self.t._ask = lambda inputs: self.asked.append(list(inputs)) or ['<' + s + '>' for s in inputs]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_only_german_goes_to_the_model_once_and_lines_stay(self):
+        texts = ['Braucht dich', 'Needs you', '843,73 EUR', 'Erste Zeile.\nZweite Zeile ist offen.', 'Braucht dich']
+        out = self.t.translate(texts)
+        self.assertEqual(['<Braucht dich>', 'Needs you', '843,73 EUR', '<Erste Zeile.>\n<Zweite Zeile ist offen.>', '<Braucht dich>'], out)
+        self.assertEqual([['Braucht dich', 'Erste Zeile.', 'Zweite Zeile ist offen.']], self.asked)
+        self.assertEqual(['<Braucht dich>'], self.t.translate(['Braucht dich']))
+        self.assertEqual(1, len(self.asked))  # from the cache
+        again = T.Translator(self.cache)
+        self.assertIn('<Braucht dich>', json.loads(self.cache.read_text()).values())
+        self.assertEqual(again.cache, self.t.cache)
+
+    def test_long_text_is_cut_into_model_sized_pieces(self):
+        text = ('Das ist ein Satz mit einigen Wörtern, der weitergeht. ' * 30).strip()
+        self.t.translate([text])
+        self.assertTrue(all(len(s) <= T.SEGMENT for s in self.asked[0]))
+        self.assertGreater(len(self.asked[0]), 1)
+
+    def test_model_failure_leaves_text_unchanged_and_bad_input_is_refused(self):
+        def broken(inputs):
+            raise OSError('kaputt')
+        self.t._ask = broken
+        self.assertEqual(['Braucht dich'], self.t.translate(['Braucht dich']))
+        self.assertEqual({}, self.t.cache)
+        with self.assertRaises(ValueError):
+            self.t.translate('Braucht dich')
+        with self.assertRaises(ValueError):
+            self.t.translate(['x'] * (T.MAX_TEXTS + 1))
+
+
+if __name__ == '__main__':
+    unittest.main()

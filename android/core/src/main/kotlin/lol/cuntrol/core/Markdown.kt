@@ -149,9 +149,9 @@ object Markdown {
      * resolved against [source] (the card's own page) and kept only on its origin.
      */
     internal fun safeHref(ref: String, source: String?): String? = runCatching {
-        val target = URI(ref)
+        val target = URI(Links.loopback(ref))
         val url = if (target.isAbsolute) target else {
-            val base = URI(source ?: return null)
+            val base = URI(Links.open(source) ?: return null)
             if (!base.isAbsolute || base.host.isNullOrEmpty()) return null
             base.resolve(target).also { if (origin(it) != origin(base)) return null }
         }

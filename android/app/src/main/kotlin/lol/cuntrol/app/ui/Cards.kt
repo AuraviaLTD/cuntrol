@@ -278,8 +278,8 @@ fun SupportCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: Boole
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
-            c.caseUrl?.let { url -> LinkButton("Fall in Chatwoot") { runCatching { uri.openUri(url) } } }
-            c.pageUrl?.let { url -> LinkButton("Entscheidungsseite") { runCatching { uri.openUri(url) } } }
+            c.caseUrl?.let { url -> LinkButton("Fall in Chatwoot") { lol.cuntrol.core.Links.open(url)?.let { runCatching { uri.openUri(it) } } } }
+            c.pageUrl?.let { url -> LinkButton("Entscheidungsseite") { lol.cuntrol.core.Links.open(url)?.let { runCatching { uri.openUri(it) } } } }
             QuietButton(if (c.dismissed) "Wieder anzeigen" else "Ausblenden") {
                 queue(toast, online, if (c.dismissed) "Wird wieder angezeigt." else "Ausgeblendet.") { Repo.dismiss(c, c.dismissed) }
             }
@@ -421,7 +421,7 @@ fun SupportInfoCardItem(c: InboxCard, ops: List<Op>, online: Boolean, focused: B
         }
         ops.filter { it.cardId == c.id && it.state != OpState.DONE }.forEach { OpLine(it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 4.dp)) {
-            c.caseUrl?.let { url -> LinkButton("Fall in Chatwoot") { runCatching { uri.openUri(url) } } }
+            c.caseUrl?.let { url -> LinkButton("Fall in Chatwoot") { lol.cuntrol.core.Links.open(url)?.let { runCatching { uri.openUri(it) } } } }
             QuietButton(if (c.dismissed) "Wieder anzeigen" else "Ausblenden") {
                 queue(toast, online, if (c.dismissed) "Wird wieder angezeigt." else "Ausgeblendet.") { Repo.dismiss(c, c.dismissed) }
             }
