@@ -55,7 +55,8 @@ from .proxy import LaneOrigins
 from .coding_gpu import CodingGPU
 from .coding_ide import CodingIDE
 from . import areas as card_areas
-from .users import Members, OWNER
+from .users import Members, OWNER, drop_invites
+from .devices import Devices
 from .translate import Translator, DEFAULT_MODEL, DEFAULT_PYTHON
 
 WEB = Path(__file__).resolve().parent / 'web'
@@ -68,10 +69,13 @@ LANE_HEALTH_SECONDS = 30
 # direct actions and Codex approvals (both act on the owner's computer). The Android API
 # serves members their own cards, ops and push (cuntrol/app_api.py).
 MEMBER_GET = frozenset({'/api/snapshot', '/api/events', '/app/api/session', '/app/api/sync', '/app/api/op',
-                        '/app/api/update.apk'})
+                        '/app/api/update.apk', '/api/devices'})
 MEMBER_GET_PREFIXES = ('/api/attachments/',)
 MEMBER_POST = frozenset({'/api/session', '/api/seen', '/api/priority', '/api/archive', '/api/reply', '/api/translate',
-                         '/app/api/op', '/app/api/push/register', '/app/api/push/unregister'})
+                         '/app/api/op', '/app/api/push/register', '/app/api/push/unregister',
+                         '/api/logout', '/api/devices/revoke', '/api/devices/rename'})
+# Where a device that still uses a shared session from before gets one of its own.
+MIGRATE_ROUTES = frozenset({'/app/api/session', '/app/api/sync'})  # and /api/snapshot itself
 # Snapshot fields a member gets in place of the owner's (they describe the owner's machine).
 MEMBER_EMPTY = dict(telegram_groups=[], intake_health=None, autonomy_health=None, paperclip_projection_health=None,
                     telegram_deleted_drafts=[], telegram_runtime={}, local_action={}, thread_error=None, goal_error=None)
@@ -140,6 +144,9 @@ class App:
         self.csrf = secrets.token_urlsafe(32)
         # Members (Luka): own keys and sessions, limited to their areas.
         self.members = Members(config, state)
+        # One session per signed-in device, each revocable (cuntrol/devices.py).
+        self.devices = Devices(state)
+        self.legacy_seen = {}  # user id -> last use of a shared session from before, since start
         # The English view (Luka): a local model translates German card text, cached on disk.
         self.translator = Translator(state / 'translations.json', config.get('translate_model', DEFAULT_MODEL),
                                      config.get('translate_python', DEFAULT_PYTHON))
@@ -147,7 +154,7 @@ class App:
         # this cockpit under /inbox/ with the cockpit's own login and CSRF token.
         self.inbox = Inbox(config['inbox']) if config.get('inbox') else None
         self.coding_gpu = CodingGPU()
-        self.coding_ide = CodingIDE(self.coding_gpu, self.session)
+        self.coding_ide = CodingIDE(self.coding_gpu, self.owner_session_ok)
         self.actions = LocalActions()
         self.action_events = ActionEvents(self.store)
         self.native_responses = NativeResponses(self.store)
@@ -197,7 +204,7 @@ class App:
         # A lane origin is a sibling port, so the cockpit must be named
         # explicitly as a permitted frame ancestor; its own 'self' is a
         # different origin and would block the embedded view.
-        self.lane_origins = LaneOrigins(self.lane_pool, self.session,
+        self.lane_origins = LaneOrigins(self.lane_pool, self.owner_session_ok,
                                         (self.remote_origin, f'http://127.0.0.1:{port}',
                                          f'http://localhost:{port}')) if self.lanes.enabled else None
         self.lane_health = {}
@@ -272,6 +279,55 @@ class App:
             # Atomic asset replacement may momentarily remove a file. Publish
             # only a complete, settled set, never an intermediate deployment.
             self._asset_candidate = None
+
+    def owner_session_ok(self, value):
+        """Whether a cookie value is the owner's: an owner device or the shared session from before."""
+        if hmac.compare_digest(value, self.session):
+            return True
+        found = self.devices.lookup(value)
+        return bool(found and found[1] == 'owner')
+
+    def principal(self, uid):
+        return OWNER if uid == 'owner' else self.members.by_id.get(uid)
+
+    def devices_snapshot(self, user, current=None):
+        if not user.owner:
+            return dict(devices=self.devices.listing(user.id, current), members=[], legacy={})
+        names = {'owner': OWNER.name, **{uid: m.name for uid, m in self.members.by_id.items()}}
+        rows = [dict(row, name=names.get(row['user'], row['user'])) for row in self.devices.listing(None, current)
+                if row['user'] in names]
+        return dict(devices=rows, members=[m.public() for m in self.members.by_id.values()],
+                    legacy={uid: int(at) for uid, at in self.legacy_seen.items()})
+
+    def revoke_devices(self, ids):
+        """Forget push registrations of revoked devices too: they must not keep ringing."""
+        if ids and self.app_api is not None:
+            self.app_api.push.forget_devices(set(ids))
+
+    def revoke_member(self, uid):
+        """Every device of the member, his access key, his shared session and open invites."""
+        gone = self.devices.revoke_user(uid)
+        self.members.rotate(uid, token=True)
+        self.members.csrf[uid] = secrets.token_urlsafe(32)
+        invites = drop_invites(self.state, uid)
+        self.revoke_devices(gone)
+        if self.app_api is not None:
+            self.app_api.push.forget_user(uid)
+        self.legacy_seen.pop(uid, None)
+        return dict(devices=len(gone), invites=invites)
+
+    def end_legacy_sessions(self):
+        """New shared sessions for everybody: devices still on one have to sign in again."""
+        value = secrets.token_urlsafe(32)
+        file = self.state / 'session-key'
+        fd = os.open(file.with_name('.session-key.tmp'), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as handle:
+            handle.write(value)
+        os.replace(file.with_name('.session-key.tmp'), file)
+        self.session = value
+        for uid in self.members.by_id:
+            self.members.rotate(uid, token=False)
+        self.legacy_seen.clear()
 
     def close(self):
         self.closed.set()
@@ -784,6 +840,8 @@ def handler_for(app):
         def log_message(self, *_):
             pass  # Requests and answers can contain private information.
 
+        pending_cookies = ()
+
         def json(self, status, body, cookie=None):
             data = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
@@ -796,6 +854,10 @@ def handler_for(app):
             self.wfile.write(data)
 
         def security_headers(self):
+            # Every response path calls this: a device moved off a shared session gets its cookie here.
+            for value in self.pending_cookies:
+                self.send_header('Set-Cookie', value)
+            self.pending_cookies = ()
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Referrer-Policy', 'no-referrer')
@@ -812,33 +874,69 @@ def handler_for(app):
                 hosts.add(urlsplit(app.remote_origin).netloc)
             return self.headers.get('Host') in hosts
 
-        def session_cookie(self, user=OWNER):
-            secure = '; Secure' if app.remote_origin and self.headers.get('Host') == urlsplit(app.remote_origin).netloc else ''
-            value = app.session if user.owner else app.members.session(user.id)
-            return f'cuntrol={value}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/{secure}'
+        device_id = session_value = None
+        legacy = False
 
-        def session_cookies(self, user=OWNER):
-            cookies = [self.session_cookie(user)]
+        def secure(self):
+            return '; Secure' if app.remote_origin and self.headers.get('Host') == urlsplit(app.remote_origin).netloc else ''
+
+        def session_cookie(self, value):
+            return f'cuntrol={value}; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/{self.secure()}'
+
+        def sign_in(self, user=OWNER, via=''):
+            """Cookies for a fresh sign-in: a device of its own (cuntrol/devices.py). A browser
+            that is already signed in as the same person keeps its device."""
+            current = self.authorized()
+            if current is not None and current.id == user.id and self.device_id:
+                return self.session_cookies()
+            self.device_id, self.session_value = app.devices.create(user.id, self.headers.get('User-Agent', ''), via)
+            self.legacy = False
+            return self.session_cookies()
+
+        def session_cookies(self, user=None):
+            """Renews the cookie of this request's device. A device still on a shared session
+            from before gets one of its own here; nobody is signed out by that."""
+            if self.legacy and user is not None:
+                self.device_id, self.session_value = app.devices.create(user.id, self.headers.get('User-Agent', ''), 'übernommen')
+                self.legacy = False
+            if not self.session_value:
+                return []
+            cookies = [self.session_cookie(self.session_value)]
             # The product rename must not revoke already authenticated devices.
             # Consume their old cookie and leave only the current cookie behind.
             if any(c.strip().startswith('worksignal=') for c in self.headers.get('Cookie', '').split(';')):
-                secure = '; Secure' if app.remote_origin and self.headers.get('Host') == urlsplit(app.remote_origin).netloc else ''
-                cookies.append(f'worksignal=; HttpOnly; SameSite=Strict; Max-Age=0; Path=/{secure}')
+                cookies.append(f'worksignal=; HttpOnly; SameSite=Strict; Max-Age=0; Path=/{self.secure()}')
             return cookies
 
+        def signed_out_cookies(self):
+            return [f'cuntrol=; HttpOnly; SameSite=Strict; Max-Age=0; Path=/{self.secure()}']
+
         def authorized(self):
-            """The signed-in Principal (owner or member), or None."""
-            cookies = self.headers.get('Cookie', '').split(';')
-            # Both names require the same persisted secret; no new authority is
-            # granted by migrating the previous name to the current session.
-            if any(hmac.compare_digest(c.strip(), name + '=' + app.session)
-                   for c in cookies for name in ('cuntrol', 'worksignal')):
-                return OWNER
-            for c in cookies:
-                name, _, value = c.strip().partition('=')
+            """The signed-in Principal (owner or member), or None. Sets device_id (None for a
+            shared session from before, which sets legacy instead) and session_value."""
+            self.device_id = self.session_value = None
+            self.legacy = False
+            cookies = [c.strip().partition('=') for c in self.headers.get('Cookie', '').split(';')]
+            for name, _, value in cookies:
+                if name in ('cuntrol', 'worksignal') and value:
+                    found = app.devices.lookup(value)
+                    user = found and app.principal(found[1])
+                    if user:
+                        self.device_id, self.session_value = found[0], value
+                        return user
+            # The shared sessions from before. Both cookie names require the same persisted
+            # secret; no new authority is granted by migrating the previous name.
+            for name, _, value in cookies:
+                if name in ('cuntrol', 'worksignal') and value and hmac.compare_digest(value, app.session):
+                    self.legacy = True
+                    app.legacy_seen['owner'] = time.time()
+                    return OWNER
+            for name, _, value in cookies:
                 if name == 'cuntrol' and value:
                     member = app.members.by_session(value)
                     if member:
+                        self.legacy = True
+                        app.legacy_seen[member.id] = time.time()
                         return member
             return None
 
@@ -866,7 +964,7 @@ def handler_for(app):
                 self.send_response(303)
                 self.send_header('Location', '/')
                 self.send_header('Content-Length', '0')
-                for cookie in self.session_cookies(member):
+                for cookie in self.sign_in(member, 'Einladung'):
                     self.send_header('Set-Cookie', cookie)
                 self.security_headers()
                 self.end_headers()
@@ -887,7 +985,7 @@ def handler_for(app):
                 self.send_response(303)
                 self.send_header('Location', '/')
                 self.send_header('Content-Length', '0')
-                for cookie in self.session_cookies():
+                for cookie in self.sign_in(OWNER, 'Gerätelink'):
                     self.send_header('Set-Cookie', cookie)
                 self.security_headers()
                 self.end_headers()
@@ -912,7 +1010,7 @@ def handler_for(app):
                 self.send_response(303)
                 self.send_header('Location', '/')
                 self.send_header('Content-Length', '0')
-                for cookie in self.session_cookies():
+                for cookie in self.sign_in(OWNER, 'Startlink'):
                     self.send_header('Set-Cookie', cookie)
                 self.security_headers()
                 self.end_headers()
@@ -946,6 +1044,8 @@ def handler_for(app):
                 return self.json(401, {'error': 'Bitte mit dem privaten Zugangslink öffnen.', 'code': 'session_required'})
             if not user.owner and route not in MEMBER_GET and not route.startswith(MEMBER_GET_PREFIXES):
                 return self.forbidden()
+            if self.legacy and route in MIGRATE_ROUTES:
+                self.pending_cookies = self.session_cookies(user)
             if route.startswith('/app/api/') and app.app_api.get(self, route, user):
                 return
             if app.inbox and route == '/inbox/api/state':
@@ -1032,6 +1132,8 @@ def handler_for(app):
                 # Active devices keep their existing HttpOnly session. A service
                 # restart never replaces this key or invalidates another device.
                 return self.json(200, app.snapshot(user), self.session_cookies(user))
+            if route == '/api/devices':
+                return self.json(200, app.devices_snapshot(user, self.device_id))
             if route == '/api/events':
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/event-stream')
@@ -1070,10 +1172,10 @@ def handler_for(app):
                 if route in ('/api/session', '/inbox/api/session'):
                     token = body.get('token')
                     if isinstance(token, str) and hmac.compare_digest(token, app.token):
-                        return self.json(200, {'ok': True}, self.session_cookies())
+                        return self.json(200, {'ok': True}, self.sign_in(OWNER, 'Zugangsschlüssel'))
                     member = app.members.by_token(token) if isinstance(token, str) and route == '/api/session' else None
                     if member:
-                        return self.json(200, {'ok': True}, self.session_cookies(member))
+                        return self.json(200, {'ok': True}, self.sign_in(member, 'Zugangsschlüssel'))
                     return self.json(401, {'error': 'Dieser Zugangsschlüssel ist ungültig.', 'code': 'invalid_access_token'})
                 user = self.authorized()
                 if not user:
@@ -1085,9 +1187,39 @@ def handler_for(app):
                     # This rejection happens before any mutation or dispatch. The
                     # client may refresh its snapshot and retry the same request.
                     return self.json(403, {'error': 'Die Verbindung wird aktualisiert. Deine Anmeldung bleibt gültig.', 'code': 'csrf_expired'})
+                if route == '/api/logout':
+                    # This device only. A shared session from before cannot be ended per device.
+                    if self.device_id:
+                        app.devices.revoke(self.device_id)
+                        app.revoke_devices([self.device_id])
+                    return self.json(200, {'ok': True, 'legacy': self.legacy}, self.signed_out_cookies())
+                if route in ('/api/devices/revoke', '/api/devices/rename'):
+                    target = body.get('id')
+                    owner_of = app.devices.user_of(target) if isinstance(target, str) else None
+                    if not owner_of or (not user.owner and owner_of != user.id):
+                        return self.json(404, {'error': 'Dieses Gerät ist nicht (mehr) angemeldet.'})
+                    if route == '/api/devices/rename':
+                        app.devices.rename(target, body.get('label'))
+                        return self.json(200, app.devices_snapshot(user, self.device_id))
+                    app.devices.revoke(target)
+                    app.revoke_devices([target])
+                    cookies = self.signed_out_cookies() if target == self.device_id else None
+                    return self.json(200, app.devices_snapshot(user, None if cookies else self.device_id), cookies)
+                if route == '/api/devices/revoke-member':
+                    uid = body.get('user')
+                    if uid not in app.members.by_id:
+                        return self.json(404, {'error': 'Dieses Mitglied gibt es nicht.'})
+                    result = app.revoke_member(uid)
+                    return self.json(200, dict(app.devices_snapshot(user, self.device_id), revoked=result))
+                if route == '/api/devices/end-legacy':
+                    # The owner's own browser gets a device first, so he is not signed out himself.
+                    cookies = self.session_cookies(user) if self.legacy else None
+                    app.end_legacy_sessions()
+                    return self.json(200, app.devices_snapshot(user, self.device_id), cookies)
                 if route.startswith('/app/api/'):
                     try:
-                        return self.json(200, app.app_api.post(route, body, client=self.headers.get('User-Agent', ''), user=user))
+                        return self.json(200, app.app_api.post(route, body, client=self.headers.get('User-Agent', ''), user=user,
+                                                               device=self.device_id))
                     except LookupError:
                         return self.json(404, {'error': 'Nicht gefunden.'})
                 if app.inbox and route.startswith('/inbox/api/'):

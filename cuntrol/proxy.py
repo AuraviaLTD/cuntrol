@@ -59,6 +59,11 @@ class LaneOrigin:
 
     def authorized(self, handler):
         cookies = handler.headers.get('Cookie', '').split(';')
+        if callable(self.session):
+            # The cockpit decides: an owner device session (cuntrol/devices.py) or the
+            # owner's shared session from before. A member's session never opens a lane.
+            return any(name.strip() in ('cuntrol', 'worksignal') and value and self.session(value.strip())
+                       for name, _, value in (c.partition('=') for c in cookies))
         return any(hmac.compare_digest(c.strip(), name + '=' + self.session)
                    for c in cookies for name in ('cuntrol', 'worksignal'))
 

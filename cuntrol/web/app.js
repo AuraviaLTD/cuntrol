@@ -249,7 +249,7 @@ function applySnapshot(fresh){
  data=fresh;
  renderIntakeHealth();
  const autonomy=$('#autonomy-health');autonomy.hidden=data.autonomy_health?.state!=='warning';autonomy.textContent=data.autonomy_health?.message||'';
- $('#workspace').hidden=false;if(data.user?.owner!==false){window.machineTelemetry?.start();window.usageTelemetry?.start();}$('#pair-device').hidden=!data.pairing_enabled;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error&&!data.paperclip_projection_health;$('#source-error').textContent=data.source_error||data.thread_error||data.paperclip_projection_health?.message||'';
+ $('#workspace').hidden=false;if(data.user?.owner!==false){window.machineTelemetry?.start();window.usageTelemetry?.start();}$('#pair-device').hidden=!data.pairing_enabled;$('#devices-open').hidden=false;$('#login').hidden=true;$('#workspace-title').textContent=data.title;$('#demo').hidden=!data.demo;$('#source-error').hidden=!data.source_error&&!data.thread_error&&!data.paperclip_projection_health;$('#source-error').textContent=data.source_error||data.thread_error||data.paperclip_projection_health?.message||'';
  if(changed){
   if(resumeView){$('#search').value=resumeView.search||'';const option=document.createElement('option');option.value=resumeView.project||'';$('#project-filter').append(option);$('#project-filter').value=option.value;}
   const current=data.cards.find(c=>c.id===selected),removed=$('#detail').open&&(!current||Boolean(previous?.archived)!==Boolean(current.archived));
@@ -908,6 +908,44 @@ $('#pair-device').onclick=async()=>{
 };
 $('#close-pair').onclick=()=>{$('#pair-dialog').close();$('#pair-link').value='';};
 $('#copy-pair').onclick=async()=>{try{await navigator.clipboard.writeText($('#pair-link').value);$('#pair-status').textContent='Kopiert. Öffne den Link jetzt auf dem anderen Gerät.';}catch{$('#pair-link').focus();$('#pair-link').select();$('#pair-status').textContent='Bitte den markierten Link kopieren.';}};
+
+// Signed-in devices (cuntrol/devices.py): each one can be signed out on its own; the owner also
+// sees and signs out members' devices, locks a member out completely and ends the shared login from before.
+// A destructive button asks once more by changing its label; the second click within 5 s acts.
+function confirmClick(button,label,act){
+ if(button.dataset.armed){delete button.dataset.armed;button.textContent=button.dataset.label;return act();}
+ button.dataset.label=button.textContent;button.dataset.armed='1';button.textContent=label;
+ setTimeout(()=>{if(button.isConnected&&button.dataset.armed){delete button.dataset.armed;button.textContent=button.dataset.label;}},5000);
+}
+const deviceVia={'Zugangsschlüssel':'mit Zugangsschlüssel','Gerätelink':'per Gerätelink','Einladung':'per Einladung','Startlink':'per Startlink','übernommen':'aus alter Anmeldung übernommen'};
+function renderDevices(r){
+ const owner=data.user?.owner!==false,people=[{id:'owner',name:owner?'Veit':(data.user?.name||'Ich')},...(r.members||[])];
+ if(!owner)people[0]={id:data.user?.id,name:data.user?.name||'Ich'};
+ $('#devices-list').innerHTML=people.map(person=>{
+  const rows=r.devices.filter(d=>d.user===person.id);
+  const lock=owner&&person.id!=='owner'?`<button type="button" class="danger" data-lock-member="${esc(person.id)}">${esc(person.name)} komplett sperren</button>`:'';
+  return `<section class="device-person"><h3>${esc(person.name)}${owner&&person.id!=='owner'?' <small>Mitglied</small>':''}</h3>${rows.length?`<ul class="device-list">${rows.map(d=>`<li><div><b>${esc(d.label)}</b>${d.current?' <span class="badge new">dieses Gerät</span>':''}<small>${esc(deviceVia[d.via]||d.via||'angemeldet')} · zuletzt aktiv ${esc(relativeTime(new Date(d.last_seen*1000).toISOString()))}</small></div><button type="button" data-revoke-device="${esc(d.id)}">Abmelden</button></li>`).join('')}</ul>`:'<p class="hint">Kein Gerät angemeldet.</p>'}${lock}</section>`;
+ }).join('');
+ const legacy=Object.entries(r.legacy||{});
+ $('#devices-legacy').innerHTML=owner?`<section class="device-person"><h3>Alte gemeinsame Anmeldung</h3><p class="hint">${legacy.length?`Seit dem letzten Neustart noch benutzt von: ${legacy.map(([uid,at])=>esc((people.find(p=>p.id===uid)||{name:uid}).name)+' ('+esc(relativeTime(new Date(at*1000).toISOString()))+')').join(', ')}. Geräte mit der alten Anmeldung erscheinen hier, sobald sie sich einmal melden.`:'Seit dem letzten Neustart hat sich kein Gerät mehr mit der alten gemeinsamen Anmeldung gemeldet.'} Beenden meldet alle Geräte ab, die noch nicht in der Liste stehen.</p><button type="button" class="danger" id="end-legacy">Alte Anmeldung beenden</button></section>`:'';
+}
+async function loadDevices(){try{renderDevices(await api('devices'));}catch(e){$('#devices-list').innerHTML=`<p class="error">${esc(e.message)}</p>`;}}
+$('#devices-open').onclick=async()=>{$('#devices-list').innerHTML='<p class="hint">Lädt …</p>';$('#devices-legacy').innerHTML='';$('#devices-dialog').showModal();await loadDevices();};
+$('#close-devices').onclick=()=>$('#devices-dialog').close();
+$('#devices-dialog').addEventListener('click',event=>{
+ const button=event.target.closest('button');if(!button)return;
+ const run=async(path,body,done)=>{button.disabled=true;try{const r=await api(path,body);if(done)done(r);else renderDevices(r);}catch(e){notify(e.message);}finally{button.disabled=false;}};
+ if(button.dataset.revokeDevice){
+  const here=button.closest('li')?.querySelector('.badge');
+  confirmClick(button,here?'Dich hier abmelden?':'Wirklich abmelden?',()=>run('devices/revoke',{id:button.dataset.revokeDevice},here?()=>location.reload():null));
+ }else if(button.dataset.lockMember){
+  confirmClick(button,'Alle Geräte, Schlüssel und Einladungen sperren?',()=>run('devices/revoke-member',{user:button.dataset.lockMember},r=>{renderDevices(r);notify(`${r.revoked.devices} Gerät(e) abgemeldet. Neuer Zugang nur mit neuer Einladung.`);}));
+ }else if(button.id==='end-legacy'){
+  confirmClick(button,'Wirklich beenden?',()=>run('devices/end-legacy',{},r=>{renderDevices(r);notify('Alte Anmeldung beendet. Dieses Gerät bleibt angemeldet.');}));
+ }else if(button.id==='logout-here'){
+  confirmClick(button,'Wirklich abmelden?',()=>run('logout',{},()=>location.reload()));
+ }
+});
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 

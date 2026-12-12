@@ -77,13 +77,17 @@ class AuthPersistenceTests(unittest.TestCase):
         card = self.app.store.snapshot()[0]
         return dict(card=card['id'], revision=card['revision'], archived=True)
 
-    def assert_cookie_flags(self, header, remote=False):
+    def assert_cookie_flags(self, header, remote=False, expected=None):
         self.assertTrue(bool(header), 'Authenticated snapshot did not renew the cookie')
         cookies = SimpleCookie()
         cookies.load(header)
         self.assertEqual({'cuntrol'}, set(cookies))
         cookie = cookies['cuntrol']
-        self.assertTrue(cookie.value == self.app.session, 'Snapshot rotated the persisted session')
+        # Each device has a session of its own (cuntrol/devices.py); renewal keeps it.
+        found = self.app.devices.lookup(cookie.value)
+        self.assertTrue(found and found[1] == 'owner', 'Snapshot did not renew an owner device session')
+        if expected is not None:
+            self.assertTrue(cookie.value == expected.split('=', 1)[1], 'Snapshot rotated the device session')
         self.assertTrue(cookie['httponly'])
         self.assertEqual('Strict', cookie['samesite'])
         self.assertEqual('2592000', cookie['max-age'])
@@ -102,7 +106,7 @@ class AuthPersistenceTests(unittest.TestCase):
         self.assertTrue(previous_csrf != self.app.csrf, 'CSRF was not refreshed at startup')
         code, snapshot, renewed = self.request('/api/snapshot', cookie=cookie)
         self.assertEqual(200, code)
-        self.assert_cookie_flags(renewed)
+        self.assert_cookie_flags(renewed, expected=cookie)
         before = self.app.store.snapshot()
         code, rejected, renewal = self.request('/api/archive', body, cookie=cookie, csrf=previous_csrf)
         self.assertEqual(403, code)
@@ -124,7 +128,7 @@ class AuthPersistenceTests(unittest.TestCase):
                 for _ in range(2):
                     code, _, renewed = self.request('/api/snapshot', cookie=cookie, remote=remote)
                     self.assertEqual(200, code)
-                    self.assert_cookie_flags(renewed, remote=remote)
+                    self.assert_cookie_flags(renewed, remote=remote, expected=cookie)
                 self.assertTrue(credentials == self.credentials(), 'Sliding renewal changed persistent credentials')
 
     def test_unauthenticated_requests_do_not_set_a_cookie_or_mutate_storage(self):
@@ -163,7 +167,7 @@ class AuthPersistenceTests(unittest.TestCase):
         for cookie, remote in ((first_device, False), (second_device, True)):
             code, snapshot, renewed = self.request('/api/snapshot', cookie=cookie, remote=remote)
             self.assertEqual(200, code)
-            self.assert_cookie_flags(renewed, remote=remote)
+            self.assert_cookie_flags(renewed, remote=remote, expected=cookie)
             card = snapshot['cards'][0]
             code, result, _ = self.request('/api/seen', dict(card=card['id'], revision=card['revision']),
                                             cookie=cookie, csrf=snapshot['csrf'], remote=remote)

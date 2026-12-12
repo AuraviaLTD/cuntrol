@@ -583,3 +583,6 @@ body[data-work-motion="off"] .working-spinner,body[data-work-motion="off"] .grap
 .member #machine-telemetry,.member #usage-panel,.member #usage-compact,.member #pair-device,.member #nav-orchestrator,
 .member [data-view="deployments"],.member [data-view="telegram"],.member a[href="/coding-gpu"],.member a[href="/inbox/"],
 .member .direct-actions,.member .scope-bar,.member #area-filter{display:none!important}
+
+/* Signed-in devices */
+.device-person{border-top:1px solid var(--line);padding-top:6px;margin-top:14px}.device-person h3 small{font-weight:400;color:var(--muted)}.device-list{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:8px}.device-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid var(--line);border-radius:10px;padding:8px 12px}.device-list li small{display:block;font-size:11px;color:var(--muted)}.device-list li b{font-size:13px}button.danger{color:var(--warn);border-color:color-mix(in srgb,var(--warn),transparent 60%)}button[data-armed]{background:var(--warn-bg);color:var(--warn);border-color:var(--warn)}.device-foot{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}

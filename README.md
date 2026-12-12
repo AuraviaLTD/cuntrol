@@ -198,8 +198,27 @@ The server, not the UI, enforces:
 
 Invite: `python -m cuntrol.users invite luka --origin https://cuntrol.lol` writes a
 single-use sign-in link (valid 7 days) to `<state>/users/luka-invite.txt`.
-`python -m cuntrol.users revoke luka` issues new keys (restart the service; all of the
-member's devices are signed out).
+`python -m cuntrol.users revoke luka` signs out all of the member's devices at once,
+issues a new access key and voids open invites; it needs no restart.
+
+## Signed-in devices
+
+Every sign-in (access key, device link, invite, launch link) is its own device with
+its own session (`cuntrol/devices.py`, `<state>/devices.json`, only hashes stored).
+**Geräte** in the header lists them with a name from the browser or app, how they
+signed in and when they were last active. Signing out a device works immediately and
+also drops its push registration. Members see and sign out only their own devices.
+The owner sees everybody's and can lock a member out completely (**… komplett
+sperren**: all devices, access key, open invites); a new invite lets them in again.
+`python -m cuntrol.users devices` lists them on the command line. Devices unused for
+30 days disappear, like their cookie.
+
+The shared login from before this change (`<state>/session-key`, a member's session in
+`<state>/users/<id>.json`) still works, so nobody is signed out by the update. Such a
+device gets its own session on its next snapshot or app sync and then shows up in the
+list. Once all devices are listed, **Alte Anmeldung beenden** ends the shared login;
+devices that never came back then sign in again. Lane and IDE ports accept the
+owner's device sessions as well; members' sessions never open them.
 
 ## Phone or another desktop, privately over Tailscale
 
@@ -245,8 +264,8 @@ uncertain writes are never automatically replayed.
 
 The proxy does not replace application authentication. Exact Host/Origin checks,
 CSRF, and HttpOnly cookies still apply; HTTPS sessions also use Secure cookies.
-All devices use the same owner account and share read state and answers. Per-device
-revocation is not implemented. The serving computer must remain on; delivery also
+All owner devices use the same owner account and share read state and answers; each
+has its own session and can be signed out on its own (see *Signed-in devices*). The serving computer must remain on; delivery also
 requires the existing Codex Desktop owner. Undo the proxy with
 `tailscale serve --https=443 off` and remove `remote_origin` from the config.
 

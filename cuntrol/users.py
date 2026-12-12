@@ -16,7 +16,10 @@ areas decide which cards (cuntrol/areas.py).
     python -m cuntrol.users invite luka --state ~/.local/state/cuntrol --origin https://cuntrol.lol
         writes a single-use sign-in link (valid 7 days) to state/users/luka-invite.txt
     python -m cuntrol.users revoke luka --state …
-        new secrets: every device of that member is signed out
+        signs out every device of that member at once (no restart), issues a new
+        access key and voids open invites; a new invite lets him in again
+    python -m cuntrol.users devices --state …
+        lists the signed-in devices (cuntrol/devices.py); the cockpit's "Geräte" does the same
 """
 import argparse
 import hashlib
@@ -84,12 +87,54 @@ def secrets_for(state, uid, rotate=False):
     return data
 
 
+def drop_invites(state, uid):
+    """Voids every open invite of the user. Returns how many there were."""
+    path = Path(state) / 'invites.json'
+    try:
+        tickets = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return 0
+    kept = {k: v for k, v in tickets.items() if v.get('user') != uid and v.get('expires', 0) > time.time()}
+    _write_private(path, kept)
+    (Path(state) / 'users' / f'{uid}-invite.txt').unlink(missing_ok=True)
+    return sum(v.get('user') == uid for v in tickets.values())
+
+
 class Members:
     def __init__(self, config, state):
         self.state = Path(state)
         self.by_id = configured(config)
-        self.secrets = {uid: secrets_for(state, uid) for uid in self.by_id}
+        self._secrets = {uid: secrets_for(state, uid) for uid in self.by_id}
+        self._stamps = {}
         self.csrf = {uid: secrets.token_urlsafe(32) for uid in self.by_id}
+
+    @property
+    def secrets(self):
+        """Re-read when the file changed, so a revoke from the command line needs no restart."""
+        for uid in self.by_id:
+            path = self.state / 'users' / f'{uid}.json'
+            try:
+                stat = path.stat()
+            except FileNotFoundError:
+                continue
+            stamp = (stat.st_mtime_ns, stat.st_size)
+            if self._stamps.get(uid) != stamp:
+                try:
+                    data = json.loads(path.read_text())
+                    if isinstance(data.get('token'), str) and isinstance(data.get('session'), str):
+                        self._secrets[uid] = data
+                except (OSError, ValueError):
+                    pass
+                self._stamps[uid] = stamp
+        return self._secrets
+
+    def rotate(self, uid, token=True):
+        """New shared session (and, with token, a new access key) for the member."""
+        old = self.secrets[uid]
+        data = {'token': secrets.token_urlsafe(32) if token else old['token'], 'session': secrets.token_urlsafe(32)}
+        _write_private(self.state / 'users' / f'{uid}.json', data)
+        self._secrets[uid] = data
+        return data
 
     def by_session(self, value):
         for uid, data in self.secrets.items():
@@ -137,18 +182,27 @@ def create_invite(state, uid, origin, days=INVITE_DAYS):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='python -m cuntrol.users')
-    parser.add_argument('command', choices=('invite', 'revoke'))
-    parser.add_argument('user')
+    parser.add_argument('command', choices=('invite', 'revoke', 'devices'))
+    parser.add_argument('user', nargs='?')
     parser.add_argument('--state', type=Path, default=Path.home() / '.local/state/cuntrol')
     parser.add_argument('--config', type=Path, default=Path.home() / '.config/cuntrol/config.json')
     parser.add_argument('--origin', default='https://cuntrol.lol')
     args = parser.parse_args(argv)
+    from .devices import Devices
     members = configured(json.loads(args.config.read_text()))
+    if args.command == 'devices':
+        for row in Devices(args.state).listing(args.user):
+            seen = time.strftime('%Y-%m-%d %H:%M', time.localtime(row['last_seen']))
+            print(f"{row['id']}  {row['user']:<10} {row['label']:<28} zuletzt {seen}")
+        return
     if args.user not in members:
         sys.exit(f'{args.user} steht nicht unter "users" in {args.config}.')
     if args.command == 'revoke':
         secrets_for(args.state, args.user, rotate=True)
-        print(f'Neue Schlüssel für {args.user}. Nach einem Neustart von cuntrol.service sind alle Geräte abgemeldet.')
+        gone = Devices(args.state).revoke_user(args.user)
+        drop_invites(args.state, args.user)
+        print(f'{args.user}: {len(gone)} Gerät(e) abgemeldet, neuer Zugangsschlüssel, offene Einladungen ungültig. '
+              'Gilt sofort, ohne Neustart.')
         return
     secrets_for(args.state, args.user)
     link = create_invite(args.state, args.user, args.origin)

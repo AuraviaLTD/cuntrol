@@ -204,7 +204,7 @@ class AppApi:
     def csrf(self, user):
         return self.app.csrf if user.owner else self.app.members.csrf[user.id]
 
-    def post(self, route, body, client='', user=OWNER):
+    def post(self, route, body, client='', user=OWNER, device=None):
         """Answer a POST under /app/api/. Raises LookupError for an unknown route."""
         if route == '/app/api/op':
             try:
@@ -215,7 +215,7 @@ class AppApi:
                       f'card={str(body.get("card"))[:80]} reason={exc}', file=sys.stderr, flush=True)
                 return {'op_id': str(body.get('op_id', ''))[:64], 'state': 'failed', 'result': 'invalid', 'message': str(exc)}
         if route == '/app/api/push/register':
-            return self.push.register(body.get('fid'), user)
+            return self.push.register(body.get('fid'), user, device)
         if route == '/app/api/push/unregister':
             return self.push.unregister(body.get('fid'), user)
         raise LookupError(route)
@@ -773,19 +773,21 @@ class AppPush:
         config = self.firebase.config()
         return {'available': bool(config), 'kind': 'fcm', 'firebase': config}
 
-    def register(self, token, user=OWNER):
+    def register(self, token, user=OWNER, device=None):
         if not self.firebase.config():
             raise ValueError('Auf srv0 ist noch kein Firebase-Projekt eingerichtet.')
         if not isinstance(token, str) or not FCM_TOKEN.match(token):
             raise ValueError('Die Firebase-Installations-ID ist ungültig.')
         with self.lock:
             devices = [d for d in self.data['devices'] if d['token'] != token]
+            # session: the signed-in device (cuntrol/devices.py), so revoking it also stops its pushes.
+            session = {'session': device} if device else {}
             if user.owner:
-                devices.append({'token': token, 'at': int(time.time())})
+                devices.append({'token': token, 'at': int(time.time()), **session})
                 owner = [d for d in devices if not d.get('user')][-5:]
                 self.data['devices'] = owner + [d for d in devices if d.get('user')]
             else:
-                devices.append({'token': token, 'at': int(time.time()), 'user': user.id})
+                devices.append({'token': token, 'at': int(time.time()), 'user': user.id, **session})
                 mine = [d for d in devices if d.get('user') == user.id][-5:]
                 self.data['devices'] = [d for d in devices if d.get('user') != user.id] + mine
             now = int(time.time())
@@ -801,6 +803,22 @@ class AppPush:
                                     if d['token'] != token or (d.get('user') or 'owner') != user.id]
             self.save()
         return {'ok': True}
+
+    def forget_devices(self, sessions):
+        """Drops the push registrations of revoked devices."""
+        with self.lock:
+            kept = [d for d in self.data['devices'] if d.get('session') not in sessions]
+            if len(kept) != len(self.data['devices']):
+                self.data['devices'] = kept
+                self.save()
+
+    def forget_user(self, uid):
+        """Drops every push registration of a member, also those from before device sessions."""
+        with self.lock:
+            kept = [d for d in self.data['devices'] if d.get('user') != uid]
+            if len(kept) != len(self.data['devices']):
+                self.data['devices'] = kept
+                self.save()
 
     def notified(self, uid):
         if uid == 'owner':
