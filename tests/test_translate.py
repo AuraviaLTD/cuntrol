@@ -46,6 +46,15 @@ class TranslatorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.t.translate(['x'] * (T.MAX_TEXTS + 1))
 
+    def test_addresses_links_and_paths_pass_as_placeholders_and_come_back(self):
+        text = 'Als Antwort an a.b@questax.com senden? Siehe https://cuntrol.lol/inbox/ und /home/veit/x.py'
+        self.t._ask = lambda inputs: self.asked.append(list(inputs)) or [s.replace('Als Antwort an', 'Reply to') for s in inputs]
+        [out] = self.t.translate([text])
+        self.assertNotIn('questax', self.asked[0][0])
+        self.assertEqual('Reply to a.b@questax.com senden? Siehe https://cuntrol.lol/inbox/ und /home/veit/x.py', out)
+        self.t._ask = lambda inputs: ['Reply lost it' for s in inputs]  # a placeholder gone: the German stays
+        self.assertEqual(['Als Antwort an c@d.de'], self.t.translate(['Als Antwort an c@d.de']))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -31,6 +31,28 @@ GERMAN = re.compile(r'[äöüßÄÖÜ]|\b(?:der|die|das|dem|den|des|und|ist|sind
                     r'erledigt|antwort|frage|aufgabe|braucht|prüfen|freigabe|stand|nächster?|schritt|'
                     r'dringend|egal|privat|projekte?|sekunden|minuten|stunden|tagen?|vor)\b', re.IGNORECASE)
 SENTENCE = re.compile(r'(?<=[.!?:;])\s+')
+# What the model must not touch (it rewrote veit@… to veit@s…): addresses, links, paths, code.
+# They go in as placeholders "XA1", "XB2" …, which it keeps, and come back after.
+KEEP = re.compile(r'`[^`]+`|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b\w+://\S+|(?<![\w/])(?:~|\.{1,2})?/[\w.~@%+-]+(?:/[\w.~@%+-]*)+')
+
+
+def _mask(text):
+    kept = []
+
+    def hold(match):
+        kept.append(match.group(0))
+        return f'X{chr(65 + (len(kept) - 1) % 26)}{len(kept)}'
+    return KEEP.sub(hold, text), kept
+
+
+def _unmask(text, kept):
+    """The translation with the kept pieces back, or None when the model lost a placeholder."""
+    for i, piece in enumerate(kept, 1):
+        mark = f'X{chr(65 + (i - 1) % 26)}{i}'
+        if text.count(mark) != 1:
+            return None
+        text = text.replace(mark, piece)
+    return text
 
 
 def german(text):
@@ -107,11 +129,12 @@ class Translator:
             parts = []
             for segment, glue in _segments(text):
                 core = segment.strip()
-                if core and any(ch.isalpha() for ch in core):  # the text is German as a whole; the model keeps English as it is
-                    parts.append((segment, core, len(inputs), glue))
-                    inputs.append(core)
+                masked, kept = _mask(core)
+                if any(ch.isalpha() for ch in KEEP.sub('', core)):  # German as a whole; the model keeps English as it is
+                    parts.append((segment, core, len(inputs), glue, kept))
+                    inputs.append(masked)
                 else:
-                    parts.append((segment, None, None, glue))
+                    parts.append((segment, None, None, glue, []))
             plan.append((text, parts))
         if not inputs:
             return {}
@@ -124,8 +147,9 @@ class Translator:
         done = {}
         for text, parts in plan:
             built = ''
-            for segment, core, index, glue in parts:
-                built += (segment.replace(core, english[index], 1) if core is not None else segment) + glue
+            for segment, core, index, glue, kept in parts:
+                back = _unmask(english[index], kept) if core is not None else None
+                built += (segment.replace(core, back, 1) if back is not None else segment) + glue
             done[text] = built
         return done
 
