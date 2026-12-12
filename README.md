@@ -416,8 +416,9 @@ at most every 30 seconds. Browser timeouts and stale source timestamps stay visi
 ## Private Codex usage
 
 Cuntrol can read one sanitized, atomically replaced snapshot produced by a separate
-usage watchdog. It does not collect account data, switch accounts, consume reset
-credits or run another background collector. Configure the private deployment only:
+usage watchdog. It does not collect account data, consume reset credits or run
+another background collector. Switching the live Codex runtime to another
+registered account is optional and described in `docs/usage-controls.md`. Configure the private deployment only:
 
 ```json
 {
