@@ -29,7 +29,7 @@ GERMAN = re.compile(r'[äöüßÄÖÜ]|\b(?:der|die|das|dem|den|des|und|ist|sind
                     r'zu|zum|zur|von|vom|bei|beim|noch|wird|werden|wurde|ich|du|dich|dir|sie|wir|oder|aus|nach|'
                     r'wartet|offen|bitte|jetzt|heute|gestern|morgen|seit|auch|schon|nur|alle|neue?|gesendet|'
                     r'erledigt|antwort|frage|aufgabe|braucht|prüfen|freigabe|stand|nächster?|schritt|'
-                    r'dringend|egal|privat|projekte?|sekunden|minuten|stunden|tagen?|vor)\b', re.IGNORECASE)
+                    r'dringend|egal|privat|projekte?|sekunden|minuten|stunden|tagen?|vor|mich|mir|uns|euch|ihr|ihm|ihn|sich|hat|haben|habe|hast|waren|kann|können|muss|soll|sollte|wenn|dann|aber|weil|dass|wie|hier|dort|sehr|mehr|nichts|etwas|ohne|durch|bis|zwischen|nein|gut|erste[rsn]?|zweite[rsn]?|satz|nachrichte?n?|rechnung|zahlung|termin|karte|senden|schicken|gibt|geht|fertig|fehlt|fehler|bestätigen|freigeben|antworten|ansehen|erledigen|archivieren|zugang|anmelden|geräte?|verbinden|einrichten|starten|entwurf|wieder|mal|bereits|wurden|hatte|gerade|immer|zurück|weiter|warum|welche[rsnm]?|diese[rsnm]?|unsere?|deine?[rsnm]?|meine?[rsnm]?|keine[rsnm]?)\b|\b\w{3,}(?:ungen|ung|keit|heit|schaft)\b', re.IGNORECASE)
 SENTENCE = re.compile(r'(?<=[.!?:;])\s+')
 # What the model must not touch (it rewrote veit@… to veit@s…): addresses, links, paths, code.
 # They go in as placeholders "XA1", "XB2" …, which it keeps, and come back after.
@@ -97,7 +97,12 @@ class Translator:
             self.cache = {}
 
     def available(self):
-        return (self.model / 'model.bin').is_file() and self.python.is_file()
+        return not self.missing()
+
+    def missing(self):
+        """What is not set up yet (empty when the model can run); tools/install-translate.sh sets it up."""
+        need = [self.model / name for name in ('model.bin', 'source.spm', 'target.spm')] + [self.python]
+        return [str(path) for path in need if not path.is_file()]
 
     def translate(self, texts):
         if not isinstance(texts, list) or len(texts) > MAX_TEXTS or not all(isinstance(t, str) for t in texts):
@@ -216,5 +221,27 @@ def worker(model):
         sys.stdout.flush()
 
 
+def check(model=DEFAULT_MODEL, python=DEFAULT_PYTHON):
+    """`python -m cuntrol.translate --check [MODEL [PYTHON]]`: is the English view able to translate here?"""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Translator(Path(tmp) / 'cache.json', model, python)
+        if t.missing():
+            print('Übersetzung nicht eingerichtet, es fehlt:\n  ' + '\n  '.join(t.missing()))
+            print('Einrichten: tools/install-translate.sh')
+            return 1
+        sample = 'Die Rechnung wartet seit gestern auf deine Freigabe.'
+        [out] = t.translate([sample])
+        t._stop()
+        print(f'{sample}\n-> {out}')
+        if out == sample:
+            print('Das Modell hat nichts übersetzt; Fehler oben (ctranslate2/sentencepiece im venv?).')
+            return 1
+        print('Übersetzung funktioniert.')
+        return 0
+
+
 if __name__ == '__main__' and sys.argv[1:2] == ['--worker']:
     worker(sys.argv[2])
+elif __name__ == '__main__' and sys.argv[1:2] == ['--check']:
+    sys.exit(check(*sys.argv[2:4]))
