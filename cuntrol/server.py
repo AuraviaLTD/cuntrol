@@ -1229,7 +1229,7 @@ def handler_for(app):
                         return self.json(404, {'error': 'Nicht gefunden.'})
                 if route == '/api/translate':
                     if not app.translator.available():
-                        return self.json(503, {'error': 'Die Übersetzung ist auf diesem Rechner nicht eingerichtet.'})
+                        return self.json(503, {'error': 'Die Übersetzung ist auf diesem Rechner nicht eingerichtet (tools/install-translate.sh).'})
                     return self.json(200, {'translations': app.translator.translate(body.get('texts'))})
                 if route.startswith('/api/coding-gpu/'):
                     if app.config.get('demo'):

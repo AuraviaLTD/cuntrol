@@ -55,6 +55,21 @@ class TranslatorTests(unittest.TestCase):
         self.t._ask = lambda inputs: ['Reply lost it' for s in inputs]  # a placeholder gone: the German stays
         self.assertEqual(['Als Antwort an c@d.de'], self.t.translate(['Als Antwort an c@d.de']))
 
+    def test_plain_german_without_umlauts_is_recognised_and_english_is_not(self):
+        for text in ['Erster Satz. Zweiter Satz.', 'Rechnung bezahlen', 'Bestellung angekommen']:
+            self.assertTrue(T.german(text), text)
+        for text in ['Needs you', 'Young people', 'Delivery failed', 'Codex usage', 'Talos-Cluster']:
+            self.assertFalse(T.german(text), text)
+
+    def test_missing_names_what_the_install_script_sets_up(self):
+        t = T.Translator(self.cache, model=Path(self.tmp.name) / 'm', python=Path(self.tmp.name) / 'py')
+        self.assertFalse(t.available())
+        self.assertEqual(4, len(t.missing()))
+        (Path(self.tmp.name) / 'm').mkdir()
+        for name in ('model.bin', 'source.spm', 'target.spm', '../py'):
+            (Path(self.tmp.name) / 'm' / name).write_text('x')
+        self.assertTrue(t.available())
+
 
 if __name__ == '__main__':
     unittest.main()

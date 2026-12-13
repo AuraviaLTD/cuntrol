@@ -201,6 +201,20 @@ single-use sign-in link (valid 7 days) to `<state>/users/luka-invite.txt`.
 `python -m cuntrol.users revoke luka` signs out all of the member's devices at once,
 issues a new access key and voids open invites; it needs no restart.
 
+## English view
+
+**EN** in the sidebar switches the cockpit to English. Fixed labels come from
+`cuntrol/web/i18n.js`; all other German text, card content included, is translated
+on the server by a local OPUS-MT model (`cuntrol/translate.py`, nothing leaves the
+machine, results cached in `<state>/translations.json`). The model is not in the
+repo. Set it up once on the server, as the user the service runs as:
+
+    tools/install-translate.sh            # venv + Helsinki-NLP/opus-mt-de-en as CTranslate2
+    python3 -m cuntrol.translate --check  # translates a sample sentence
+
+No restart is needed. Without the model the page says that card texts stay German
+and tries again every minute.
+
 ## Signed-in devices
 
 Every sign-in (access key, device link, invite, launch link) is its own device with
