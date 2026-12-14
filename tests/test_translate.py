@@ -1,5 +1,8 @@
 import json
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -54,6 +57,40 @@ class TranslatorTests(unittest.TestCase):
         self.assertEqual('Reply to a.b@questax.com senden? Siehe https://cuntrol.lol/inbox/ und /home/veit/x.py', out)
         self.t._ask = lambda inputs: ['Reply lost it' for s in inputs]  # a placeholder gone: the German stays
         self.assertEqual(['Als Antwort an c@d.de'], self.t.translate(['Als Antwort an c@d.de']))
+
+    def test_stuck_worker_is_killed_and_texts_come_back_later(self):
+        stuck = subprocess.Popen([sys.executable, '-c', 'import sys, time; sys.stdin.readline(); time.sleep(60)'],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        t = T.Translator(self.cache, model=Path(self.tmp.name) / 'none', python=Path(self.tmp.name) / 'none')
+        t.proc = stuck
+        started = time.monotonic()
+        with self.assertRaises(T.Busy):
+            t._ask(['Braucht dich'], timeout=0.3)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIsNotNone(stuck.poll())  # killed, not left running
+        self.assertIsNone(t.proc)
+
+    def test_busy_model_answers_null_without_caching_and_rests(self):
+        t = self.t
+        def busy(inputs):
+            raise T.Busy()
+        t._ask = busy
+        self.assertEqual([None, 'Needs you'], t.translate(['Braucht dich', 'Needs you']))
+        self.assertEqual({}, t.cache)
+        t._ask = lambda inputs: ['<' + s + '>' for s in inputs]
+        self.assertEqual([None], t.translate(['Braucht dich']))  # resting after a killed worker
+        t.resting_until = 0
+        self.assertEqual(['<Braucht dich>'], t.translate(['Braucht dich']))
+
+    def test_request_does_not_queue_behind_a_running_translation(self):
+        self.t.lock.acquire()
+        old, T.LOCK_WAIT = T.LOCK_WAIT, 0.1
+        try:
+            self.assertEqual([None, '<cached>'], (self.t.cache.update({T._key('Offen'): '<cached>'}), self.t.translate(['Braucht dich', 'Offen']))[1])
+        finally:
+            T.LOCK_WAIT = old
+            self.t.lock.release()
+        self.assertEqual([], self.asked)
 
 
 if __name__ == '__main__':

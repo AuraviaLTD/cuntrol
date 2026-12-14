@@ -12,9 +12,11 @@ import hashlib
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 HOME = Path.home() / '.local/share/cuntrol'
@@ -23,6 +25,12 @@ DEFAULT_PYTHON = HOME / 'translate-venv/bin/python'
 MAX_TEXTS = 200
 MAX_TEXT = 4000
 MAX_CACHE = 50000
+# A worker that does not answer in time (stuck, or frozen by the host's capacity guard) is killed:
+# it must never hold page requests. Requests that would wait behind another translation get
+# null ("later") instead of queueing on the lock.
+REPLY_TIMEOUT = 60
+LOCK_WAIT = 2
+COOLDOWN = 60  # after a killed worker, ask again only after this long
 SEGMENT = 400  # characters per model input; longer sentences are cut at commas or spaces
 # Only text that looks German goes to the model; English, numbers, names and codes stay as they are.
 GERMAN = re.compile(r'[äöüßÄÖÜ]|\b(?:der|die|das|dem|den|des|und|ist|sind|nicht|kein|keine|mit|für|auf|ein|eine|einen|'
@@ -80,15 +88,22 @@ def _segments(text):
     return out
 
 
+class Busy(Exception):
+    """The model cannot answer now; the caller gets null for these texts and asks later."""
+
+
 class Translator:
     """Thread-safe front of one worker process, with a disk cache. `translate` never raises
-    for a model problem: what it cannot translate comes back unchanged."""
+    for a model problem: what it cannot translate comes back unchanged, what it cannot
+    translate *now* (worker busy, killed after a timeout, cooling down) comes back as None."""
 
     def __init__(self, cache_path, model=DEFAULT_MODEL, python=DEFAULT_PYTHON):
         self.cache_path = Path(cache_path)
         self.model, self.python = Path(model), Path(python)
         self.lock = threading.Lock()
         self.proc = None
+        self.buffer = b''
+        self.resting_until = 0
         self.dirty = 0
         try:
             cache = json.loads(self.cache_path.read_text())
@@ -113,13 +128,28 @@ class Translator:
             else:
                 todo.setdefault(text, []).append(i)
         if todo and self.available():
-            with self.lock:
+            if time.monotonic() < self.resting_until or not self.lock.acquire(timeout=LOCK_WAIT):
+                return self._later(out, todo)
+            try:
                 done = self._translate(list(todo))
+            except Busy:
+                self.resting_until = time.monotonic() + COOLDOWN
+                return self._later(out, todo)
+            else:
                 for text, english in done.items():
                     self.cache[_key(text)] = english
                     for i in todo[text]:
                         out[i] = english
                 self._save(len(done))
+            finally:
+                self.lock.release()
+        return out
+
+    @staticmethod
+    def _later(out, todo):
+        for indexes in todo.values():
+            for i in indexes:
+                out[i] = None
         return out
 
     def _translate(self, texts):
@@ -153,15 +183,16 @@ class Translator:
             done[text] = built
         return done
 
-    def _ask(self, inputs):
+    def _ask(self, inputs, timeout=None):
         for attempt in (1, 2):
             if not self.proc or self.proc.poll() is not None:
                 self.proc = subprocess.Popen([str(self.python), '-I', str(Path(__file__).resolve()), '--worker', str(self.model)],
-                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                self.buffer = b''
             try:
-                self.proc.stdin.write(json.dumps({'texts': inputs}) + '\n')
+                self.proc.stdin.write((json.dumps({'texts': inputs}) + '\n').encode())
                 self.proc.stdin.flush()
-                line = self.proc.stdout.readline()
+                line = self._readline(time.monotonic() + (REPLY_TIMEOUT if timeout is None else timeout))
                 result = json.loads(line).get('out') if line else None
                 if isinstance(result, list) and len(result) == len(inputs) and all(isinstance(r, str) for r in result):
                     return result
@@ -172,13 +203,37 @@ class Translator:
                     raise
         raise ValueError('unerreichbar')
 
+    def _readline(self, deadline):
+        """One reply line from the worker, or Busy after the deadline (the worker is then killed)."""
+        fd = self.proc.stdout.fileno()
+        while b'\n' not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                print('translate: Übersetzer antwortet nicht, beendet', file=sys.stderr, flush=True)
+                self._stop()
+                raise Busy()
+            if not select.select([fd], [], [], left)[0]:
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return b''
+            self.buffer += chunk
+        line, _, self.buffer = self.buffer.partition(b'\n')
+        return line
+
     def _stop(self):
         if self.proc:
             try:
                 self.proc.kill()
-            except OSError:
+                self.proc.wait(timeout=5)
+            except (OSError, subprocess.SubprocessError):
                 pass
-            self.proc = None
+            for pipe in (self.proc.stdin, self.proc.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+            self.proc, self.buffer = None, b''
 
     def _save(self, added):
         self.dirty += added

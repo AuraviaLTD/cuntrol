@@ -29,7 +29,6 @@ import signal
 import sys
 import threading
 import time
-import traceback
 from pathlib import Path
 
 import gi
@@ -38,6 +37,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from . import stall  # noqa: E402
 from .questions import (CLAUDE, COCKPIT, DEFAULT_TOKEN, DEFAULT_URL, OPEN_URL, SUPPORT, Client, LoginFailed,  # noqa: E402
                         Unreachable, answer_label, answer_op, dismiss_op, open_op, plan, questions_of)
 
@@ -141,62 +141,12 @@ def first_line(text, limit=140):
     return short(line, limit)
 
 
-class Stall(threading.Thread):
-    """Notices a stuck GTK main loop, records where it hangs and ends the process so systemd restarts it.
-
-    The main loop calls `tick` every TICK seconds. This thread writes every thread's stack to the
-    journal after STALL_DUMP silent seconds and exits after STALL_EXIT, so a hang never waits for a
-    "not responding" force quit. CLOCK_MONOTONIC stops during suspend: sleep is no stall.
-    (faulthandler.dump_traceback_later is not used: under Python 3.14 it can freeze the process.)
-    """
+class Stall(stall.Stall):
+    """Notices a stuck GTK main loop (see cuntrol/stall.py), so a hang never waits for GNOME's
+    "not responding" force quit."""
 
     def __init__(self, dump=STALL_DUMP, limit=STALL_EXIT, out=None, end=os._exit):
-        super().__init__(daemon=True)
-        self.dump, self.limit, self.out, self.end = dump, limit, out, end
-        self.last = self.seen = time.monotonic()
-        self.dumped = False
-        self.stopped = threading.Event()
-
-    def say(self, text):
-        print(text, file=self.out or sys.stderr, flush=True)
-
-    def stacks(self):
-        names = {t.ident: t.name for t in threading.enumerate()}
-        for ident, frame in sys._current_frames().items():
-            if ident != threading.get_ident() or self.out is not None:  # this watchdog only in tests
-                self.say(f'--- thread {names.get(ident, ident)}\n' + ''.join(traceback.format_stack(frame)).rstrip())
-
-    def tick(self):
-        now = time.monotonic()
-        if now - self.last >= self.dump:
-            self.say(f'cuntrol-desktop: main loop was stuck for {now - self.last:.0f}s')
-        self.last, self.dumped = now, False
-        return not self.stopped.is_set()
-
-    def check(self):
-        now = time.monotonic()
-        paused, self.seen = now - self.seen > 3 * TICK, now
-        if paused:  # this thread stood still too: the whole process was frozen (cgroup freezer, SIGSTOP)
-            self.last, self.dumped = now, False
-            return False
-        stalled = now - self.last
-        if stalled >= self.dump and not self.dumped:
-            self.dumped = True
-            self.say(f'cuntrol-desktop: main loop stuck for {stalled:.0f}s, stacks:')
-            self.stacks()
-        if stalled >= self.limit:
-            self.say(f'cuntrol-desktop: main loop stuck for {stalled:.0f}s, restarting')
-            self.end(1)  # Restart=on-failure brings a fresh notifier
-            return True
-        return False
-
-    def run(self):
-        while not self.stopped.wait(TICK):
-            if self.check():
-                return
-
-    def stop(self):
-        self.stopped.set()
+        super().__init__(dump, limit, every=TICK, name='cuntrol-desktop', what='main loop', out=out, end=end)
 
 
 class Worker(threading.Thread):
