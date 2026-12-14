@@ -58,10 +58,13 @@ from . import areas as card_areas
 from .users import Members, OWNER, drop_invites
 from .devices import Devices
 from .translate import Translator, DEFAULT_MODEL, DEFAULT_PYTHON
+from .stall import Stall
 
 WEB = Path(__file__).resolve().parent / 'web'
 FRONTEND_ASSETS = ('index.html', 'i18n.js', 'cardfilter.js', 'app.js', 'graph.js', 'machines.js', 'usage.js', 'telegram.js', 'deployments.js', 'orchestrator.js', 'style.css', 'manifest.webmanifest', 'sw.js')
 LANE_HEALTH_SECONDS = 30
+WATCHDOG_DUMP = 30  # watch loop silent this long: every thread's stack goes to the journal
+WATCHDOG_EXIT = 120  # ... this long: the cockpit exits and systemd restarts it
 
 
 # What a member (cuntrol/users.py) may reach. Everything else is the owner's alone:
@@ -170,6 +173,7 @@ class App:
         self.attachments = {}
         self.lock = threading.Lock()
         self.closed = threading.Event()
+        self.stall = None  # set by main(); tests run without the watchdog
         self._tidy_at = 0
         self._tidy_due = True
         self._asset_signature = self.asset_signature()
@@ -331,6 +335,8 @@ class App:
 
     def close(self):
         self.closed.set()
+        if self.stall:
+            self.stall.stop()
         self.coding_ide.close()
         if self.runtime:
             self.runtime.close()
@@ -461,6 +467,8 @@ class App:
 
     def watch(self):
         while not self.closed.wait(1):
+            if self.stall:
+                self.stall.tick()
             self.refresh()
             self.poll_store()
             self.poll_assets()
@@ -1538,6 +1546,22 @@ def claude_chats_loop(interval=30):
         time.sleep(interval)
 
 
+def watchdog(config):
+    """The watch loop refreshes under the lock every page request needs. If it stands still, the
+    page hangs for everyone: after `dump` seconds the stacks go to the journal, after `exit` the
+    cockpit ends and systemd starts it again. `"watchdog": {"exit": 0}` switches this off."""
+    settings = config.get('watchdog') or {}
+    def seconds(key, default):
+        value = settings.get(key, default)
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else default
+    limit, dump = seconds('exit', WATCHDOG_EXIT), seconds('dump', WATCHDOG_DUMP)
+    if not limit:
+        return None
+    guard = Stall(min(dump, limit), limit, every=1, name='cuntrol', what='watch loop')
+    guard.start()
+    return guard
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True, type=Path)
@@ -1553,6 +1577,7 @@ def main():
     for source in config['sources']:
         source['path'] = str((args.config.parent / source['path']).resolve())
     app = App(config, args.state, args.port)
+    app.stall = watchdog(config)
     server = ThreadingHTTPServer(('127.0.0.1', args.port), handler_for(app))
     server.daemon_threads = True
     threading.Thread(target=app.watch, daemon=True).start()

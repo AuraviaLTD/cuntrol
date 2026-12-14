@@ -201,6 +201,20 @@ single-use sign-in link (valid 7 days) to `<state>/users/luka-invite.txt`.
 `python -m cuntrol.users revoke luka` signs out all of the member's devices at once,
 issues a new access key and voids open invites; it needs no restart.
 
+## When the cockpit hangs
+
+Nothing has to be killed by hand any more:
+
+- **Watchdog:** the cockpit's watch loop refreshes under the lock every page request
+  needs. If it stands still for 30 s, every thread's stack goes to the journal; after
+  120 s the cockpit exits with code 1 and systemd (`Restart=on-failure` or `always`)
+  starts it again. A whole-process freeze (cgroup freezer) is not counted.
+  `"watchdog": {"dump": 30, "exit": 120}` in the config; `"exit": 0` switches it off.
+- **English view:** a translation worker that does not answer within 60 s is killed and
+  rested for a minute. Requests never queue behind a running translation; what cannot be
+  done now comes back as `null` and the browser asks again after a growing pause (5 s to
+  60 s). The browser sends one translation request at a time and gives each up after 90 s.
+
 ## Signed-in devices
 
 Every sign-in (access key, device link, invite, launch link) is its own device with
