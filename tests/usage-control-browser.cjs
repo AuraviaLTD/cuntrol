@@ -25,6 +25,7 @@ const server=http.createServer(async(req,res)=>{
   const body=JSON.parse(raw);posts.push(body);
   if(body.action==='confirm_reset'&&rejectFirst){rejectFirst=false;return json({error:'Synthetisch: Verbindung unterbrochen.'},500);}
   if(body.action==='add_profile'){control.profiles.push({ref:body.ref});return json({ok:true,state:'registered',ref:body.ref});}
+  if(body.action==='activate'){control.profiles.forEach(p=>p.active=p.ref===body.ref);control.activation={state:'active',from_ref:control.active_ref,to_ref:body.ref,reason:''};control.active_ref=body.ref;return json({ok:true,state:'active',action_id:body.action_id,to_ref:body.ref});}
   return json({ok:true,state:'confirmed',action_id:body.action_id});
  }
  if(pathname==='/usage.js'||pathname==='/style.css'){
@@ -67,9 +68,18 @@ let browser,debugPage;
  await page.locator('[data-control-message]').filter({hasText:'Konto eingebunden.'}).waitFor();
  assert.equal(posts[2].action,'add_profile');assert.equal(posts[2].codex_home,'/synthetic/codex-profile-13');
  assert.equal(await page.locator('input[type=password]').count(),0);
+ Object.assign(control,{switch_ready:true,switch_reason:'',auto_switch:true,active_ref:'profile-3'});control.profiles.forEach(p=>p.active=p.ref==='profile-3');
+ await page.evaluate(()=>usageTelemetry.refresh());
+ await page.locator('[data-control-heading]').filter({hasText:'Kontowechsel bereit'}).waitFor();
+ assert.match(await page.locator('[data-control-reason]').innerText(),/Aktives Profil: profile-3 · wechselt bei erschöpftem Konto automatisch/);
+ assert.equal(await page.locator('[data-usage-activate="profile-3"]').count(),0);
+ await page.locator('[data-usage-activate="profile-1"]').click();
+ await page.locator('[data-control-message]').filter({hasText:'Konto gewechselt.'}).waitFor();
+ const switchPost=posts.at(-1);assert.equal(switchPost.action,'activate');assert.equal(switchPost.ref,'profile-1');assert.match(switchPost.action_id,/^[0-9a-f-]{36}$/);
+ assert.match(await page.locator('[data-control-reason]').innerText(),/profile-3 → profile-1 \(abgeschlossen\)/);
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  assert.deepEqual(errors,[]);
  if(process.env.CUNTROL_SCREENSHOT)await page.screenshot({path:process.env.CUNTROL_SCREENSHOT,fullPage:true});
- console.log(JSON.stringify({passed:true,checks:['12 accounts','fresh 1 percent eligibility','same-id retry','one-credit consent','no false reset completion','profile registration','form survives polling','switch blocker visible','mobile layout'],pageErrors:errors}));
+ console.log(JSON.stringify({passed:true,checks:['12 accounts','fresh 1 percent eligibility','same-id retry','one-credit consent','no false reset completion','profile registration','form survives polling','switch blocker visible','owner switch','mobile layout'],pageErrors:errors}));
 })().catch(async error=>{console.error(error);console.error(JSON.stringify({posts,errors,control:debugPage?await debugPage.locator('#usage-controls').innerText():null}));process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));});

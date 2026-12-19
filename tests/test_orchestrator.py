@@ -248,5 +248,40 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual('queued', row['state'])
 
 
+class LaneQuietTests(unittest.TestCase):
+    """An account switch restarts the lane runtime only once its turns are over."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / 'state.sqlite3')
+        self.registry = LaneRegistry({'enabled': True, 'lanes': [CODEX, CLAUDE]})
+        self.runner = FakeRunner()
+        self.orchestrator = Orchestrator(self.store, self.runner)
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def test_running_or_unconfirmed_dispatch_blocks_a_restart(self):
+        self.assertIsNone(self.orchestrator.lane_quiet('codex'))
+        package = str(uuid.uuid4())
+        self.orchestrator.submit(package, '/repo/one', 'Titel', 'Bitte erledigen.')
+        self.orchestrator.tick(project(self.registry, usage(60), {}))
+        self.assertIsNotNone(self.orchestrator.lane_quiet('codex'))
+        self.runner.states['codex'] = dict(state='unknown', detail='')
+        self.assertIsNotNone(self.orchestrator.lane_quiet('codex'))
+        self.runner.states['codex'] = dict(state='idle', detail='')
+        self.assertIsNone(self.orchestrator.lane_quiet('codex'))
+        self.assertIsNone(self.orchestrator.lane_quiet('claude-sub'))
+
+    def test_switching_lane_neither_takes_work_nor_triggers_failover(self):
+        package = str(uuid.uuid4())
+        self.orchestrator.submit(package, '/repo/one', 'Titel', 'Bitte erledigen.')
+        self.orchestrator.tick(project(self.registry, usage(60), {}))
+        health = {'claude-sub': dict(checked_at=1, running=True, authenticated=True)}
+        lanes = project(self.registry, usage(0), health, dict(state='switching', runtime_ref='primary'))
+        self.assertEqual([], [d for d in self.orchestrator.plan(lanes) if d['action'] == 'failover'])
+
+
 if __name__ == '__main__':
     unittest.main()

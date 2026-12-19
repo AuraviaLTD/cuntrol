@@ -25,7 +25,7 @@ PERMISSION_ACTIONS = ('allow', 'ask', 'deny')
 PERMISSION_NAME = re.compile(r'[a-z][a-z0-9_]{0,39}\Z')
 # Ranked worst-to-best. Routing prefers a better state and never selects a
 # state below `unknown`; see `eligible`.
-ORDER = ('offline', 'exhausted', 'unknown', 'low', 'available')
+ORDER = ('offline', 'switching', 'exhausted', 'unknown', 'low', 'available')
 
 LABELS = {
     'available': 'Verfügbar',
@@ -33,7 +33,12 @@ LABELS = {
     'exhausted': 'Kontingent aufgebraucht',
     'unknown': 'Kein aktueller Messwert',
     'offline': 'Nicht erreichbar',
+    'switching': 'Kontowechsel läuft',
 }
+
+# States that never receive new work. `switching` is not a reason to move work
+# that is already out with the lane: the switch waits for that turn to end.
+UNUSABLE = ('exhausted', 'offline', 'switching')
 
 
 class LaneConfigError(ValueError):
@@ -244,13 +249,32 @@ def opencode_capacity(health):
                 reason=health.get('reason') or 'Angemeldet und erreichbar.')
 
 
-def project(registry, usage=None, health=None):
+def account_capacity(usage, lane, account, low_percent, exhausted_percent):
+    """Codex capacity of the account the runtime currently works for.
+
+    With account switching the lane keeps its identity while the login behind
+    it changes, so the quota is read for the active profile instead of a fixed
+    `runtime_ref`. An open switch is its own state: no new work, no failover.
+    """
+    if not isinstance(account, dict):
+        return codex_capacity(usage, lane, low_percent, exhausted_percent)
+    if account.get('state') == 'switching':
+        return dict(state='switching', reason=account.get('reason') or LABELS['switching'], remaining_percent=None)
+    if account.get('state') == 'failed':
+        return dict(state='offline', reason=account.get('reason') or LABELS['offline'], remaining_percent=None)
+    if not account.get('runtime_ref'):
+        return codex_capacity(usage, lane, low_percent, exhausted_percent)
+    capacity = codex_capacity(usage, dict(lane, runtime_ref=account['runtime_ref']), low_percent, exhausted_percent)
+    return dict(capacity, account_ref=account['runtime_ref'])
+
+
+def project(registry, usage=None, health=None, codex_account=None):
     """Return every lane with its current capacity, ready for API and graph."""
     health = health if isinstance(health, dict) else {}
     result = []
     for lane in registry:
         if lane['platform'] == 'codex':
-            capacity = codex_capacity(usage, lane, registry.low_percent, registry.exhausted_percent)
+            capacity = account_capacity(usage, lane, codex_account, registry.low_percent, registry.exhausted_percent)
         else:
             capacity = opencode_capacity(health.get(lane['id']))
         item = dict(id=lane['id'], label=lane['label'], platform=lane['platform'],
@@ -264,7 +288,7 @@ def project(registry, usage=None, health=None):
 def eligible(lanes, capability='write', current=None):
     """Rank lanes that may accept work now, best capacity first.
 
-    `exhausted` and `offline` lanes are never returned: an observed limit is
+    `exhausted`, `offline` and `switching` lanes are never returned: an observed limit is
     the only reason to route elsewhere, and a dead server cannot accept work.
     `unknown` remains selectable so that a missing reading degrades to the
     configured order instead of stopping the portfolio. The lane currently
@@ -272,6 +296,6 @@ def eligible(lanes, capability='write', current=None):
     never produces a pointless handover.
     """
     usable = [lane for lane in lanes
-              if capability in lane['capabilities'] and lane['capacity']['state'] not in ('exhausted', 'offline')]
+              if capability in lane['capabilities'] and lane['capacity']['state'] not in UNUSABLE]
     return sorted(usable, key=lambda lane: (-ORDER.index(lane['capacity']['state']),
                                             lane['id'] != current, lane['priority'], lane['id']))

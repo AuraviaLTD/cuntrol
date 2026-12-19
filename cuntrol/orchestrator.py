@@ -352,6 +352,26 @@ class Orchestrator:
                     changed = True
         return changed
 
+    def lane_quiet(self, lane_id):
+        """Return why `lane_id` must not be restarted now, or None.
+
+        An account switch restarts the runtime behind a lane. That is only safe
+        when no dispatched turn may still be running there: an unconfirmed send
+        blocks, and a live dispatch blocks until the lane itself reports that
+        turn over. A failed read is not proof of an ended turn.
+        """
+        with self.store.db() as db:
+            rows = db.execute("SELECT d.*,p.target FROM dispatches d JOIN packages p ON p.id=d.package "
+                              "WHERE d.lane=? AND d.state IN ('sending','accepted','running','unknown')",
+                              (lane_id,)).fetchall()
+        for row in rows:
+            if row['state'] in ('sending', 'unknown'):
+                return 'Eine Zustellung an diese Lane ist noch ungeklärt.'
+            observed = self.runner.observe(lane_id, row['handle'], row['target']) if self.runner else None
+            if (observed or {}).get('state') not in ('idle', 'completed', 'failed'):
+                return 'Ein Durchlauf auf dieser Lane ist nicht nachweislich beendet.'
+        return None
+
     # ---- projection --------------------------------------------------------
 
     def snapshot(self, lanes=None):

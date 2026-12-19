@@ -210,6 +210,9 @@ class App:
         self.lane_health = {}
         self.lane_health_at = 0
         self.lane_lock = threading.Lock()
+        # Switching the Codex account restarts the runtime behind the lane, so
+        # the control asks first whether any Codex turn may still be running.
+        self.usage_control.guard = self.codex_busy
         if self.lane_origins:
             for lane in self.lanes.opencode_lanes():
                 self.lane_origins.ensure(lane['id'])
@@ -346,7 +349,36 @@ class App:
         """Current lanes with capacity, refreshed on the existing watch cycle."""
         if not self.lanes.enabled:
             return []
-        return project_lanes(self.lanes, self.usage.snapshot(), self.lane_health)
+        return project_lanes(self.lanes, self.usage.snapshot(), self.lane_health,
+                             self.usage_control.lane_account())
+
+    def codex_busy(self):
+        """Why the Codex runtime must not be restarted now, or None.
+
+        Two kinds of work run there: packages the orchestrator dispatched, and
+        the owner's own tasks. Both are checked. Only observed activity blocks
+        an owner task; an unreadable view cannot hold the switch forever.
+        """
+        lane = self.lanes.codex_lane() if self.lanes.enabled else None
+        if self.orchestrator and lane:
+            reason = self.orchestrator.lane_quiet(lane['id'])
+            if reason:
+                return reason
+        if self.runtime and self.desktop:
+            for thread in sorted(self.desktop.allowed):
+                view = self.runtime.snapshot(thread)
+                if not view.get('stale') and view.get('state') in ('active', 'waiting_input', 'waiting_approval'):
+                    return 'In Codex läuft gerade eine Aufgabe.'
+        return None
+
+    def switch_codex_account(self):
+        """Leave an exhausted Codex account for a registered one with quota.
+
+        Part of the lane poll: the router keeps one lane and changes the login
+        behind it, before any work is handed to another platform.
+        """
+        result = self.usage_control.switch_if_exhausted(self.lanes.exhausted_percent)
+        return bool(result)
 
     def poll_lanes(self):
         """Observe lanes and apply at most one routing decision per pass.
@@ -362,8 +394,9 @@ class App:
                 if now - self.lane_health_at >= LANE_HEALTH_SECONDS:
                     self.lane_health = self.lane_pool.health()
                     self.lane_health_at = now
+                switched = self.switch_codex_account()
                 lanes = self.lane_capacity()
-                if self.orchestrator.observe(lanes) or self.orchestrator.tick(lanes):
+                if self.orchestrator.observe(lanes) or self.orchestrator.tick(lanes) or switched:
                     self.changed()
             except Exception:
                 # A lane failure must never stop the cockpit's own refresh loop.

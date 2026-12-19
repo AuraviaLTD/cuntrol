@@ -47,6 +47,7 @@ copies or logs a credential. Lane order is `priority`, then `id`.
 | `exhausted` | Observed quota at or below `exhausted_percent`, or a provider limit seen during work |
 | `unknown` | No current reading |
 | `offline` | Lane server unreachable or no provider login |
+| `switching` | The Codex account behind the lane is being changed |
 
 **A missing reading is `unknown`, never `exhausted`.** A stale usage snapshot or
 a failed health check must not migrate work away from a healthy owner. Only
@@ -57,6 +58,12 @@ Codex capacity comes from the existing usage watchdog snapshot: the lowest
 An opencode subscription publishes no remaining-quota number, so its capacity is
 binary until the provider actually reports a limit — in an HTTP 402/429, in a
 `retry` session status, or in a failed answer.
+
+Before work leaves an exhausted Codex lane, the router tries to keep the lane
+and change the account behind it: with `usage.auto_switch`, the registered
+account with the most quota left is activated once no Codex turn is running
+(see `docs/usage-controls.md`). Only when no account has quota does work move
+to another platform.
 
 ## Using what is already running
 
